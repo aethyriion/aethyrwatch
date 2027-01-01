@@ -12,18 +12,27 @@ resource "vultr_kubernetes" "this" {
 
   lifecycle {
     prevent_destroy = true
+    ignore_changes  = [vpc_id] # Vultr picks one itself, and the provider would replace the cluster to take it away
   }
 }
 
 # The nodes have public addresses, and nothing has to come in there: all traffic enters through the Cloudflare Tunnel, which
-# dials out. The group lets everything in until it has a rule. This one lets pings in, and with it the rest is dropped.
+# dials out. The group lets everything in until it has a rule, and counts IPv4 and IPv6 apart: with a rule for IPv4 alone, SSH
+# was open to the world over IPv6. These two let pings in, and with them the rest is dropped.
 resource "vultr_firewall_rule" "nodes" {
+  for_each = { v4 = "0.0.0.0", v6 = "::" }
+
   firewall_group_id = vultr_kubernetes.this.firewall_group_id
   protocol          = "icmp"
-  ip_type           = "v4"
-  subnet            = "0.0.0.0"
+  ip_type           = each.key
+  subnet            = each.value
   subnet_size       = 0
   notes             = "ping only; the first rule closes everything else"
+}
+
+moved {
+  from = vultr_firewall_rule.nodes
+  to   = vultr_firewall_rule.nodes["v4"]
 }
 
 # Who may reach the Kubernetes API. The Vultr provider (2.34.1) cannot set this yet, so its API is called directly; the call
