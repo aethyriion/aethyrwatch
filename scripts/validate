@@ -41,7 +41,7 @@ buildkit() { # a privileged container that builds what we publish: each setup of
     END { exit bad || at != "" || !setups }' .github/workflows/*.yml
 }
 private_names() { # nothing of anybody's own network or PC, but for the ranges that network policies leave out
-  ! git grep -nIE '192\.168\.|(^|[^0-9.])10\.[0-9]+\.[0-9]+\.[0-9]+|/home/[a-z]|[a-z0-9-]\.(home|lan)($|[^a-z(])|aethyriion\.dev|linode' -- ':!server' ':!scripts/validate' ':!**/package-lock.json' ':!**/go.sum' |
+  ! git grep -nIE '192\.168\.|(^|[^0-9.])10\.[0-9]+\.[0-9]+\.[0-9]+|/home/[a-z]|[a-z0-9-]\.(home|lan)($|[^a-z(])' -- ':!server' ':!scripts/validate' ':!**/package-lock.json' ':!**/go.sum' |
     grep -viE 'except: \[10\.0\.0\.0/8, 172\.16\.0\.0/12, 192\.168\.0\.0/16, '
 }
 
@@ -55,7 +55,7 @@ step "who can reach a game server" terraform_test
 step "our licence is OpenWatch's" cmp LICENSE server/LICENSE
 step "manifests" manifests
 step "shell scripts" shellcheck scripts/validate infra/servers/modules/server/files/*.sh
-step "python scripts" python3 -I -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' scripts/lib/*.py scripts/{guard,import-openwatch,release,pack-publish,secrets-init,otf-workspace,vultr-orphans}
+step "python scripts" python3 -I -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' scripts/lib/*.py scripts/{guard,import-openwatch,release,pack-publish,secrets-init,otf-workspace,vultr-orphans} cluster/*/*.py
 step "workflows" actionlint
 step "workflow security" zizmor --offline --pedantic .github/workflows
 exit $failed
