@@ -1,4 +1,4 @@
-// Package profile reads what no act of the game server tells about a player: the competitive ratings.
+// Package profile reads what no act of the game server tells about players: the competitive ratings, and how far everybody got.
 package profile
 
 import (
@@ -58,26 +58,34 @@ func ReadRank(config, name string) (Rank, error) {
 	if file == "" {
 		return none, nil
 	}
-	f, err := root.OpenFile(folder+"/"+file, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if err != nil {
-		return none, errRead
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxFile {
-		return none, errRead
-	}
 	var p struct {
 		Ratings map[string]int `json:"ratings"`
 		Season  int            `json:"rated_season"`
 	}
-	if json.NewDecoder(io.LimitReader(f, maxFile)).Decode(&p) != nil || len(p.Ratings) > maxQueue {
+	if _, err := read(root, file, &p); err != nil || len(p.Ratings) > maxQueue {
 		return none, errRead
 	}
 	if p.Ratings == nil {
 		p.Ratings = none.Ratings
 	}
 	return Rank{Season: p.Season, Ratings: p.Ratings}, nil
+}
+
+// read decodes one profile, and only a regular file.
+func read(root *os.Root, file string, into any) (fs.FileInfo, error) {
+	f, err := root.OpenFile(folder+"/"+file, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, errRead
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxFile {
+		return nil, errRead
+	}
+	if json.NewDecoder(io.LimitReader(f, maxFile)).Decode(into) != nil {
+		return nil, errRead
+	}
+	return info, nil
 }
 
 // valid is the server's rule for the characters of a name (ValidName there).

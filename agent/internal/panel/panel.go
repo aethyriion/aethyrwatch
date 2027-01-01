@@ -70,6 +70,7 @@ type Agent struct {
 	Report     func(ctx context.Context) status.Report
 	Erase      func() // erases what the server leaves of deleted accounts
 	Rank       func(name string) (profile.Rank, error)
+	Players    func() (profile.Players, error)
 	Redact     *redact.Redactor
 	Log        *slog.Logger
 
@@ -331,6 +332,7 @@ var actions = map[string]action{
 		return a.password(ctx, raw, false)
 	}},
 	"account.rank":   {policy.Admin, (*Agent).rank},
+	"players.stats":  {policy.Admin, func(a *Agent, _ context.Context, _ Actor, _ json.RawMessage) (any, error) { return a.Players() }},
 	"server.restart": {policy.Admin, (*Agent).restart},
 	"server.update":  {policy.Admin, (*Agent).update},
 	"operation.cancel": {policy.Admin, func(a *Agent, _ context.Context, _ Actor, _ json.RawMessage) (any, error) {

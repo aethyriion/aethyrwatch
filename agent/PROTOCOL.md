@@ -59,6 +59,7 @@ When the panel does not know the `protocol` number in `hello`, it shows the serv
 | `account.create` | admin | `name`, `password` | `account` |
 | `account.password` | admin | `name`, `password` | `account` |
 | `account.rank` | admin | `name` | `season` and `ratings`, the SR by queue (`tank`, `damage`, `support`, `open`), from the saved profile, because no act tells them. Empty without one. Since 0.2.0 |
+| `players.stats` | admin | – | `players`: for every saved profile `account`, `shown`, `level`, `experience`, `credits`, `comp_points`, `league_tokens`, `season`, by queue `ratings`, `season_high`, `matches`, `wins` and `skill` (the hidden rating), `endorsement_score`, `achievements` (how many) and `last_online`. `unread`: how many profiles could not be read; unless it is 0, nobody who is missing may be taken for deleted. Since 0.3.0 |
 | `server.restart` | admin | `now` (true: do not wait for matches) | the operation record |
 | `server.update` | admin | `digest` (`sha256:…` of the server image) | the operation record |
 | `operation.cancel` | admin | – | – (only while it waits for matches) |

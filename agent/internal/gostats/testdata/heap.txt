@@ -1,0 +1,83 @@
+heap profile: 4: 22528 [26: 112640] @ heap/1048576
+0: 0 [0: 0] @ 0x48968f 0x421be5 0x48999a 0x4899af 0x5b7556 0x5b744b 0x452ce7 0x492041
+#	0x5b7555	net/http/httptest.NewRecorder+0x275	/usr/local/go/src/net/http/httptest/recorder.go:53
+#	0x5b744a	main.main+0x16a				/tmp/claude-1000/s/741707852369/scratchpad/prof/main.go:4
+#	0x452ce6	runtime.main+0x426			/usr/local/go/src/runtime/proc.go:302
+
+0: 0 [22: 90112] @ 0x489753 0x48d389 0x5b7385 0x452ce7 0x492041
+#	0x5b7384	main.main+0xa4		/tmp/claude-1000/s/741707852369/scratchpad/prof/main.go:3
+#	0x452ce6	runtime.main+0x426	/usr/local/go/src/runtime/proc.go:302
+
+1: 2048 [1: 2048] @ 0x48974c 0x421be5 0x4567d1 0x4572b5 0x457950 0x48baa8 0x459f7e 0x45a487 0x45a899 0x4904f3
+#	0x48974b	runtime.mallocgc+0x10b		/usr/local/go/src/runtime/malloc.go:1133
+#	0x421be4	runtime.newobject+0x24		/usr/local/go/src/runtime/malloc.go:2141
+#	0x4567d0	runtime.allocm+0x90		/usr/local/go/src/runtime/proc.go:2342
+#	0x4572b4	runtime.newm+0x34		/usr/local/go/src/runtime/proc.go:2888
+#	0x45794f	runtime.startm+0x12f		/usr/local/go/src/runtime/proc.go:3111
+#	0x48baa7	runtime.wakep+0xe7		/usr/local/go/src/runtime/proc.go:3258
+#	0x459f7d	runtime.resetspinning+0x3d	/usr/local/go/src/runtime/proc.go:4049
+#	0x45a486	runtime.schedule+0x126		/usr/local/go/src/runtime/proc.go:4214
+#	0x45a898	runtime.park_m+0x278		/usr/local/go/src/runtime/proc.go:4319
+#	0x4904f2	runtime.mcall+0x52		/usr/local/go/src/runtime/asm_amd64.s:463
+
+1: 2048 [1: 2048] @ 0x48974c 0x421be5 0x4567d1 0x4572b5 0x457950 0x48baa8 0x45a569 0x45602d 0x455f35 0x49046a
+#	0x48974b	runtime.mallocgc+0x10b	/usr/local/go/src/runtime/malloc.go:1133
+#	0x421be4	runtime.newobject+0x24	/usr/local/go/src/runtime/malloc.go:2141
+#	0x4567d0	runtime.allocm+0x90	/usr/local/go/src/runtime/proc.go:2342
+#	0x4572b4	runtime.newm+0x34	/usr/local/go/src/runtime/proc.go:2888
+#	0x45794f	runtime.startm+0x12f	/usr/local/go/src/runtime/proc.go:3111
+#	0x48baa7	runtime.wakep+0xe7	/usr/local/go/src/runtime/proc.go:3258
+#	0x45a568	runtime.schedule+0x208	/usr/local/go/src/runtime/proc.go:4236
+#	0x45602c	runtime.mstart1+0xcc	/usr/local/go/src/runtime/proc.go:1955
+#	0x455f34	runtime.mstart0+0x74	/usr/local/go/src/runtime/proc.go:1901
+#	0x490469	runtime.mstart+0x9	/usr/local/go/src/runtime/asm_amd64.s:393
+
+1: 2048 [1: 2048] @ 0x48974c 0x421be5 0x4567d1 0x4572b5 0x457950 0x48baa8 0x459f7e 0x45a487 0x45602d 0x455f35 0x49046a
+#	0x48974b	runtime.mallocgc+0x10b		/usr/local/go/src/runtime/malloc.go:1133
+#	0x421be4	runtime.newobject+0x24		/usr/local/go/src/runtime/malloc.go:2141
+#	0x4567d0	runtime.allocm+0x90		/usr/local/go/src/runtime/proc.go:2342
+#	0x4572b4	runtime.newm+0x34		/usr/local/go/src/runtime/proc.go:2888
+#	0x45794f	runtime.startm+0x12f		/usr/local/go/src/runtime/proc.go:3111
+#	0x48baa7	runtime.wakep+0xe7		/usr/local/go/src/runtime/proc.go:3258
+#	0x459f7d	runtime.resetspinning+0x3d	/usr/local/go/src/runtime/proc.go:4049
+#	0x45a486	runtime.schedule+0x126		/usr/local/go/src/runtime/proc.go:4214
+#	0x45602c	runtime.mstart1+0xcc		/usr/local/go/src/runtime/proc.go:1955
+#	0x455f34	runtime.mstart0+0x74		/usr/local/go/src/runtime/proc.go:1901
+#	0x490469	runtime.mstart+0x9		/usr/local/go/src/runtime/asm_amd64.s:393
+
+1: 16384 [1: 16384] @ 0x48974c 0x421be5 0x45dd11 0x453fc5 0x4903dd
+#	0x48974b	runtime.mallocgc+0x10b		/usr/local/go/src/runtime/malloc.go:1133
+#	0x421be4	runtime.newobject+0x24		/usr/local/go/src/runtime/malloc.go:2141
+#	0x45dd10	runtime.procresize+0x450	/usr/local/go/src/runtime/proc.go:6127
+#	0x453fc4	runtime.schedinit+0x3c4		/usr/local/go/src/runtime/proc.go:949
+#	0x4903dc	runtime.rt0_go+0x11c		/usr/local/go/src/runtime/asm_amd64.s:340
+
+
+# runtime.MemStats
+# Alloc = 555568
+# TotalAlloc = 8923888
+# Sys = 18700552
+# Lookups = 0
+# Mallocs = 2743
+# Frees = 2120
+# HeapAlloc = 555568
+# HeapSys = 12058624
+# HeapIdle = 10993664
+# HeapInuse = 1064960
+# HeapReleased = 2588672
+# HeapObjects = 623
+# Stack = 524288 / 524288
+# MSpan = 130240 / 261120
+# MCache = 55104 / 64288
+# BuckHashSys = 1443963
+# GCSys = 2510608
+# OtherSys = 1837661
+# NextGC = 4194304
+# LastGC = 1798780079941300826
+# PauseNs = [185609 40870 39316 43579 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]
+# PauseEnd = [1798780079939712992 1798780079940279730 1798780079940841648 1798780079941300826 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0]
+# NumGC = 4
+# NumForcedGC = 2
+# GCCPUFraction = 0.05497202551735135
+# DebugGC = false
+# MaxRSS = 30711808

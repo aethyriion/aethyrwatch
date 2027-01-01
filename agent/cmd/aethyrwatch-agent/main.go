@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/aethyriion/aethyrwatch/agent/internal/backup"
+	"github.com/aethyriion/aethyrwatch/agent/internal/gostats"
 	"github.com/aethyriion/aethyrwatch/agent/internal/host"
 	"github.com/aethyriion/aethyrwatch/agent/internal/openwatch"
 	"github.com/aethyriion/aethyrwatch/agent/internal/operation"
@@ -44,6 +45,8 @@ type config struct {
 	ServerUID       int      `json:"server_uid"`       // the user inside the container
 	Packs           string   `json:"packs"`            // the folder of the data packs
 	FetchPack       string   `json:"fetch_pack"`       // the program that downloads one
+	Profiler        string   `json:"profiler"`         // the game server's profiler on this machine, http://127.0.0.1:6060/debug/pprof
+	Metrics         string   `json:"metrics"`          // the file of figures for the metrics store; empty: none
 	MatchesPerCore  string   `json:"matches_per_core"` // the server's OW174_MATCHES_PER_CORE on a new machine; empty: as it is
 }
 
@@ -74,6 +77,9 @@ func load(path string) (config, error) {
 	}
 	if _, err := host.ParseKeys(c.ImageKeys); err != nil {
 		return c, fmt.Errorf("%s: image_keys: %w", path, err)
+	}
+	if c.Metrics != "" && !regexp.MustCompile(`^http://127\.0\.0\.1:\d+/debug/pprof$`).MatchString(c.Profiler) {
+		return c, fmt.Errorf("%s: profiler must be on this machine: http://127.0.0.1:<port>/debug/pprof", path)
 	}
 	if c.ServerUID <= 0 {
 		return c, fmt.Errorf("%s: server_uid must be the container's user, and never root", path)
@@ -139,6 +145,7 @@ func run(c config, log *slog.Logger) error {
 		return backups.make(ctx)
 	}
 	agent.Rank = func(name string) (profile.Rank, error) { return profile.ReadRank(conf, name) }
+	agent.Players = (&profile.Reader{Config: conf}).Stats
 	agent.Erase = func() { erase(store, log) }
 
 	// First of all: an earlier run may have left sign-ins blocked.
@@ -150,6 +157,11 @@ func run(c config, log *slog.Logger) error {
 	go ops.KeepLimit(ctx)
 	go backups.daily(ctx, ops, log)
 	go eraseDeleted(ctx, store, ops, recovered == nil, log)
+	if c.Metrics != "" {
+		figures := &gostats.Exporter{URL: c.Profiler, File: c.Metrics, Log: &status.LogCounter{Path: filepath.Join(conf, "logs", "openwatch.log")},
+			HTTP: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+		go figures.Run(ctx, log)
+	}
 	go upkeep.Logs(ctx, filepath.Join(conf, "logs"), log)
 	go upkeep.Settings(ctx, server, filepath.Join(dir, "applied-settings.json"), map[string]string{"OW174_MATCHES_PER_CORE": c.MatchesPerCore}, log)
 	log.Info("the agent runs", "version", version, "server", c.Server)

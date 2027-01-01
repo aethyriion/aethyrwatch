@@ -105,6 +105,9 @@ func connect(t *testing.T, f *fake) (*panel, *Agent) {
 		Backup: func(context.Context) (backup.File, error) { return backup.File{Name: "b"}, nil },
 		Report: func(context.Context) status.Report { return status.Report{} },
 		Erase:  func() { f.mu.Lock(); defer f.mu.Unlock(); f.erased = len(f.acts) },
+		Players: func() (profile.Players, error) {
+			return profile.Players{Players: []profile.Player{{Account: "Alpha", Level: 7}}, Unread: 1}, nil
+		},
 		Rank: func(name string) (profile.Rank, error) {
 			return profile.Rank{Season: 32, Ratings: map[string]int{"tank": 2100}}, nil
 		},
@@ -214,6 +217,12 @@ func TestNothingIsShownWhenTheSecretsAreUnknown(t *testing.T) {
 
 func TestRank(t *testing.T) {
 	p, _ := connect(t, &fake{})
+	if got := p.ask(policy.Moderator, "players.stats", obj{}); got.OK {
+		t.Error("a moderator reads everybody's figures")
+	}
+	if got := p.ask(policy.Admin, "players.stats", obj{}); !got.OK || !strings.Contains(got.raw, `"account":"Alpha"`) || !strings.Contains(got.raw, `"unread":1`) {
+		t.Error(got.raw)
+	}
 	if got := p.ask(policy.Moderator, "account.rank", obj{"name": "Alpha"}); got.OK || strings.Contains(got.raw, "2100") {
 		t.Errorf("a moderator got %s", got.raw)
 	}
