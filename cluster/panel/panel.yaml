@@ -20,7 +20,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: panel
-          image: ghcr.io/aethyriion/aethyrwatch-panel:main@sha256:d7c6bf96eaf111c21df792eca64418c6ff3070e02dfd938064c7cf593cc24a74
+          image: ghcr.io/aethyriion/aethyrwatch-panel:main@sha256:f5081a6faf4e8f3a1eaca358c8e185a78417620819772b6d845e16ad4bf2134f
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
           ports: [{ name: http, containerPort: 8080 }, { name: metrics, containerPort: 9090 }]
           env:
