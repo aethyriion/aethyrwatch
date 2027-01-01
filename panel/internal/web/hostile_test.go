@@ -52,12 +52,14 @@ func (h *hostile) send(kind, id string, data any) {
 	}
 }
 
-// answer replies to requests with lists of empty items: the first ones with as many as fit in the longest message.
+// answer replies to requests with lists of small items: the first ones with as many as fit in the longest message. Later ones are
+// shorter: the panel takes 1 MiB a second from an agent, so each long one makes what comes after it wait.
 func (h *hostile) answer() {
 	empty := json.RawMessage("[" + strings.Repeat("{},", 2_700_000) + "{}]")
 	small := `{"ratings":{"a":1},"season_high":{"a":1},"matches":{"a":1},"wins":{"a":1},"skill":{"a":1}},`
 	players := json.RawMessage("[" + strings.Repeat(small, 8_000_000/len(small)) + "{}]")
 	boxes := json.RawMessage(`[{"name":"rich","balance":{"boxes":[` + strings.Repeat("{},", 2_700_000) + "{}]}}]")
+	profiles := 0
 	for n := 0; ; {
 		_, raw, err := h.ws.Read(context.Background())
 		if err != nil {
@@ -74,9 +76,14 @@ func (h *hostile) answer() {
 		case f.Type == "upload_ticket" && strings.Contains(string(f.Data), `"url"`):
 			h.granted.Add(1)
 		case f.Type == "request" && strings.Contains(string(f.Data), `"players.stats"`):
-			h.asked.Add(1)
+			if h.asked.Add(1) == 2 {
+				players = json.RawMessage("[" + small + "{}]")
+			}
 			h.send("response", f.ID, map[string]any{"ok": true, "result": map[string]any{"players": players, "unread": 0}})
 		case f.Type == "request" && strings.Contains(string(f.Data), `"balance,event"`):
+			if profiles++; profiles == 2 {
+				boxes = json.RawMessage(`[{"name":"rich","balance":{"boxes":[` + strings.Repeat("{},", 1000) + "{}]}}]")
+			}
 			h.send("response", f.ID, map[string]any{"ok": true, "result": boxes})
 		case f.Type == "request" && strings.Contains(string(f.Data), `"accounts"`):
 			h.send("response", f.ID, map[string]any{"ok": true, "result": empty})
@@ -185,7 +192,7 @@ func TestHostileAgent(t *testing.T) {
 		_, _ = p.hub.Do(t.Context(), "taken", "server.update", wire.Actor{Name: "mira", Role: wire.Admin}, map[string]string{"digest": "x"}, time.Second)
 	}()
 	had := h.granted.Load()
-	p.until("the backup before the update gets its address", func() bool {
+	p.within(time.Minute, "the backup before the update gets its address", func() bool { // after all that is still on its way
 		name := "taken-" + time.Now().UTC().Add(time.Hour).Format("20060102T150405Z") + ".tar.gz.age"
 		h.send("upload_request", name, map[string]any{"name": name, "size": 5, "sha256": strings.Repeat("a", 64)})
 		time.Sleep(200 * time.Millisecond)
