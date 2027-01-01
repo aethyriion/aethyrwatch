@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # What CI checks of infra/, cluster/, scripts/ and .github/. It needs no account and changes nothing outside a temporary folder.
-# shellcheck disable=SC2329 # step calls the functions
+# shellcheck disable=SC2317,SC2329 # step calls the functions; older versions say SC2317
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit
 failed=0
