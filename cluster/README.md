@@ -18,13 +18,18 @@ Requests are what the node reserves; limits are where the kernel stops a contain
 | Authentik worker | 448 | 896 | 143 |
 | OTF | 256 | 1024 | 80; 424 during a plan |
 | VictoriaMetrics | 192 | 448 | 94 |
+| Loki | 192 | 512 | 46 with little in it |
+| Pyroscope | 160 | 448 | 90 with little in it |
+| Alloy | 128 | 256 | 50 |
+| vmauth | 24 | 96 | 4 |
+| kube-state-metrics | 32 | 96 | |
 | Grafana | 160 | 384 | 262 |
 | cloudflared | 48 | 128 | 21, not connected |
 | Panel | 64 | 128 | 28 at its peak |
 | The nightly dump, for a few seconds | 64 | 256 | |
-| **Total** | **2920** | **6824** | |
+| **Total** | **3456** | **8232** | |
 
-The node has 8192, of which Vultr's own parts (kubelet, Calico, CSI, CoreDNS) take an estimated 900. So even with every container at its limit about 450 are left. CPU requests are 0.5 of 4 cores. Something new has to fit in here: update the table with it. The next step up is a larger node, not a second one, because the volumes hang on one.
+The node has 8192, of which Vultr's own parts (kubelet, Calico, CSI, CoreDNS) take an estimated 900. So the limits together are about 900 more than there is, and not every container can be at its limit at once; what they use in fact is far below. When the dashboard **Cluster** shows over 85% of the node in use, take a larger one (`vhp-4c-12gb-amd`). CPU requests are 0.5 of 4 cores. Something new has to fit in here: update the table with it. The next step up is a larger node, not a second one, because the volumes hang on one.
 
 ## Rules
 
@@ -92,6 +97,21 @@ aws s3 cp --endpoint-url https://<r2_host> --sse-c AES256 --sse-c-key fileb:///d
 kubectl exec -i -n databases pg-1 -c postgres -- pg_restore --clean --if-exists --no-owner --role=otf --dbname=otf < otf.dump
 rm /dev/shm/key otf.dump
 ```
+
+## Metrics, logs and profiles
+
+`metrics.aethyrwatch.gg` is Grafana, for `admins` alone.
+
+| What | From | Kept in | For |
+|---|---|---|---|
+| Figures | the panel, each game server (Alloy there), the cluster | VictoriaMetrics | 90 days |
+| Logs | the same, and Kubernetes' events | Loki | 30 days |
+| CPU and memory profiles of OpenWatch | Alloy on the game server | Pyroscope | 7 days |
+| Players' levels, ranks and visits | the agent, through the panel | PostgreSQL, the schema `stats` | until the account is deleted; visits 90 days |
+
+Game servers send to `ingest.aethyrwatch.gg`. There `vmauth` takes one token per server, which can only write, and puts the server's name on its metrics. For one more server, add `TOKEN_<SERVER>` to the secret `ingest`, a user to `monitoring/vmauth-config.yaml`, and the token to OTF's variable `telemetry_tokens`.
+
+**Who wrote or whispered to whom never leaves a game server**: its Alloy drops those lines. The privacy notice promises that, and the periods above too. Change them together.
 
 ## Alerts
 

@@ -1,0 +1,62 @@
+logging {
+  level = "warn"
+}
+
+discovery.kubernetes "pods" {
+  role = "pod"
+}
+
+discovery.relabel "pods" {
+  targets = discovery.kubernetes.pods.targets
+
+  rule { // a pod that ended has nothing new to say
+    source_labels = ["__meta_kubernetes_pod_phase"]
+    regex         = "Succeeded|Failed"
+    action        = "drop"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_namespace"]
+    target_label  = "namespace"
+  }
+  rule {
+    source_labels = ["__meta_kubernetes_pod_container_name"]
+    target_label  = "app"
+  }
+}
+
+loki.source.kubernetes "pods" {
+  targets    = discovery.relabel.pods.output
+  forward_to = [loki.process.pods.receiver]
+}
+
+loki.process "pods" {
+  // A dozen ways to write a level, in JSON and in words
+  stage.regex {
+    expression = "(?i)(?:\"?level\"?[=:] ?\"?|^)(?P<level>debug|info|warn|error|fatal|panic)"
+  }
+  stage.template {
+    source   = "level"
+    template = "{{ if .level }}{{ ToLower .level }}{{ else }}unknown{{ end }}"
+  }
+  stage.labels {
+    values = { level = "" }
+  }
+  stage.label_drop {
+    values = ["instance"]
+  }
+
+  forward_to = [loki.write.store.receiver]
+}
+
+loki.source.kubernetes_events "all" {
+  job_name   = "events"
+  log_format = "logfmt"
+  forward_to = [loki.write.store.receiver]
+}
+
+loki.write "store" {
+  endpoint {
+    url                 = "http://loki:3100/loki/api/v1/push"
+    max_backoff_retries = 0
+  }
+}

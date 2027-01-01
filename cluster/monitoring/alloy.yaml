@@ -1,0 +1,53 @@
+# Reads the log of every pod, and Kubernetes' own events, through the API: no access to the node is needed.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: alloy }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: alloy }
+rules:
+  - { apiGroups: [""], resources: [pods, namespaces, events], verbs: [get, list, watch] }
+  - { apiGroups: [""], resources: [pods/log], verbs: [get] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: alloy }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: alloy }
+subjects: [{ kind: ServiceAccount, name: alloy, namespace: monitoring }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: alloy, labels: { app: alloy } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: alloy } }
+  template:
+    metadata: { labels: { app: alloy } }
+    spec:
+      serviceAccountName: alloy
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 473
+        runAsGroup: 473
+        fsGroup: 473
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: alloy
+          image: grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+          args: [run, "--server.http.listen-addr=0.0.0.0:12345", --storage.path=/data, --disable-reporting, /config/config.alloy]
+          env: [{ name: GOMEMLIMIT, value: 200MiB }]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          ports: [{ name: http, containerPort: 12345 }]
+          readinessProbe: { httpGet: { path: /-/ready, port: http } }
+          livenessProbe: { httpGet: { path: /-/ready, port: http }, failureThreshold: 10 }
+          resources: { requests: { cpu: 20m, memory: 128Mi }, limits: { memory: 256Mi } }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: data, mountPath: /tmp, subPath: tmp }
+            - { name: config, mountPath: /config }
+      volumes:
+        - { name: data, emptyDir: { sizeLimit: 512Mi } }
+        - { name: config, configMap: { name: alloy } }

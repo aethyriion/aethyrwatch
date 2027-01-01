@@ -1,0 +1,685 @@
+{
+ "uid": "online",
+ "title": "Players online",
+ "schemaVersion": 41,
+ "editable": false,
+ "refresh": "30s",
+ "time": {
+  "from": "now-24h",
+  "to": "now"
+ },
+ "timezone": "browser",
+ "tags": [
+  "aethyrwatch"
+ ],
+ "links": [
+  {
+   "type": "dashboards",
+   "tags": [
+    "aethyrwatch"
+   ],
+   "title": "Dashboards",
+   "asDropdown": true,
+   "includeVars": false,
+   "keepTime": false
+  }
+ ],
+ "templating": {
+  "list": [
+   {
+    "name": "server",
+    "label": "Server",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "vm"
+    },
+    "query": {
+     "query": "label_values(aethyrwatch_agent_connected, server)",
+     "refId": "v"
+    },
+    "includeAll": false,
+    "multi": false,
+    "refresh": 2,
+    "sort": 1
+   },
+   {
+    "name": "tz",
+    "type": "custom",
+    "label": "Days begin in",
+    "query": "America/Chicago,America/New_York,America/Los_Angeles,UTC,Europe/Berlin",
+    "current": {
+     "text": "America/Chicago",
+     "value": "America/Chicago"
+    },
+    "options": []
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "stat",
+   "title": "Online now",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 0,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "A",
+     "expr": "aethyrwatch_players{server=\"$server\"}",
+     "legendFormat": ""
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "In matches",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 4,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "A",
+     "expr": "aethyrwatch_players_in_matches{server=\"$server\"}",
+     "legendFormat": ""
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "Waiting for a match",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 8,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "A",
+     "expr": "aethyrwatch_searching{server=\"$server\"}",
+     "legendFormat": ""
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 4,
+   "type": "stat",
+   "title": "Most at once, 7 days",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 12,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "A",
+     "expr": "max_over_time(aethyrwatch_players{server=\"$server\"}[7d])",
+     "legendFormat": ""
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 5,
+   "type": "stat",
+   "title": "Different players, 7 days",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 16,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT count(DISTINCT account) FROM stats.sessions WHERE server = ${server:sqlstring} AND seen > now() - interval '7 days'",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 6,
+   "type": "stat",
+   "title": "Accounts",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 20,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT count(*) FROM stats.players WHERE server = ${server:sqlstring}",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "Players",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "vm"
+   },
+   "gridPos": {
+    "h": 9,
+    "w": 14,
+    "x": 0,
+    "y": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 1,
+      "fillOpacity": 10,
+      "showPoints": "never"
+     },
+     "min": 0,
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "A",
+     "expr": "aethyrwatch_players{server=\"$server\"}",
+     "legendFormat": "online"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "B",
+     "expr": "aethyrwatch_players_in_matches{server=\"$server\"}",
+     "legendFormat": "in matches"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "vm"
+     },
+     "refId": "C",
+     "expr": "aethyrwatch_searching{server=\"$server\"}",
+     "legendFormat": "waiting for a match"
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "type": "table",
+   "title": "Who is online",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 9,
+    "w": 10,
+    "x": 14,
+    "y": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Account"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "For"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Name"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Show this player",
+          "url": "/d/player?var-server=${server}&var-player=${__data.fields.Account}"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT p.shown AS \"Name\", s.account AS \"Account\", initcap(s.state) AS \"Where\", s.hero AS \"Hero\", extract(epoch FROM least(s.seen, now()) - s.began) AS \"For\",\n h.level AS \"Level\" FROM stats.sessions s JOIN stats.players p USING (server, account)\n LEFT JOIN LATERAL (SELECT level FROM stats.history WHERE server = s.server AND account = s.account ORDER BY at DESC LIMIT 1) h ON true\n WHERE s.server = ${server:sqlstring} AND s.online ORDER BY s.began",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "description": "Up to a minute old. Press a name for the player's own page."
+  },
+  {
+   "id": 9,
+   "type": "barchart",
+   "title": "Different players a day, last 30 days",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 13
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "WITH d AS (SELECT DISTINCT account, date_trunc('day', began AT TIME ZONE ${tz:sqlstring}) AS day FROM stats.sessions WHERE server = ${server:sqlstring} AND began > now() - interval '30 days')\n SELECT to_char(day, 'Mon DD') AS \"Day\", count(*) FILTER (WHERE day > first) AS \"Returning\", count(*) FILTER (WHERE day <= first) AS \"New\" FROM\n (SELECT d.*, coalesce(date_trunc('day', p.first_seen AT TIME ZONE ${tz:sqlstring}), 'epoch') AS first FROM d JOIN stats.players p ON p.server = ${server:sqlstring} AND p.account = d.account) x GROUP BY day ORDER BY day",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "options": {
+    "stacking": "normal",
+    "xField": "Day",
+    "xTickLabelSpacing": 100,
+    "showValue": "never",
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom",
+     "showLegend": true
+    }
+   }
+  },
+  {
+   "id": 10,
+   "type": "barchart",
+   "title": "Hours played by time of day, last 30 days",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 13
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "decimals": 1
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT lpad(h::text, 2, '0') AS \"Hour\", coalesce(sum(extract(epoch FROM least(seen, now(), t + interval '1 hour') - greatest(began, t))) / 3600, 0) AS \"Hours played\"\n FROM generate_series(0, 23) h LEFT JOIN (SELECT began, seen, t, extract(hour FROM t AT TIME ZONE ${tz:sqlstring})::int AS hour FROM stats.sessions,\n LATERAL generate_series(date_trunc('hour', began), least(seen, now()), interval '1 hour') t WHERE server = ${server:sqlstring} AND began > now() - interval '30 days') s ON s.hour = h GROUP BY h ORDER BY h",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "options": {
+    "xField": "Hour",
+    "showValue": "never",
+    "legend": {
+     "showLegend": false,
+     "displayMode": "hidden",
+     "placement": "bottom"
+    }
+   }
+  },
+  {
+   "id": 11,
+   "type": "table",
+   "title": "Last visits",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 9,
+    "w": 24,
+    "x": 0,
+    "y": 21
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Account"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Stayed"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Name"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Show this player",
+          "url": "/d/player?var-server=${server}&var-player=${__data.fields.Account}"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT p.shown AS \"Name\", s.account AS \"Account\", s.began AS \"Came\", least(s.seen, now()) AS \"Last seen\", extract(epoch FROM least(s.seen, now()) - s.began) AS \"Stayed\"\n FROM stats.sessions s JOIN stats.players p USING (server, account) WHERE s.server = ${server:sqlstring} AND s.seen >= $__timeFrom() AND s.began <= $__timeTo() ORDER BY s.seen DESC LIMIT 500",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ]
+  }
+ ]
+}

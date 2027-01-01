@@ -1,0 +1,815 @@
+{
+ "uid": "player",
+ "title": "Player",
+ "schemaVersion": 41,
+ "editable": false,
+ "refresh": "1m",
+ "time": {
+  "from": "now-30d",
+  "to": "now"
+ },
+ "timezone": "browser",
+ "tags": [
+  "aethyrwatch"
+ ],
+ "links": [
+  {
+   "type": "dashboards",
+   "tags": [
+    "aethyrwatch"
+   ],
+   "title": "Dashboards",
+   "asDropdown": true,
+   "includeVars": false,
+   "keepTime": false
+  }
+ ],
+ "templating": {
+  "list": [
+   {
+    "name": "server",
+    "label": "Server",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "vm"
+    },
+    "query": {
+     "query": "label_values(aethyrwatch_agent_connected, server)",
+     "refId": "v"
+    },
+    "includeAll": false,
+    "multi": false,
+    "refresh": 2,
+    "sort": 1
+   },
+   {
+    "name": "player",
+    "label": "Player",
+    "type": "query",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "players"
+    },
+    "query": "SELECT CASE WHEN lower(shown) = lower(account) THEN account ELSE account || ' (' || shown || ')' END AS __text, account AS __value FROM stats.players WHERE server = ${server:sqlstring} ORDER BY lower(account)",
+    "refresh": 2,
+    "sort": 0,
+    "includeAll": false,
+    "multi": false
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "stat",
+   "title": "Level",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 3,
+    "x": 0,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT level FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} ORDER BY at DESC LIMIT 1",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "Best SR now",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 3,
+    "x": 3,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "noValue": "Unranked"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT (SELECT max(v::int) FROM jsonb_each_text(ratings) AS e (k, v)) FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} ORDER BY at DESC LIMIT 1",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "Ranked matches",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 6,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT (SELECT coalesce(sum(v::int), 0) FROM jsonb_each_text(matches) AS e (k, v)) FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} ORDER BY at DESC LIMIT 1",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 4,
+   "type": "stat",
+   "title": "Won",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 3,
+    "x": 10,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "noValue": "\u2013",
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT (SELECT coalesce(sum(v::int), 0) FROM jsonb_each_text(wins) AS e (k, v))::float8 / nullif((SELECT coalesce(sum(v::int), 0) FROM jsonb_each_text(matches) AS e (k, v)), 0) FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} ORDER BY at DESC LIMIT 1",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 5,
+   "type": "stat",
+   "title": "Last 30 days",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 3,
+    "x": 13,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "h",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     },
+     "noValue": "0",
+     "decimals": 1
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT sum(extract(epoch FROM least(seen, now()) - began)) / 3600 FROM stats.sessions WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND began > now() - interval '30 days'",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "description": "Time signed in, menus and queues too.",
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 6,
+   "type": "stat",
+   "title": "Last online",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 16,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT CASE WHEN EXISTS (SELECT FROM stats.sessions WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND online) THEN 'Now' ELSE coalesce(to_char(last_online, 'Mon DD, YYYY'), 'Never') END FROM stats.players WHERE server = ${server:sqlstring} AND account = ${player:sqlstring}",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 7,
+   "type": "stat",
+   "title": "First seen",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 4,
+    "w": 4,
+    "x": 20,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "text",
+        "value": null
+       }
+      ]
+     }
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT coalesce(to_char(first_seen, 'Mon DD, YYYY'), 'Before this history') FROM stats.players WHERE server = ${server:sqlstring} AND account = ${player:sqlstring}",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ],
+     "fields": "/.*/",
+     "values": false
+    },
+    "colorMode": "value",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 8,
+   "type": "timeseries",
+   "title": "Level",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 9,
+    "w": 12,
+    "x": 0,
+    "y": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 10,
+      "showPoints": "never",
+      "lineInterpolation": "stepAfter"
+     },
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "(SELECT at AS time, level AS \"Level\" FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND $__timeFilter(at))\n UNION ALL (SELECT $__timeFrom()::timestamptz, level AS \"Level\" FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND at < $__timeFrom() ORDER BY at DESC LIMIT 1)\n UNION ALL (SELECT least(now(), $__timeTo()::timestamptz), level AS \"Level\" FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND at <= $__timeTo() ORDER BY at DESC LIMIT 1) ORDER BY 1",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "time_series"
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "type": "timeseries",
+   "title": "SR by queue",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 9,
+    "w": 12,
+    "x": 12,
+    "y": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 10,
+      "showPoints": "never",
+      "lineInterpolation": "stepAfter"
+     },
+     "decimals": 0,
+     "noValue": "No rank yet"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT h.time, initcap(k) AS metric, v::float8 AS value FROM ((SELECT at AS time, ratings AS m FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND $__timeFilter(at))\n UNION ALL (SELECT $__timeFrom()::timestamptz, ratings AS m FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND at < $__timeFrom() ORDER BY at DESC LIMIT 1)\n UNION ALL (SELECT least(now(), $__timeTo()::timestamptz), ratings AS m FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND at <= $__timeTo() ORDER BY at DESC LIMIT 1)) h, jsonb_each_text(h.m) AS e (k, v) WHERE true ORDER BY 1",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "time_series"
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "type": "timeseries",
+   "title": "Hidden matchmaking rating",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 13
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 10,
+      "showPoints": "never",
+      "lineInterpolation": "stepAfter"
+     },
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT h.time, CASE WHEN k LIKE 'qp%' THEN 'Quick Play' || coalesce(' ' || nullif(split_part(k, ':', 2), ''), '') ELSE initcap(k) END AS metric, v::float8 AS value FROM ((SELECT at AS time, skill AS m FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND $__timeFilter(at))\n UNION ALL (SELECT $__timeFrom()::timestamptz, skill AS m FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND at < $__timeFrom() ORDER BY at DESC LIMIT 1)\n UNION ALL (SELECT least(now(), $__timeTo()::timestamptz), skill AS m FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND at <= $__timeTo() ORDER BY at DESC LIMIT 1)) h, jsonb_each_text(h.m) AS e (k, v) WHERE true ORDER BY 1",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "time_series"
+    }
+   ],
+   "description": "What the server makes even teams with. Players never see it."
+  },
+  {
+   "id": 11,
+   "type": "timeseries",
+   "title": "Ranked matches and wins, this season",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 13
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 10,
+      "showPoints": "never",
+      "lineInterpolation": "stepAfter"
+     },
+     "min": 0,
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT h.time, x.metric, x.value FROM ((SELECT at AS time, matches, wins FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND $__timeFilter(at))\n UNION ALL (SELECT $__timeFrom()::timestamptz, matches, wins FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND at < $__timeFrom() ORDER BY at DESC LIMIT 1)\n UNION ALL (SELECT least(now(), $__timeTo()::timestamptz), matches, wins FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND at <= $__timeTo() ORDER BY at DESC LIMIT 1)) h, LATERAL (VALUES ('Matches', (SELECT coalesce(sum(v::int), 0) FROM jsonb_each_text(h.matches) AS e (k, v))::float8), ('Wins', (SELECT coalesce(sum(v::int), 0) FROM jsonb_each_text(h.wins) AS e (k, v))::float8)) AS x (metric, value) ORDER BY 1",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "time_series"
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "type": "timeseries",
+   "title": "Currency",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 21
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 10,
+      "showPoints": "never",
+      "lineInterpolation": "stepAfter"
+     },
+     "min": 0,
+     "decimals": 0
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "(SELECT at AS time, credits AS \"Credits\", comp_points AS \"Competitive points\", league_tokens AS \"League tokens\" FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND $__timeFilter(at))\n UNION ALL (SELECT $__timeFrom()::timestamptz, credits AS \"Credits\", comp_points AS \"Competitive points\", league_tokens AS \"League tokens\" FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND at < $__timeFrom() ORDER BY at DESC LIMIT 1)\n UNION ALL (SELECT least(now(), $__timeTo()::timestamptz), credits AS \"Credits\", comp_points AS \"Competitive points\", league_tokens AS \"League tokens\" FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND at <= $__timeTo() ORDER BY at DESC LIMIT 1) ORDER BY 1",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "time_series"
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "type": "timeseries",
+   "title": "Endorsements and achievements",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 21
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "custom": {
+      "lineWidth": 2,
+      "fillOpacity": 10,
+      "showPoints": "never",
+      "lineInterpolation": "stepAfter"
+     },
+     "min": 0
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "(SELECT at AS time, endorsement_score AS \"Endorsement score\", achievements AS \"Achievements\" FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND $__timeFilter(at))\n UNION ALL (SELECT $__timeFrom()::timestamptz, endorsement_score AS \"Endorsement score\", achievements AS \"Achievements\" FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND at < $__timeFrom() ORDER BY at DESC LIMIT 1)\n UNION ALL (SELECT least(now(), $__timeTo()::timestamptz), endorsement_score AS \"Endorsement score\", achievements AS \"Achievements\" FROM stats.history WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND at <= $__timeTo() ORDER BY at DESC LIMIT 1) ORDER BY 1",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "time_series"
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "type": "barchart",
+   "title": "Hours played a day",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 0,
+    "y": 29
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "h",
+     "decimals": 1
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT to_char(day, 'Mon DD') AS \"Day\", coalesce((SELECT sum(extract(epoch FROM least(seen, now(), day + interval '1 day') - greatest(began, day))) / 3600 FROM stats.sessions WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND began < day + interval '1 day' AND seen > day), 0) AS \"Hours\"\n FROM generate_series(date_trunc('day', greatest($__timeFrom()::timestamptz, now() - interval '90 days')), least(now(), $__timeTo()::timestamptz), interval '1 day') day ORDER BY day",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "options": {
+    "xField": "Day",
+    "xTickLabelSpacing": 100,
+    "showValue": "never",
+    "legend": {
+     "showLegend": false,
+     "displayMode": "hidden",
+     "placement": "bottom"
+    }
+   }
+  },
+  {
+   "id": 15,
+   "type": "table",
+   "title": "Visits",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 8,
+    "w": 12,
+    "x": 12,
+    "y": 29
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short"
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Stayed"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "s"
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT began AS \"Came\", least(seen, now()) AS \"Last seen\", extract(epoch FROM least(seen, now()) - began) AS \"Stayed\", hero AS \"Last hero\" FROM stats.sessions WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND seen >= $__timeFrom() AND began <= $__timeTo() ORDER BY began DESC LIMIT 500",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "description": "Kept for 90 days."
+  }
+ ],
+ "annotations": {
+  "list": [
+   {
+    "name": "Changed by staff",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "players"
+    },
+    "enable": true,
+    "iconColor": "orange",
+    "target": {
+     "refId": "Anno",
+     "rawSql": "SELECT at AS time, text FROM stats.edits WHERE server = ${server:sqlstring} AND account = ${player:sqlstring} AND $__timeFilter(at)",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   }
+  ]
+ }
+}

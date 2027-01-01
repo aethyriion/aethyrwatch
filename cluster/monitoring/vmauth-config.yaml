@@ -1,0 +1,11 @@
+# One user for each game server. Its token is TOKEN_<SERVER> in the secret ingest, and the same one in OTF's variable telemetry_tokens.
+users:
+  - name: chicago
+    bearer_token: "%{TOKEN_CHICAGO}"
+    url_map:
+      - src_paths: ["/api/v1/write"]
+        url_prefix: "http://victoria-metrics:8428/?extra_label=server=chicago"
+      - src_paths: ["/loki/api/v1/push"]
+        url_prefix: "http://loki:3100/"
+      - src_paths: ["/push\\.v1\\.PusherService/Push"]
+        url_prefix: "http://pyroscope:4040/"

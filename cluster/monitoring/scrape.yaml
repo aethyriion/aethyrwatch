@@ -15,6 +15,43 @@ scrape_configs:
     kubernetes_sd_configs: [{ role: pod, namespaces: { names: [cloudflared] } }]
   - job_name: victoria-metrics
     static_configs: [{ targets: ["localhost:8428"] }]
+  - job_name: loki
+    static_configs: [{ targets: ["loki:3100"] }]
+    metric_relabel_configs:
+      - { source_labels: [__name__], regex: "loki_(distributor_(bytes|lines)_received_total|discarded_(samples|bytes)_total|ingester_memory_streams)|go_.*|process_.*", action: keep }
+  - job_name: pyroscope
+    static_configs: [{ targets: ["pyroscope:4040"] }]
+    metric_relabel_configs:
+      - { source_labels: [__name__], regex: "pyroscope_(distributor_received_compressed_bytes_sum|discarded_(samples|bytes)_total)|go_.*|process_.*", action: keep }
+  - job_name: kubernetes # what the API knows: kube-state-metrics
+    honor_labels: true
+    kubernetes_sd_configs: [{ role: pod, namespaces: { names: [monitoring] } }]
+    relabel_configs:
+      - { source_labels: [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_port_name], regex: kube-state-metrics;metrics, action: keep }
+    metric_relabel_configs:
+      - { source_labels: [__name__], regex: "kube_(pod_container_status_(restarts_total|waiting_reason|last_terminated_reason)|pod_status_phase|deployment_status_replicas_(available|unavailable)|job_status_failed|node_status_condition|persistentvolumeclaim_resource_requests_storage_bytes)", action: keep }
+  - job_name: collectors # vmauth and Alloy
+    kubernetes_sd_configs: [{ role: pod, namespaces: { names: [monitoring] } }]
+    relabel_configs:
+      - { source_labels: [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_port_name], regex: "vmauth;metrics|alloy;http", action: keep }
+      - { source_labels: [__meta_kubernetes_pod_label_app], target_label: app }
+    metric_relabel_configs:
+      - { source_labels: [__name__], regex: "vmauth_.*|loki_(write|process)_.*|go_.*|process_.*", action: keep }
+  - job_name: operators # Flux, cert-manager, the database operator
+    kubernetes_sd_configs: [{ role: pod, namespaces: { names: [flux-system, cert-manager, cnpg-system] } }]
+    relabel_configs:
+      - { source_labels: [__meta_kubernetes_pod_container_port_name], regex: "http-prom|http-metrics|metrics", action: keep }
+      - { source_labels: [__meta_kubernetes_namespace], target_label: namespace }
+      - { source_labels: [__meta_kubernetes_pod_container_name], target_label: app }
+    metric_relabel_configs:
+      - { source_labels: [__name__], regex: "flux_.*|gotk_.*|certmanager_certificate_.*|cnpg_.*|controller_runtime_reconcile_(total|errors_total)|go_(goroutines|memstats_heap_inuse_bytes)", action: keep }
+  - job_name: authentik
+    kubernetes_sd_configs: [{ role: pod, namespaces: { names: [authentik] } }]
+    relabel_configs:
+      - { source_labels: [__meta_kubernetes_pod_container_port_name], regex: metrics, action: keep }
+      - { source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_component], target_label: app }
+    metric_relabel_configs:
+      - { source_labels: [__name__], regex: ".*_bucket", action: drop }
   # Memory, CPU and volumes of every pod, from the kubelet itself: through the API server it would take a right that can also run
   # commands in pods. The kubelet signs its own certificate, so it cannot be checked; the way there does not leave the node.
   - job_name: kubelet

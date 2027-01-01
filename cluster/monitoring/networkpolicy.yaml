@@ -9,8 +9,12 @@ spec:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: cloudflared } }
       ports: [{ port: 3000, protocol: TCP }]
   egress:
-    - to: [{ podSelector: { matchLabels: { app: victoria-metrics } } }]
-      ports: [{ port: 8428, protocol: TCP }]
+    - to: [{ podSelector: { matchExpressions: [{ key: app, operator: In, values: [victoria-metrics, loki, pyroscope] }] } }]
+      ports: [{ port: 8428, protocol: TCP }, { port: 3100, protocol: TCP }, { port: 4040, protocol: TCP }]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: databases } }
+          podSelector: { matchLabels: { cnpg.io/cluster: pg } }
+      ports: [{ port: 5432, protocol: TCP }]
     - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16] } }] # Authentik's public address, and where alerts go
       ports: [{ port: 443, protocol: TCP }]
 ---
@@ -21,14 +25,81 @@ spec:
   podSelector: { matchLabels: { app: victoria-metrics } }
   policyTypes: [Ingress, Egress]
   ingress:
-    - from: [{ podSelector: { matchLabels: { app: grafana } } }]
+    - from: [{ podSelector: { matchExpressions: [{ key: app, operator: In, values: [grafana, vmauth] }] } }]
       ports: [{ port: 8428, protocol: TCP }]
     - from: # it says when the nightly dump arrived
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: databases } }
           podSelector: { matchLabels: { app: dump } }
       ports: [{ port: 8428, protocol: TCP }]
   egress:
+    - to: [{ podSelector: { matchExpressions: [{ key: app, operator: In, values: [loki, pyroscope, vmauth, alloy, kube-state-metrics] }] } }]
+      ports: [{ port: 3100, protocol: TCP }, { port: 4040, protocol: TCP }, { port: 8426, protocol: TCP }, { port: 12345, protocol: TCP }, { port: 8080, protocol: TCP }]
+    - to:
+        - namespaceSelector: { matchExpressions: [{ key: kubernetes.io/metadata.name, operator: In, values: [authentik, cert-manager, cnpg-system, flux-system] }] }
+      ports: [{ port: 9300, protocol: TCP }, { port: 9402, protocol: TCP }, { port: 8080, protocol: TCP }]
     - to:
         - namespaceSelector: { matchExpressions: [{ key: kubernetes.io/metadata.name, operator: In, values: [otf, panel, databases, cloudflared] }] }
       ports: [{ port: 8080, protocol: TCP }, { port: 9090, protocol: TCP }, { port: 9187, protocol: TCP }, { port: 2000, protocol: TCP }]
     - ports: [{ port: 443, protocol: TCP }, { port: 6443, protocol: TCP }, { port: 10250, protocol: TCP }] # the Kubernetes API, and the kubelet
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: loki }
+spec:
+  podSelector: { matchLabels: { app: loki } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchExpressions: [{ key: app, operator: In, values: [grafana, vmauth, alloy, victoria-metrics] }] } }]
+      ports: [{ port: 3100, protocol: TCP }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: pyroscope }
+spec:
+  podSelector: { matchLabels: { app: pyroscope } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{ podSelector: { matchExpressions: [{ key: app, operator: In, values: [grafana, vmauth, victoria-metrics] }] } }]
+      ports: [{ port: 4040, protocol: TCP }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: vmauth }
+spec:
+  podSelector: { matchLabels: { app: vmauth } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: cloudflared } }
+      ports: [{ port: 8427, protocol: TCP }]
+    - from: [{ podSelector: { matchLabels: { app: victoria-metrics } } }]
+      ports: [{ port: 8426, protocol: TCP }]
+  egress:
+    - to: [{ podSelector: { matchExpressions: [{ key: app, operator: In, values: [victoria-metrics, loki, pyroscope] }] } }]
+      ports: [{ port: 8428, protocol: TCP }, { port: 3100, protocol: TCP }, { port: 4040, protocol: TCP }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: alloy }
+spec:
+  podSelector: { matchLabels: { app: alloy } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app: victoria-metrics } } }]
+      ports: [{ port: 12345, protocol: TCP }]
+  egress:
+    - to: [{ podSelector: { matchLabels: { app: loki } } }]
+      ports: [{ port: 3100, protocol: TCP }]
+    - ports: [{ port: 443, protocol: TCP }, { port: 6443, protocol: TCP }] # the Kubernetes API
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: kube-state-metrics }
+spec:
+  podSelector: { matchLabels: { app: kube-state-metrics } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app: victoria-metrics } } }]
+      ports: [{ port: 8080, protocol: TCP }]
+  egress:
+    - ports: [{ port: 443, protocol: TCP }, { port: 6443, protocol: TCP }] # the Kubernetes API

@@ -23,7 +23,7 @@ spec:
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
           ports: [{ name: http, containerPort: 3000 }]
           env:
-            - { name: GF_SERVER_ROOT_URL, value: "https://grafana.aethyrwatch.gg" }
+            - { name: GF_SERVER_ROOT_URL, value: "https://metrics.aethyrwatch.gg" }
             - { name: GF_ANALYTICS_REPORTING_ENABLED, value: "false" }
             - { name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false" }
             - { name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES, value: "false" }
@@ -44,7 +44,7 @@ spec:
             - { name: GF_AUTH_GENERIC_OAUTH_API_URL, value: "https://auth.aethyrwatch.gg/application/o/userinfo/" }
             - { name: GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH, value: "contains(groups[*], 'admins') && 'Admin'" }
             - { name: GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_STRICT, value: "true" }
-          envFrom: [{ secretRef: { name: grafana-env } }]
+          envFrom: [{ secretRef: { name: grafana-env } }, { secretRef: { name: grafana-db } }]
           readinessProbe: { httpGet: { path: /api/health, port: http } }
           livenessProbe: { httpGet: { path: /api/health, port: http }, initialDelaySeconds: 60, failureThreshold: 5 }
           resources: { requests: { cpu: 20m, memory: 160Mi }, limits: { memory: 384Mi } }

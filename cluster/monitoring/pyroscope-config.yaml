@@ -1,0 +1,14 @@
+server: { http_listen_port: 4040, log_level: warn }
+pyroscopedb: { data_path: /data/local }
+metastore:
+  data_dir: /data/metastore/data
+  raft: { dir: /data/metastore/raft, snapshots_dir: /data/metastore/raft }
+storage: { backend: filesystem, filesystem: { dir: /data/shared } }
+limits:
+  retention_period: 7d
+  enable_query_backend_from: "2027-01-01T00:00:00Z" # its "auto" finds nothing in a store that never had the old format
+  ingestion_rate_mb: 1
+  ingestion_burst_size_mb: 8
+  max_global_series_per_tenant: 500
+self_profiling: { disable_push: true }
+analytics: { reporting_enabled: false }

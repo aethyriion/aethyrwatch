@@ -1,0 +1,42 @@
+# The one way in for the game servers, at ingest.aethyrwatch.gg. Each has a token of its own, which can only write, and only here.
+# Nothing can be read through it. What a server writes as a metric gets that server's name, whatever it says itself.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: vmauth, labels: { app: vmauth } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: vmauth } }
+  template:
+    metadata: { labels: { app: vmauth } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: vmauth
+          image: victoriametrics/vmauth:v1.159.0@sha256:67f64c6321c1703cb9c0f80e65c5ba337ff620c2b995c9feb3ccf75281ae3666
+          args:
+            - -auth.config=/config/vmauth-config.yaml
+            - -httpListenAddr=:8427
+            - -httpInternalListenAddr=:8426 # its own metrics and health; cloudflared reaches only the other port
+            - -maxConcurrentPerUserRequests=20
+            - -maxRequestBodySizeToRetry=0
+          envFrom: [{ secretRef: { name: ingest } }]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          ports: [{ name: http, containerPort: 8427 }, { name: metrics, containerPort: 8426 }]
+          readinessProbe: { httpGet: { path: /health, port: metrics } }
+          livenessProbe: { httpGet: { path: /health, port: metrics }, failureThreshold: 5 }
+          resources: { requests: { cpu: 10m, memory: 24Mi }, limits: { memory: 96Mi } }
+          volumeMounts: [{ name: config, mountPath: /config }]
+      volumes: [{ name: config, configMap: { name: vmauth } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: vmauth }
+spec:
+  selector: { app: vmauth }
+  ports: [{ name: http, port: 8427, targetPort: http }]

@@ -1,3 +1,21 @@
 apiVersion: 1
 datasources:
-  - { name: VictoriaMetrics, uid: vm, type: prometheus, access: proxy, url: "http://victoria-metrics:8428", isDefault: true, editable: false }
+  - name: VictoriaMetrics
+    uid: vm
+    type: prometheus
+    access: proxy
+    url: http://victoria-metrics:8428
+    isDefault: true
+    editable: false
+    jsonData: { timeInterval: 30s }
+  - { name: Loki, uid: loki, type: loki, access: proxy, url: "http://loki:3100", editable: false, jsonData: { maxLines: 2000 } }
+  - { name: Pyroscope, uid: pyroscope, type: grafana-pyroscope-datasource, access: proxy, url: "http://pyroscope:4040", editable: false }
+  # The players' history in the panel's database. The role can read four views and nothing else (panel/internal/store/schema.sql).
+  - name: Players
+    uid: players
+    type: grafana-postgresql-datasource
+    url: pg-rw.databases.svc.cluster.local:5432
+    user: grafana
+    editable: false
+    jsonData: { database: panel, sslmode: require, postgresVersion: 1500, maxOpenConns: 4, maxIdleConns: 1, connMaxLifetime: 3600 }
+    secureJsonData: { password: $STATS_DB_PASSWORD }

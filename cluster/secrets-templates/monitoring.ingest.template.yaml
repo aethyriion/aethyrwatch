@@ -1,0 +1,6 @@
+# Per game server, the token that it sends its figures, logs and profiles with. The same one is in OTF's variable telemetry_tokens.
+apiVersion: v1
+kind: Secret
+metadata: { name: ingest, namespace: monitoring }
+stringData:
+  TOKEN_CHICAGO: <gen:ingest-chicago>

@@ -2,8 +2,12 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: monitoring
 components: [../components/default-deny]
-resources: [victoria-metrics.yaml, grafana.yaml, networkpolicy.yaml]
+resources: [victoria-metrics.yaml, loki.yaml, pyroscope.yaml, vmauth.yaml, alloy.yaml, kube-state-metrics.yaml, grafana.yaml, networkpolicy.yaml]
 configMapGenerator:
   - { name: scrape, files: [scrape.yaml] }
+  - { name: loki, files: [loki-config.yaml] }
+  - { name: pyroscope, files: [pyroscope-config.yaml] }
+  - { name: vmauth, files: [vmauth-config.yaml] }
+  - { name: alloy, files: [config.alloy] }
   - { name: grafana-provisioning, files: [datasources.yaml, dashboards.yaml, alerts.yaml] }
-  - { name: grafana-dashboards, files: [dashboards/servers.json, dashboards/cluster.json] }
+  - { name: grafana-dashboards, files: [dashboards/online.json, dashboards/player.json, dashboards/leaderboard.json, dashboards/servers.json, dashboards/matches.json, dashboards/runtime.json, dashboards/machine.json, dashboards/logs.json, dashboards/cluster.json] }

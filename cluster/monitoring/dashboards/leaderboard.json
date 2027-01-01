@@ -1,0 +1,334 @@
+{
+ "uid": "leaderboard",
+ "title": "Leaderboard",
+ "schemaVersion": 41,
+ "editable": false,
+ "refresh": "5m",
+ "time": {
+  "from": "now-7d",
+  "to": "now"
+ },
+ "timezone": "browser",
+ "tags": [
+  "aethyrwatch"
+ ],
+ "links": [
+  {
+   "type": "dashboards",
+   "tags": [
+    "aethyrwatch"
+   ],
+   "title": "Dashboards",
+   "asDropdown": true,
+   "includeVars": false,
+   "keepTime": false
+  }
+ ],
+ "templating": {
+  "list": [
+   {
+    "name": "server",
+    "label": "Server",
+    "type": "query",
+    "datasource": {
+     "type": "prometheus",
+     "uid": "vm"
+    },
+    "query": {
+     "query": "label_values(aethyrwatch_agent_connected, server)",
+     "refId": "v"
+    },
+    "includeAll": false,
+    "multi": false,
+    "refresh": 2,
+    "sort": 1
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "bargauge",
+   "title": "Highest level",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 10,
+    "w": 8,
+    "x": 0,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#E03DBB",
+        "value": null
+       }
+      ]
+     },
+     "min": 0
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT p.shown, n.level FROM (SELECT DISTINCT ON (account) * FROM stats.history WHERE server = ${server:sqlstring} ORDER BY account, at DESC) n JOIN stats.players p USING (server, account) ORDER BY n.level DESC, n.experience DESC LIMIT 10",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "options": {
+    "displayMode": "basic",
+    "orientation": "horizontal",
+    "reduceOptions": {
+     "values": true,
+     "calcs": [],
+     "fields": ""
+    },
+    "valueMode": "text"
+   }
+  },
+  {
+   "id": 2,
+   "type": "bargauge",
+   "title": "Highest SR in any queue",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 10,
+    "w": 8,
+    "x": 8,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#E03DBB",
+        "value": null
+       }
+      ]
+     },
+     "min": 0,
+     "max": 5000
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT p.shown, (SELECT max(v::int) FROM jsonb_each_text(n.ratings) AS e (k, v)) AS sr FROM (SELECT DISTINCT ON (account) * FROM stats.history WHERE server = ${server:sqlstring} ORDER BY account, at DESC) n JOIN stats.players p USING (server, account) WHERE n.ratings <> '{}' ORDER BY 2 DESC NULLS LAST LIMIT 10",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "options": {
+    "displayMode": "basic",
+    "orientation": "horizontal",
+    "reduceOptions": {
+     "values": true,
+     "calcs": [],
+     "fields": ""
+    },
+    "valueMode": "text"
+   }
+  },
+  {
+   "id": 3,
+   "type": "bargauge",
+   "title": "Most levels gained in the time shown",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 10,
+    "w": 8,
+    "x": 16,
+    "y": 0
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "short",
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "#E03DBB",
+        "value": null
+       }
+      ]
+     },
+     "min": 0,
+     "noValue": "Nobody yet"
+    },
+    "overrides": []
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT p.shown, n.level - b.level AS gained FROM (SELECT DISTINCT ON (account) * FROM stats.history WHERE server = ${server:sqlstring} ORDER BY account, at DESC) n JOIN (SELECT DISTINCT ON (account) * FROM (SELECT *, at > $__timeFrom() AS late FROM stats.history WHERE server = ${server:sqlstring}) x ORDER BY account, late, CASE WHEN late THEN at END, at DESC) b USING (server, account) JOIN stats.players p USING (server, account) WHERE n.level > b.level ORDER BY 2 DESC LIMIT 10",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "description": "Choose the time at the top right. What staff set counts too.",
+   "options": {
+    "displayMode": "basic",
+    "orientation": "horizontal",
+    "reduceOptions": {
+     "values": true,
+     "calcs": [],
+     "fields": ""
+    },
+    "valueMode": "text"
+   }
+  },
+  {
+   "id": 4,
+   "type": "table",
+   "title": "Everybody",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "players"
+   },
+   "gridPos": {
+    "h": 16,
+    "w": 24,
+    "x": 0,
+    "y": 10
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "none",
+     "custom": {
+      "filterable": true
+     }
+    },
+    "overrides": [
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Account"
+      },
+      "properties": [
+       {
+        "id": "custom.hidden",
+        "value": true
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Name"
+      },
+      "properties": [
+       {
+        "id": "links",
+        "value": [
+         {
+          "title": "Show this player",
+          "url": "/d/player?var-server=${server}&var-player=${__data.fields.Account}"
+         }
+        ]
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Won"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "percentunit"
+       },
+       {
+        "id": "decimals",
+        "value": 0
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Hours, 30 days"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "h"
+       },
+       {
+        "id": "decimals",
+        "value": 1
+       }
+      ]
+     },
+     {
+      "matcher": {
+       "id": "byName",
+       "options": "Last online"
+      },
+      "properties": [
+       {
+        "id": "unit",
+        "value": "dateTimeFromNow"
+       }
+      ]
+     }
+    ]
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "players"
+     },
+     "refId": "A",
+     "rawSql": "SELECT p.shown AS \"Name\", p.account AS \"Account\", n.level AS \"Level\", n.level - b.level AS \"Levels gained\", (n.ratings->>'tank')::int AS \"Tank\", (n.ratings->>'damage')::int AS \"Damage\", (n.ratings->>'support')::int AS \"Support\", (n.ratings->>'open')::int AS \"Open queue\",\n (SELECT max(v::int) FROM jsonb_each_text(n.ratings) AS e (k, v)) - (SELECT max(v::int) FROM jsonb_each_text(b.ratings) AS e (k, v)) AS \"Best SR change\", (SELECT coalesce(sum(v::int), 0) FROM jsonb_each_text(n.matches) AS e (k, v)) AS \"Ranked matches\", (SELECT coalesce(sum(v::int), 0) FROM jsonb_each_text(n.wins) AS e (k, v))::float8 / nullif((SELECT coalesce(sum(v::int), 0) FROM jsonb_each_text(n.matches) AS e (k, v)), 0) AS \"Won\", s.hours AS \"Hours, 30 days\", p.last_online AS \"Last online\"\n FROM stats.players p JOIN (SELECT DISTINCT ON (account) * FROM stats.history WHERE server = ${server:sqlstring} ORDER BY account, at DESC) n USING (server, account) JOIN (SELECT DISTINCT ON (account) * FROM (SELECT *, at > $__timeFrom() AS late FROM stats.history WHERE server = ${server:sqlstring}) x ORDER BY account, late, CASE WHEN late THEN at END, at DESC) b USING (server, account)\n LEFT JOIN (SELECT account, sum(extract(epoch FROM least(seen, now()) - began)) / 3600 AS hours FROM stats.sessions WHERE server = ${server:sqlstring} AND began > now() - interval '30 days' GROUP BY account) s USING (account) ORDER BY n.level DESC, n.experience DESC",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table"
+    }
+   ],
+   "options": {
+    "sortBy": [
+     {
+      "displayName": "Level",
+      "desc": true
+     }
+    ]
+   }
+  }
+ ]
+}

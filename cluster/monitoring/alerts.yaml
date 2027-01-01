@@ -130,3 +130,108 @@ groups:
           - refId: C
             datasourceUid: __expr__
             model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
+      - uid: panic
+        title: A program of ours crashed
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: OK
+        annotations: { summary: "{{ $$labels.server }} {{ $$labels.app }}: look for panic in the dashboard Logs." }
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: loki
+            model: { refId: A, instant: true, queryType: instant, expr: 'sum by (server, app) (count_over_time({app=~"openwatch|aethyrwatch-agent|panel"} |~ `^(\S+ )?(panic|fatal error): ` [5m]))' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
+      - uid: goroutines
+        title: Goroutines keep growing
+        condition: C
+        for: 30m
+        noDataState: OK
+        execErrState: Error
+        annotations: { summary: "{{ $$labels.server }}: more than double of what it had a day ago, without more players. Look at the dashboard Go runtime." }
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: vm
+            model: { refId: A, instant: true, expr: '(go_goroutines{process="openwatch"} > 2000) / (go_goroutines{process="openwatch"} offset 1d)' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [2] } }] }
+      - uid: slow-ticks
+        title: A game server is slow
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        annotations: { summary: "{{ $$labels.server }}: 1 in 100 ticks takes longer than the 16 ms it has. Look at the profile of that time in the dashboard Go runtime." }
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: vm
+            model: { refId: A, instant: true, expr: 'aethyrwatch_tick_seconds{quantile="0.99"} * 1000' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [16] } }] }
+      - uid: udp-drops
+        title: A game server loses packets of players
+        condition: C
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        annotations: { summary: "{{ $$labels.server }}: its UDP buffers are full." }
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: vm
+            model: { refId: A, instant: true, expr: 'rate(node_netstat_Udp_RcvbufErrors{server!=""}[5m]) + rate(node_netstat_Udp_SndbufErrors{server!=""}[5m])' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [1] } }] }
+      - uid: restarts
+        title: A container keeps starting again
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        annotations: { summary: "{{ $$labels.namespace }} {{ $$labels.container }}: 4 times or more within an hour." }
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: vm
+            model: { refId: A, instant: true, expr: 'sum by (namespace, container) (increase(kube_pod_container_status_restarts_total[1h]))' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [3] } }] }
+      - uid: flux
+        title: Flux cannot apply the repository
+        condition: C
+        for: 15m
+        noDataState: OK
+        execErrState: Error
+        annotations: { summary: "{{ $$labels.kind }} {{ $$labels.name }}: run flux get all -A." }
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: vm
+            model: { refId: A, instant: true, expr: 'sum by (kind, name) (flux_resource_info{ready="False",suspended!="True"})' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
+      - uid: telemetry
+        title: A game server sends no figures
+        condition: C
+        for: 15m
+        noDataState: OK
+        execErrState: Error
+        annotations: { summary: "{{ $$labels.server }}: its agent is there, and nothing arrives at ingest.aethyrwatch.gg. Logs and profiles are missing too." }
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: vm
+            model: { refId: A, instant: true, expr: '(aethyrwatch_agent_connected == 1) unless on (server) (node_load1{server!=""})' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }

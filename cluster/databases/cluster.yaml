@@ -25,6 +25,7 @@ spec:
       - { name: authentik, ensure: present, login: true, passwordSecret: { name: db-authentik } }
       - { name: otf, ensure: present, login: true, passwordSecret: { name: db-otf } }
       - { name: panel, ensure: present, login: true, passwordSecret: { name: db-panel } }
+      - { name: grafana, ensure: present, login: true, connectionLimit: 8, passwordSecret: { name: db-grafana } } # reads the players' history: the schema stats in the database panel
   plugins:
     - name: barman-cloud.cloudnative-pg.io
       isWALArchiver: true

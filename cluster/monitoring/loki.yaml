@@ -1,0 +1,53 @@
+# The logs: one process, 30 days. The game servers leave out who wrote to whom before they send anything (alloy.alloy in
+# infra/servers/modules/server/files); the public site's privacy notice says both.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: loki }
+spec:
+  storageClassName: vultr-block-storage
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 20Gi } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: loki, labels: { app: loki } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: loki } }
+  template:
+    metadata: { labels: { app: loki } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: loki
+          image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
+          args: [-config.file=/etc/loki/config/loki-config.yaml]
+          env: [{ name: GOMEMLIMIT, value: 400MiB }]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          ports: [{ name: http, containerPort: 3100 }]
+          readinessProbe: { httpGet: { path: /ready, port: http } }
+          livenessProbe: { httpGet: { path: /ready, port: http }, initialDelaySeconds: 120, failureThreshold: 10 }
+          resources: { requests: { cpu: 20m, memory: 192Mi }, limits: { memory: 512Mi } }
+          volumeMounts:
+            - { name: data, mountPath: /loki }
+            - { name: config, mountPath: /etc/loki/config }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: data, persistentVolumeClaim: { claimName: loki } }
+        - { name: config, configMap: { name: loki } }
+        - { name: tmp, emptyDir: { sizeLimit: 256Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: loki }
+spec:
+  selector: { app: loki }
+  ports: [{ name: http, port: 3100, targetPort: http }]

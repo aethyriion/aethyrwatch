@@ -1,0 +1,8 @@
+# The password of the database role grafana, which reads the players' history. grafana-db has the same one.
+apiVersion: v1
+kind: Secret
+metadata: { name: db-grafana, namespace: databases }
+type: kubernetes.io/basic-auth
+stringData:
+  username: grafana # public
+  password: <gen:db-grafana>

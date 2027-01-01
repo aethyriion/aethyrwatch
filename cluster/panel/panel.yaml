@@ -26,6 +26,7 @@ spec:
           env:
             - { name: PANEL_URL, value: "https://panel.aethyrwatch.gg" }
             - { name: SITE_ORIGIN, value: "https://aethyrwatch.gg" }
+            - { name: METRICS_URL, value: "https://metrics.aethyrwatch.gg" }
             - { name: OIDC_ISSUER, value: "https://auth.aethyrwatch.gg/application/o/panel/" }
             - { name: OIDC_CLIENT_ID, value: panel }
             - { name: IMAGE_REPOSITORY, value: ghcr.io/aethyriion/aethyrwatch-server }
