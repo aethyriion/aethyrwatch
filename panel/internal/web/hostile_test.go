@@ -40,7 +40,8 @@ func (p *panel) hostile(name string) *hostile {
 	}
 	p.t.Cleanup(func() { ws.CloseNow() })
 	h := &hostile{ws: ws}
-	h.send("hello", "", map[string]any{"protocol": 1, "server": name, "agent": strings.Repeat("a", 30_000), "actions": []string{"players.stats", "account.rank"}})
+	h.send("hello", "", map[string]any{"protocol": 1, "server": name, "agent": strings.Repeat("a", 30_000), "actions": []string{"players.stats", "account.rank"},
+		"acts": map[string][]string{"admin": {"match", "match.set", "card", "card.maps", "maps", "map.set", "arcade.set", "season.set"}}})
 	return h
 }
 

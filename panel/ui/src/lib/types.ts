@@ -104,6 +104,8 @@ export interface Server {
 	broken?: { failed: string; digest: string; id: string; version: string };
 	/** Its agent can change what players have. */
 	profiles?: boolean;
+	/** Its agent can change the game's rules. */
+	game?: boolean;
 }
 
 /** What a player has: internal/web/profile.go. */
@@ -115,6 +117,82 @@ export interface Profile {
 	heroes: { id: string; name: string }[];
 	events: string[];
 	box_types: { id: number; name: string }[];
+}
+
+/** What players can play: internal/web/game.go. */
+export interface Queue {
+	card: string;
+	name: string;
+	/** 0: the server-wide number counts. */
+	players_to_start: number;
+	fill_running: boolean;
+	pairs_on: number;
+	pairs: number;
+	changed: boolean;
+	competitive: boolean;
+	/** In the Arcade: always, daily, event:NAMES or never */
+	shown: string;
+	/** The competitive queue of the season that runs. It has its own place in the menu. */
+	season: boolean;
+	modes: { mode: string; name: string; team_sizes: number[] | null }[] | null;
+}
+
+export interface Queues {
+	players_to_start: number;
+	queues: Queue[] | null;
+	maps: { id: string; name: string }[];
+	forced: { map: string; guid: string; forced: boolean; cannot_play: { card: string; name: string }[] | null };
+	waits: { card: string; card_name: string; pick: string; pass: boolean; players: number; shown_s: number; waited_s: number }[] | null;
+}
+
+export interface Arcade {
+	slots: { slot: number; group: string; name: string; why: string; event: string; own: { name: string } | null; plays: boolean; plays_why: string }[] | null;
+	candidates: { group: string; name: string; source: string; available: boolean; why: string; slot: number; plays: boolean }[] | null;
+}
+
+export interface Seasons {
+	season: { season: number; plays: boolean; plays_why: string };
+	default: number;
+	choices: { season: number; name: string; record: string; current: boolean }[] | null;
+}
+
+export interface RewardCode {
+	code: string;
+	label: string;
+	status: 'active' | 'expired' | 'exhausted' | 'revoked';
+	uses: number;
+	/** 0: no limit */
+	max_uses: number;
+	per_account_limit: number;
+	expires_at?: string;
+	grants: { credits: number; comp_points: number; league_tokens: number; boxes: Record<string, number> | null; items: string[] | null };
+}
+
+export interface Rewards {
+	economy: { mode: 'sandbox' | 'progression'; xp_multiplier: number };
+	codes: RewardCode[] | null;
+	box_types: { id: number; name: string }[];
+}
+
+export interface Changes {
+	forced_map: { name: string } | null;
+	players_to_start: number;
+	settings: { name: string }[] | null;
+	cards: { name: string; players_to_start: number; fill_running: boolean; pairs_changed: boolean }[] | null;
+	arcade: { slot: number; name: string }[] | null;
+	/** 0: the default */
+	competitive_season: number;
+	login_limit: number | null;
+}
+
+export interface Pair {
+	map: string;
+	map_name: string;
+	mode: string;
+	mode_name: string;
+	on: boolean;
+	unplayable: boolean;
+	why: string;
 }
 
 export interface Account {

@@ -1,6 +1,6 @@
 import { app, groups, type Values } from '#lib/app.svelte.ts';
 import { count, megabytes } from '#lib/format.ts';
-import type { Account, Match, Server } from '#lib/types.ts';
+import type { Account, Match, Queue, RewardCode, Server } from '#lib/types.ts';
 
 /** fresh gives the server as it is now, so that a dialog's numbers follow it. */
 const fresh = (s: Server) => app.servers?.find((v) => v.name === s.name) ?? s;
@@ -249,6 +249,95 @@ export function event(s: Server, name: string) {
 		button: off ? 'Turn off' : 'Turn on',
 		run: async () => {
 			if (await app.act(s, 'event', { event: name }, 'the event was being changed. It may have worked')) app.toast('good', off ? 'The event is off' : `${name} is on`, 'Players in the lobby see it now.');
+		}
+	});
+}
+
+const nameOf = (q: Queue) => q.name || `the queue without a name (${q.card.slice(-3)})`;
+const look = 'Look at the Game page before you try again.';
+
+/** playersToStart sets the number for every queue that has none of its own. */
+export function playersToStart(s: Server, n: number, own: string[], done: () => void) {
+	app.ask({
+		title: n ? `Start a match with ${count(n, 'player')}?` : 'Start matches with full teams?',
+		body: () =>
+			(n === 1
+				? 'One player who searches gets a match alone, at once.'
+				: n
+					? `A match starts as soon as ${n} players search in the same queue. That is all players together, not per team. Queues whose full teams are smaller still start with full teams.`
+					: 'A match starts when both teams are full.') +
+			' It counts from the next match, and stays after a restart.' +
+			(own.length ? ` Not for ${own.join(', ')}: ${own.length === 1 ? 'it has a number' : 'they have numbers'} of their own.` : ''),
+		button: 'Save',
+		run: async () => {
+			if (await app.act(s, 'players-to-start', { players: n }, 'the players to start were being changed. It may have worked', look)) {
+				app.toast('good', n ? `Matches start with ${count(n, 'player')}` : 'Matches start with full teams', 'It counts from the next match.');
+				done();
+			}
+		}
+	});
+}
+
+export function forceMap(s: Server, map: { id: string; name: string } | null) {
+	app.ask({
+		title: map ? `Play only ${map.name} in every queue?` : 'Let every queue play its own maps again?',
+		body: () => (map ? 'Queues that cannot play this map keep their own maps. Running matches do not change. It stays after a restart, until you stop it here.' : 'Running matches do not change.'),
+		button: map ? 'Force this map' : 'Stop forcing',
+		run: async () => {
+			if (await app.act(s, 'force-map', { map: map?.id ?? 'none' }, 'the forced map was being changed. It may have worked', look))
+				app.toast('good', map ? `Every queue plays ${map.name}` : 'No map is forced', 'It counts from the next match.');
+		}
+	});
+}
+
+/** slot puts a group into a slot of the Arcade, empties it, or gives it back to the game. */
+export function slot(s: Server, n: number, group: { group: string; name: string } | 'none' | 'reset', done = () => {}) {
+	const put = typeof group === 'object' ? group : null;
+	app.ask({
+		title: put ? `Put ${put.name || 'this group'} into slot ${n}?` : group === 'none' ? `Empty slot ${n}?` : n ? `Give slot ${n} back to the game?` : 'Give every slot back to the game?',
+		body: () => 'Every player sees it at once. Somebody with the Play screen open may have to open it again. Players who search or play in a group that leaves go on.',
+		button: put ? 'Put it there' : group === 'none' ? 'Empty it' : 'Give back',
+		run: async () => {
+			const body = group === 'reset' ? { slot: n } : { slot: n, card: put?.group ?? 'none' };
+			if (await app.act(s, group === 'reset' ? 'arcade-reset' : 'arcade-slot', body, 'the Arcade was being changed. It may have worked', look)) {
+				app.toast('good', 'The Arcade is changed', 'Players in the lobby see it now.');
+				done();
+			}
+		}
+	});
+}
+
+export function season(s: Server, n: number) {
+	app.ask({
+		title: `Play season ${n}?`,
+		body: () => 'It is for everybody, at once. Each season has its own ratings: players have no rating in it, unless they played in it here before. The ratings of the season that runs now are kept and come back with it. A ban until the season ends, ends now.',
+		button: `Play season ${n}`,
+		danger: true,
+		run: async () => {
+			if (await app.act(s, 'season', { season: n }, 'the season was being changed. It may have worked', look)) app.toast('good', `Season ${n} runs`, 'Competitive matches that run now go on to their end.');
+		}
+	});
+}
+
+export function endCode(s: Server, c: RewardCode) {
+	app.ask({
+		title: `End the code ${c.code}?`,
+		body: () => 'Nobody can use it from now on, and it cannot be started again. Players keep what they got.',
+		button: 'End it',
+		danger: true,
+		run: async () => {
+			if (await app.act(s, 'reward-revoke', { code: c.code }, `the code ${c.code} was being ended. It may have worked`, look)) app.toast('good', `${c.code} has ended`, 'Nobody can use it any more.');
+		}
+	});
+}
+
+export function resetQueue(s: Server, q: Queue) {
+	app.ask({
+		title: `Give ${nameOf(q)} its own maps again?`,
+		body: () => 'Every map that was switched on or off here goes back to how the game has it. The number of players stays.',
+		button: 'Reset the maps',
+		run: async () => {
+			if (await app.act(s, 'queue-reset', { card: q.card }, `the maps of ${nameOf(q)} were being reset. It may have worked`, look)) app.toast('good', 'The maps are reset', `${nameOf(q)} plays its own maps again.`);
 		}
 	});
 }

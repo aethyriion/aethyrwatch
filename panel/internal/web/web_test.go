@@ -237,6 +237,13 @@ var everyone = map[string]struct {
 	"GET /api/servers/{server}/accounts": {role: wire.Moderator},
 	"GET /api/servers/{server}/settings": {role: wire.Admin},
 
+	"GET /api/servers/{server}/queues":        {role: wire.Admin},
+	"GET /api/servers/{server}/queues/{card}": {role: wire.Admin},
+	"GET /api/servers/{server}/arcade":        {role: wire.Admin},
+	"GET /api/servers/{server}/season":        {role: wire.Admin},
+	"GET /api/servers/{server}/rewards":       {role: wire.Admin},
+	"GET /api/servers/{server}/changes":       {role: wire.Admin},
+
 	"GET /api/servers/{server}/accounts/{name}/profile": {role: wire.Admin},
 
 	"POST /api/servers/{server}/log":      {role: wire.Admin, body: `{}`},
@@ -271,6 +278,17 @@ var everyone = map[string]struct {
 	"player-event":     {role: wire.Admin, body: `{"name":"pike","event":"off"}`},
 	"comp-suspend":     {role: wire.Admin, body: `{"name":"pike","until":"season"}`},
 	"comp-unsuspend":   {role: wire.Admin, body: `{"name":"pike"}`},
+	"players-to-start": {role: wire.Admin, body: `{"players":2}`},
+	"queue-maps":       {role: wire.Admin, body: `{"card":"0x0630000000000001","map":"all","on":true}`},
+	"queue-only":       {role: wire.Admin, body: `{"card":"0x0630000000000001","map":"0x0800000000000001"}`},
+	"queue-reset":      {role: wire.Admin, body: `{"card":"0x0630000000000001"}`},
+	"force-map":        {role: wire.Admin, body: `{"map":"none"}`},
+	"arcade-slot":      {role: wire.Admin, body: `{"slot":1,"card":"none"}`},
+	"arcade-reset":     {role: wire.Admin, body: `{}`},
+	"season":           {role: wire.Admin, body: `{"season":31}`},
+	"economy":          {role: wire.Admin, body: `{"xp":2}`},
+	"reward-create":    {role: wire.Admin, body: `{"code":"WELCOME","per_account":1,"credits":100}`},
+	"reward-revoke":    {role: wire.Admin, body: `{"code":"OLD-CODE"}`},
 	"limit":            {role: wire.Admin, body: `{"limit":50}`},
 	"matches-per-core": {role: wire.Admin, body: `{"value":"1.25"}`},
 	"chat-block":       {role: wire.Admin, body: `{"value":"a b"}`},
@@ -315,7 +333,7 @@ func TestEveryRouteAndRole(t *testing.T) {
 		if pattern == "POST /api/logout" && who != "nobody" {
 			b = p.signIn(map[string]string{"moderator": "ivo", "admin": "mira"}[who])
 		}
-		res, text := b.do(method, p.url+strings.NewReplacer("{server}", server, "{name}", "pike").Replace(path), body, b.ours())
+		res, text := b.do(method, p.url+strings.NewReplacer("{server}", server, "{name}", "pike", "{card}", "0x0630000000000001").Replace(path), body, b.ours())
 		return res.StatusCode, text
 	}
 	role := func(pattern string) wire.Role {

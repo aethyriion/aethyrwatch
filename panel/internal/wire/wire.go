@@ -65,6 +65,14 @@ func (f *Handful[T]) UnmarshalJSON(raw []byte) (err error) {
 	return err
 }
 
+// Table is a list that one page shows: some hundred items, never a hundred thousand.
+type Table[T any] []T
+
+func (f *Table[T]) UnmarshalJSON(raw []byte) (err error) {
+	*f, err = list[T](raw, 5000)
+	return err
+}
+
 // list reads a list and gives up at the first item too many.
 func list[T any](raw []byte, most int) ([]T, error) {
 	if string(raw) == "null" {
@@ -130,6 +138,16 @@ type Hello struct {
 	// What it does for whom. An agent from before 0.2.0 has no account.rank.
 	Actions []string          `json:"actions"`
 	Acts    map[Role][]string `json:"acts"`
+}
+
+// Rules reports whether the agent can change the game's rules and use the tools in a match. One from before 0.4.0 cannot.
+func (h *Hello) Rules() bool {
+	for _, act := range []string{"match", "match.set", "card", "card.maps", "maps", "map.set", "arcade.set", "season.set"} {
+		if !slices.Contains(h.Acts[Admin], act) {
+			return false
+		}
+	}
+	return true
 }
 
 // Edits reports whether the agent can read and change what a player has.
