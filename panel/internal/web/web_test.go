@@ -238,6 +238,8 @@ var everyone = map[string]struct {
 	"GET /api/servers/{server}/suspects":                     {role: wire.Moderator},
 	"GET /api/servers/{server}/accounts/{name}/avoids":       {role: wire.Moderator},
 	"GET /api/servers/{server}/accounts/{name}/items/{hero}": {role: wire.Admin},
+	"GET /api/servers/{server}/matches/{match}":              {role: wire.Moderator},
+	"GET /api/servers/{server}/matches/{match}/tools":        {role: wire.Admin},
 	"GET /api/servers/{server}/player-options":               {role: wire.Admin},
 	"GET /api/servers/{server}/settings":                     {role: wire.Admin},
 
@@ -279,6 +281,19 @@ var everyone = map[string]struct {
 	"item":             {role: wire.Admin, body: `{"name":"pike","value":"0x0250000000000001","on":true}`},
 	"side":             {role: wire.Admin, body: `{"name":"pike","value":"attack"}`},
 	"test-ban":         {role: wire.Admin, body: `{"name":"pike"}`},
+	"bot-add":          {role: wire.Admin, body: `{"name":"%s","hero":"0x02E0000000000001","value":"enemy"}`},
+	"bot-change":       {role: wire.Admin, body: `{"name":"kesk","bot":"0x00000101","kind":"hurt","percent":50}`},
+	"bot-move":         {role: wire.Admin, body: `{"name":"kesk","bot":"0x00000101","at":"1,2,3"}`},
+	"bot-press":        {role: wire.Admin, body: `{"name":"kesk","bot":"0x00000101","kind":"fire","seconds":1}`},
+	"bots-remove":      {role: wire.Admin, body: `{"name":"kesk"}`},
+	"player-hero":      {role: wire.Admin, body: `{"name":"kesk","hero":"0x02E0000000000001"}`},
+	"player-move":      {role: wire.Admin, body: `{"name":"kesk","at":"1,2,3"}`},
+	"player-face":      {role: wire.Admin, body: `{"name":"kesk","at":"1,2,3"}`},
+	"player-heal":      {role: wire.Admin, body: `{"name":"kesk","percent":100}`},
+	"player-ult":       {role: wire.Admin, body: `{"name":"kesk","percent":100}`},
+	"player-cooldowns": {role: wire.Admin, body: `{"name":"kesk"}`},
+	"time-left":        {role: wire.Admin, body: `{"name":"kesk","seconds":60}`},
+	"join-match":       {role: wire.Admin, body: `{"name":"kesk","to":"pike","team":1}`},
 	"start":            {role: wire.Admin, body: `{"name":"pike","map":"practice"}`},
 	"rename":           {role: wire.Admin, body: `{"name":"pike","to":"Other"}`},
 	"game-admin":       {role: wire.Admin, body: `{"name":"pike","on":true}`},
@@ -332,6 +347,10 @@ func TestEveryRouteAndRole(t *testing.T) {
 		key, body := pattern, everyone[pattern].body
 		if name, ok := strings.CutPrefix(pattern, "POST /api/servers/{server}/actions/"); ok {
 			key, body = name, everyone[name].body
+			if name == "bot-add" { // whoever is still in a match by now
+				list := p.view("chicago").PlayerList
+				body = fmt.Sprintf(body, list[slices.IndexFunc(list, func(v hub.Player) bool { return v.Match != "" })].Account)
+			}
 			if name == "end-match" {
 				body = fmt.Sprintf(body, p.view("chicago").MatchList[0].ID)
 			}
@@ -348,7 +367,7 @@ func TestEveryRouteAndRole(t *testing.T) {
 		if pattern == "POST /api/logout" && who != "nobody" {
 			b = p.signIn(map[string]string{"moderator": "ivo", "admin": "mira"}[who])
 		}
-		res, text := b.do(method, p.url+strings.NewReplacer("{server}", server, "{name}", "pike", "{card}", "0x0630000000000001", "{hero}", "none").Replace(path), body, b.ours())
+		res, text := b.do(method, p.url+strings.NewReplacer("{server}", server, "{name}", "pike", "{card}", "0x0630000000000001", "{hero}", "none", "{match}", fmt.Sprintf("%016X-%016X", 2, 0xA1)).Replace(path), body, b.ours())
 		return res.StatusCode, text
 	}
 	role := func(pattern string) wire.Role {

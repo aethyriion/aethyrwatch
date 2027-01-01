@@ -175,6 +175,33 @@ try {
 		await shot(hand, 'p06-suspend');
 		await button(hand, 'Cancel').click();
 
+		// One match, and its tools.
+		await go(desk, '/matches');
+		await desk.getByRole('link', { name: 'Match 1', exact: true }).click();
+		await expect(desk, 'and can spoil it');
+		await shot(desk, 'd08-match');
+		await button(desk, 'Show the tools', false).click();
+		await desk.getByLabel('New bot next to', { exact: false }).selectOption('Hero A');
+		await button(desk, 'Add bot').click();
+		await expect(desk, 'A bot is added');
+		await button(desk, 'Hurt to half').click();
+		await expect(desk, 'Bot 1 has half its health');
+		await desk.getByLabel('Place, to move or look to').selectOption({ label: 'Where Bot 1 is' });
+		await button(desk, 'Move them there').click();
+		await expect(desk, 'is moved');
+		await shot(desk, 'd08-tools', true);
+		await button(desk, 'Remove all bots', false).click();
+		await expect(desk, 'are gone');
+		await go(hand, '/matches');
+		await hand.getByRole('link', { name: 'Match 1', exact: true }).click();
+		await button(hand, 'Show the tools', false).click();
+		await wait(500);
+		await shot(hand, 'p08-tools', true);
+		await go(mod, '/matches');
+		await mod.getByRole('link', { name: 'Match 1', exact: true }).click();
+		await expect(mod, 'Team 2');
+		if (await mod.getByText('Match tools').count()) problems.push('a moderator sees the match tools');
+
 		// End a match.
 		await go(desk, '/matches');
 		await button(desk, 'End match Match 3').click();

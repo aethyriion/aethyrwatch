@@ -21,7 +21,7 @@
 			<ul>
 				{#each list as m (m.id)}
 					<li>
-						<div><b>{m.label}</b><p>{m.queue}, {m.map}, {m.phase === 'playing' ? time(m) : phases[m.phase].toLowerCase()}, {count(m.players, 'player')}</p></div>
+						<div><b><a href="/matches/{m.id}">{m.label}</a></b><p>{m.queue}, {m.map}, {m.phase === 'playing' ? time(m) : phases[m.phase].toLowerCase()}, {count(m.players, 'player')}</p></div>
 						<button onclick={() => endMatch(s, m)}>End<span class="sr"> {m.label}</span></button>
 					</li>
 				{:else}<li>{answers(s) ? 'No match is running' : 'Not known now'}</li>{/each}
@@ -32,7 +32,7 @@
 				<tbody>
 					{#each list as m (m.id)}
 						<tr>
-							<td>{m.label}</td>
+							<td><a href="/matches/{m.id}">{m.label}</a></td>
 							<td>{m.queue}</td>
 							<td>{m.map}, {m.mode}</td>
 							<td>{phases[m.phase]}</td>
@@ -51,6 +51,11 @@
 {/if}
 
 <style>
+	td a,
+	li a {
+		display: inline-block;
+		padding: 5px 0;
+	}
 	.list {
 		padding: 4px 20px 8px;
 	}

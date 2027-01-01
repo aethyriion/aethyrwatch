@@ -2,14 +2,16 @@
 # Opens every screen of the panel in headless browsers, with pictures: ui/tests/screens.mjs says what it checks. Its parts run at
 # the same time, each with a development panel and a database of its own.
 #
-#   ./screens.sh /tmp/panel-screens      SKIP_UI=1 leaves the site as it was last built; CHROMIUM names the browser
+#   ./screens.sh /tmp/panel-screens
+#
+# SKIP_UI=1 leaves the site as it was last built, PARTS="people game" runs these parts only, and CHROMIUM names the browser.
 set -euo pipefail
 cd "$(dirname "$0")"
 out="${1:-/tmp/panel-screens}"
 mkdir -p "$out" bin
 work="$(mktemp -d)"
 name="aethyrwatch-panel-screens-$$"
-parts=(people game update lost states)
+read -ra parts <<<"${PARTS:-people game update lost states}"
 panels=()
 end() {
   for p in "${panels[@]}"; do kill "$p" 2>/dev/null || true; done

@@ -35,6 +35,7 @@ type Agent struct {
 	st       wire.Status
 	players  []player
 	matches  []match
+	bots     []bot
 	accounts []account
 	settings map[string]string
 	event    string
@@ -66,6 +67,15 @@ type match struct {
 	Players  []map[string]any `json:"players"`
 
 	began time.Time
+}
+
+// bot is one that an admin put into a player's match.
+type bot struct {
+	Account string `json:"account"`
+	Name    string `json:"name"`
+	Hero    string `json:"hero"`
+	Match   string `json:"match"`
+	Entity  string `json:"entity"`
 }
 
 type account struct {
@@ -301,7 +311,7 @@ func (a *Agent) recount() {
 		}
 		for i := range a.matches {
 			if m := &a.matches[i]; m.ID == p.Match {
-				m.Players = append(m.Players, map[string]any{"account": p.Account, "name": p.Name, "team": len(m.Players)%2 + 1, "state": "playing"})
+				m.Players = append(m.Players, map[string]any{"account": p.Account, "name": p.Name, "hero": "Hero " + string("AB"[len(m.Players)%2]), "team": len(m.Players)%2 + 1, "state": "playing"})
 			}
 		}
 	}
@@ -520,6 +530,35 @@ func (a *Agent) perform(name string, in map[string]string) (any, error) {
 		return map[string]any{"lines": []map[string]string{{"time": now, "level": "INFO", "text": "the lobby listens"}, {"time": now, "level": "ERROR", "text": "the data pack cannot be read"}}}, nil
 	case "audit.verify":
 		return map[string]int{"entries": 1840}, nil
+	case "bodies":
+		return map[string]any{"bodies": []map[string]any{{"guid": "0x02E0000000000001", "name": "Hero A", "role": "Tank", "npc": false}, {"guid": "0x02E0000000000002", "name": "Hero B", "role": "Support", "npc": false},
+			{"guid": "0x02E0000000000A01", "name": "Training Bot", "npc": true}}}, nil
+	case "bots":
+		return map[string]any{"bots": a.bots}, nil
+	case "match.snapshot":
+		list := []map[string]any{}
+		for i, p := range a.players {
+			if p.Match == in["match"] {
+				list = append(list, map[string]any{"id": fmt.Sprintf("0x%08X", i+1), "kind": "player", "account": p.Account, "team": i % 2, "position": []float64{float64(i), 0, -20.25}, "alive": true, "health": 200})
+			}
+		}
+		for i, b := range a.bots {
+			if b.Match == in["match"] {
+				list = append(list, map[string]any{"id": "0x" + b.Entity, "kind": "bot", "account": b.Name, "team": 1, "position": []float64{5, 0, float64(i)}, "alive": true, "health": 150})
+			}
+		}
+		return map[string]any{"match": in["match"], "entities": list}, nil
+	case "bot":
+		at := slices.IndexFunc(a.players, func(p player) bool { return p.Account == in["account"] && p.Match != "" })
+		if at < 0 {
+			return nil, fmt.Errorf("%s is in no match", in["account"])
+		}
+		a.bots = append(a.bots, bot{in["account"], fmt.Sprintf("Bot %d", len(a.bots)+1), "Hero A", a.players[at].Match, fmt.Sprintf("%08X", 0x101+len(a.bots))})
+	case "bots.remove":
+		n := len(a.bots)
+		a.bots = slices.DeleteFunc(a.bots, func(b bot) bool { return b.Account == in["account"] })
+		return n - len(a.bots), nil
+	case "bot.hurt", "bot.ult", "bot.press", "bot.teleport", "hero", "teleport", "player.face", "player.heal", "player.cooldown", "ult", "phase-time", "match.join":
 	case "match.end":
 		n := a.endMatch(in["id"])
 		if n < 0 {
