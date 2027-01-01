@@ -84,3 +84,23 @@ The dumps are locked in R2: for 12 days nobody can delete or change them, not ev
 3. `kubectl delete cluster.postgresql.cnpg.io -n databases pg`, commit and push, `flux resume kustomization databases`.
 4. **Take a full copy at once:** `kubectl create -f cluster/databases/backup-now.yaml`. Until it is done, the new archive cannot be restored.
 
+**From a dump,** when the archive is gone: start an empty database, then per database, with the `aws` command and the bucket's key in the environment:
+
+```sh
+sops decrypt --extract '["stringData"]["ENCRYPTION_KEY"]' cluster/secrets/databases.r2-postgres.sops.yaml | base64 -d > /dev/shm/key
+aws s3 cp --endpoint-url https://<r2_host> --sse-c AES256 --sse-c-key fileb:///dev/shm/key s3://aethyrwatch-postgres/dumps/<time>/otf.dump .
+kubectl exec -i -n databases pg-1 -c postgres -- pg_restore --clean --if-exists --no-owner --role=otf --dbname=otf < otf.dump
+rm /dev/shm/key otf.dump
+```
+
+## Alerts
+
+Grafana sends them to one Discord channel. Rules and dashboards are files in `monitoring/`; what somebody changes in Grafana's site is gone when its pod is.
+
+## Updates
+
+Change the version and the digest in the same commit, one program at a time.
+
+- **PostgreSQL and Authentik: read the release notes first,** and take a full copy of the database (`kubectl create -f cluster/databases/backup-now.yaml`). A new major version of PostgreSQL changes its files for good. Authentik changes its database at the first start and cannot go back: the way back is a restore. Go through its versions in order, without leaving out one that its notes ask for, and run `panel/test-authentik.sh` before the merge.
+- **The database's backup plugin:** look whether the new chart still knows `sseCustomerKey` (`helm show crds`), and repeat the check in `infra/bootstrap/README.md`, "Prove that the database's copies are encrypted". Kubernetes drops a setting that it does not know without an error.
+- Flux itself is pinned in `infra/bootstrap/cluster`.

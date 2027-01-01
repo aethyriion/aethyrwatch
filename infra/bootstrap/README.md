@@ -79,6 +79,15 @@ GitHub's container registry takes classic tokens only, no fine-grained ones. Tha
    flux get kustomizations --watch
    ```
 
+   **Prove that the database's copies are encrypted,** as soon as `kubectl get backup -n databases` says `completed`. A setting that the backup tool does not know would be dropped without an error, and OTF's cloud keys would lie in R2 in the clear. With the key `R2, postgres` in `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, and `AWS_DEFAULT_REGION=auto`:
+
+   ```sh
+   r2="--endpoint-url https://<r2_host>"
+   aws s3 ls $r2 --recursive s3://aethyrwatch-postgres/                       # take a name under pg/base/, one under pg/wals/, later one under dumps/
+   aws s3 cp $r2 s3://aethyrwatch-postgres/<name> /dev/null                   # for each: this MUST fail with 400, Bad Request
+   ```
+
+   When one can be read, stop: `flux suspend kustomization otf`, and do not give OTF the cloud keys until it is repaired and the readable copies are deleted.
 10. **Authentik.** Sign in at <https://auth.aethyrwatch.gg> as `akadmin`; the password is in `cluster/secrets/authentik.authentik-env.sops.yaml`. It asks for a second factor. Once, because no file can set it: System, Settings, **Avatars**: `initials`. The default sends a hash of each person's email address to gravatar.com. Then add yourself and the others as `cluster/README.md` says under "Sign-in", and keep `akadmin` for emergencies.
 11. **OTF.** `cluster/otf/README.md`. It needs the Vultr key `otf` with the node's address.
 12. **The first server.** Add it in the panel and put its token into OTF's `panel_tokens`. Copy `infra/servers/release.tfvars.example` to `release.auto.tfvars` with the real digests and keys, merge, and approve the plan. **Nobody can reach it yet.** Put your own address, and those of people in your household, into OTF's variable `tester_cidrs`. The licence calls a server public as soon as somebody from outside the household can reach it, and its source must be public then.
@@ -95,7 +104,7 @@ In this order. Before step 3 no stranger may reach a game server, and before ste
 
    Actions, General: workflows of all outside contributors wait for approval. Advanced Security: switch on **private vulnerability reporting**, secret scanning and push protection.
 3. **Packages:** make all three public.
-4. **The signing secret:** make the environment `images`, for the branch `main` alone, put `IMAGE_SIGNING_KEY` there and delete the repository's secret of that name. In `.github/workflows/images.yml`, job `sign`, add `environment: images`. The key and the agents' check stay the same.
+4. **The signing secret:** make the environment `images`, for the branch `main` alone, put `IMAGE_SIGNING_KEY` there and delete the repository's secret of that name. In `.github/workflows/images.yml`, jobs `key` and `sign`, add `environment: images`. The key and the agents' check stay the same.
 5. **The public page.** In Cloudflare: Workers & Pages, connect this repository. Build command `site/check` (it holds back an unfinished page), build output `site/public`, production branch `main`, previews off, domain `aethyrwatch.gg`. It needs no secret. Turn off Web Analytics, and for the zone Rocket Loader and Email Address Obfuscation: they put scripts into the page, which its headers block.
 6. **Open the servers:** in `infra/servers/main.tf`, `public = true`. Merge, and approve the plan: it changes firewall rules and nothing else. Then empty `tester_cidrs`.
 7. **Take the private keys back.**
