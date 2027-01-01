@@ -49,7 +49,7 @@ jobs:
           }
           part infrastructure '(infra|cluster|scripts|release|image|server|agent/internal/(policy|redact)|authentik-theme|\.github)/|[^/]+$|panel/Dockerfile'
           files=$(grep -v '\.md$' <<<"$files") || true
-          part agent 'agent/'
+          part agent '(agent|server/internal/app)/' # a test compares the agent's list with the server's acts
           part panel '(panel|agent)/'
           part authentik '(panel/(internal|cmd)|cluster/authentik|authentik-theme/blueprints)/|panel/(go\.|test-authentik)'
           part pages '(site|authentik-theme|brand)/'

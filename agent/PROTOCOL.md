@@ -87,6 +87,13 @@ The acts that change what a player has (`account.balance`, `account.sr`, `accoun
 
 There is no action that runs a command, and unknown arguments are an error. The acts and their roles are in `internal/policy`; `docs/ADMIN-PROTOCOL.md` of the server describes them. `setting.set` takes only `OW174_SIGNUP_CODE`, `OW174_CHAT_BLOCK`, `OW174_CHAT_STAR` and `OW174_MATCHES_PER_CORE`.
 
+Since 0.4.0 the list also has the acts for the Play menu, the Arcade, the season, reward codes, the economy, single items, and the tools in a running match. An older agent refuses them, so look in `hello` first. Four rules come with them:
+
+- `setting.set` takes eleven more switches, each with fixed values (`settable` in `internal/policy`). An empty value is the default.
+- `match.set` with `card` needs `fill`, `on` or `off`. The server would turn the rule off without a word.
+- `level.all` and `sr.all` change every account for good. They are refused while an operation runs, and unless this machine made a backup in the last 15 minutes: send `backup` first.
+- `economy.set` holds until the server restarts.
+
 ### What the panel must keep secret
 
 - Passwords: only in the request. Not in logs, traces, the audit table or an error page.

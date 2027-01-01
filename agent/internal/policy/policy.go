@@ -26,9 +26,7 @@ type act struct {
 	args []string
 }
 
-// acts is the whole list. account.create, account.password and account.set are left out on purpose: passwords go through the
-// agent's own account actions. So are the test acts, the add-on acts, switch.set, and level.all and sr.all, where one mistake hits
-// every player.
+// acts is the whole list. What the server has beside it is in Refused, with the reason.
 var acts = map[string]act{
 	"server.info": {Moderator, nil},
 	"players":     {Moderator, []string{"fields"}},
@@ -77,10 +75,113 @@ var acts = map[string]act{
 	"log.tail":            {Admin, []string{"limit", "level"}},
 	"audit.list":          {Admin, []string{"limit", "after"}},
 	"audit.verify":        {Admin, nil},
+
+	// The Play menu, the Arcade, the season and what players can earn.
+	"match":              {Admin, nil},
+	"match.set":          {Admin, []string{"card", "players", "fill"}},
+	"card":               {Admin, []string{"card", "fields"}},
+	"card.maps":          {Admin, []string{"card", "state", "map", "mode"}},
+	"card.only":          {Admin, []string{"card", "map", "mode"}},
+	"card.reset":         {Admin, []string{"card"}},
+	"maps":               {Admin, []string{"fields"}},
+	"map":                {Admin, []string{"fields"}},
+	"map.set":            {Admin, []string{"map", "fields"}},
+	"queue.accuracy":     {Admin, nil},
+	"arcade":             {Admin, []string{"account"}},
+	"arcade.set":         {Admin, []string{"slot", "group"}},
+	"arcade.reset":       {Admin, []string{"slot"}},
+	"season":             {Admin, nil},
+	"season.set":         {Admin, []string{"season"}},
+	"economy.status":     {Admin, nil},
+	"economy.set":        {Admin, []string{"mode", "xp_multiplier"}},
+	"reward.code.list":   {Admin, nil},
+	"reward.code.create": {Admin, []string{"code", "label", "max_uses", "per_account_limit", "expires_in", "credits", "comp_points", "league_tokens", "boxes", "box_type", "items"}},
+	"reward.code.revoke": {Admin, []string{"code"}},
+
+	// More for one player.
+	"items":           {Admin, []string{"account", "hero", "kind"}},
+	"challenges":      {Admin, nil},
+	"challenge.set":   {Admin, []string{"account", "challenge"}},
+	"event.greet":     {Admin, []string{"account"}},
+	"team.set":        {Admin, []string{"account", "side"}},
+	"account.testban": {Admin, []string{"name"}},
+	"start":           {Admin, []string{"account", "what", "mode", "players", "card"}},
+
+	// Tools in a running match. They can spoil it, so the panel asks first.
+	"bodies":          {Admin, []string{"kind"}},
+	"bots":            {Admin, []string{"account"}},
+	"match.snapshot":  {Admin, []string{"match"}},
+	"match.join":      {Admin, []string{"account", "with", "team"}},
+	"bot":             {Admin, []string{"account", "hero", "mode", "place"}},
+	"bot.press":       {Admin, []string{"account", "buttons", "ticks", "bot", "face", "walk"}},
+	"bot.ult":         {Admin, []string{"account", "bot", "share"}},
+	"bot.hurt":        {Admin, []string{"account", "share", "bot"}},
+	"bot.teleport":    {Admin, []string{"account", "bot", "at"}},
+	"bots.remove":     {Admin, []string{"account"}},
+	"hero":            {Admin, []string{"account", "hero"}},
+	"ult":             {Admin, []string{"account", "share"}},
+	"phase-time":      {Admin, []string{"account", "seconds", "phase"}},
+	"teleport":        {Admin, []string{"account", "at"}},
+	"player.face":     {Admin, []string{"account", "yaw", "pitch", "at"}},
+	"player.heal":     {Admin, []string{"account", "share", "bot"}},
+	"player.cooldown": {Admin, []string{"account", "button"}},
+
+	// Every account at once. The agent wants a fresh backup first: see ForAll.
+	"level.all": {Admin, []string{"level"}},
+	"sr.all":    {Admin, []string{"queue", "sr"}},
 }
 
-// settable are the switches the panel may set. The others are for developers, and some of them change the game for everyone.
-var settable = []string{"OW174_SIGNUP_CODE", "OW174_CHAT_BLOCK", "OW174_CHAT_STAR", "OW174_MATCHES_PER_CORE"}
+// Refused are the server's other acts, and why none of them passes. A test compares both lists with the server's source, so that a
+// new version brings no act that nobody looked at.
+var Refused = map[string]string{
+	"acts":                 "the agent's own list says what the panel may do",
+	"account.create":       "passwords go through the agent's own account actions",
+	"account.password":     "passwords go through the agent's own account actions",
+	"account.set":          "passwords go through the agent's own account actions",
+	"switch.set":           "setting.set does the same and checks the value",
+	"switches":             "settings shows the same and more",
+	"audit.head":           "audit.list has it",
+	"mode-var":             "writes into the running mode's script by number, and a wrong one breaks the match",
+	"mode-state":           "writes into the running mode's script by number, and a wrong one breaks the match",
+	"mode-pass":            "writes into the running mode's script by number, and a wrong one breaks the match",
+	"map.collision":        "raw geometry for a map viewer",
+	"map.objects":          "raw geometry for a map viewer",
+	"map.routes":           "raw geometry for a map viewer",
+	"map.volumes":          "raw geometry for a map viewer",
+	"games":                "is about games that run on the server's own machine",
+	"game.add":             "is about games that run on the server's own machine",
+	"game.remove":          "is about games that run on the server's own machine",
+	"addons":               "add-ons are programs, and the image has none",
+	"addon.on":             "starts a program on the server",
+	"addon.off":            "add-ons are programs, and the image has none",
+	"integrity.status":     "is about what players' own computers report: the privacy notice comes first",
+	"integrity.sessions":   "is about what players' own computers report: the privacy notice comes first",
+	"integrity.detections": "is about what players' own computers report: the privacy notice comes first",
+	"aimstats.recent":      "has each player's statistics from single matches: the privacy notice comes first",
+}
+
+// ForAll reports whether an act changes every account at once and for good.
+func ForAll(name string) bool { return name == "level.all" || name == "sr.all" }
+
+// settable are the switches the panel may set, and what each may be. nil: any text. Every one may be empty, which is the default. The
+// others log what players do, name files or addresses, or are tests of the network code; one lets shots go where nobody aimed.
+var settable = map[string][]string{
+	"OW174_SIGNUP_CODE":      nil,
+	"OW174_CHAT_BLOCK":       nil,
+	"OW174_CHAT_STAR":        nil,
+	"OW174_MATCHES_PER_CORE": nil,
+	"OW174_NO_REPLAYS":       {"on"},
+	"OW174_NO_COMMS":         {"on"},
+	"OW174_NO_DAMAGE":        {"on"},
+	"OW174_GOD_MODE":         {"on"},
+	"OW174_NO_COMBAT_MODS":   {"on"},
+	"OW174_FOG":              {"on"},
+	"OW174_REWIND_CAP":       {"150", "200", "250", "off"},
+	"OW174_COMMAND_LEAD":     {"0", "1", "2"},
+	"OW174_SHOWN_DELAY":      {"0", "1", "2", "3"},
+	"OW174_RESTART":          {"leave:500", "inplace"},
+	"OW174_WORKSHOP_FETCH":   {"off"},
+}
 
 const maxArgs = 8 << 10
 
@@ -106,8 +207,20 @@ func Check(role Role, name string, args map[string]string) error {
 	if size > maxArgs {
 		return fmt.Errorf("the arguments are over %d bytes", maxArgs)
 	}
-	if name == "setting.set" && !slices.Contains(settable, args["name"]) {
-		return fmt.Errorf("the setting %q cannot be set from the panel", args["name"])
+	switch name {
+	case "setting.set":
+		choices, ok := settable[args["name"]]
+		if !ok {
+			return fmt.Errorf("the setting %q cannot be set from the panel", args["name"])
+		}
+		if v := args["value"]; choices != nil && v != "" && !slices.Contains(choices, v) {
+			return fmt.Errorf("the setting %q cannot be %q", args["name"], v)
+		}
+	case "match.set":
+		// Without fill the server turns the card's rule off and says nothing.
+		if args["card"] != "" && args["fill"] != "on" && args["fill"] != "off" {
+			return fmt.Errorf("the act %q needs fill, on or off, with a card", name)
+		}
 	}
 	return nil
 }
