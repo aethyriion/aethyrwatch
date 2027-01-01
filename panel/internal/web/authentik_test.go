@@ -81,16 +81,6 @@ func (k *authentik) group(name, change, user string) {
 	k.api("POST", fmt.Sprintf("core/groups/%v/%s_user/", g.Results[0].PK, change), map[string]any{"pk": json.Number(k.users[user])}, nil)
 }
 
-func (k *authentik) provider(change map[string]any) {
-	k.t.Helper()
-	var p found
-	k.api("GET", "providers/oauth2/?name=panel", nil, &p)
-	if len(p.Results) != 1 {
-		k.t.Fatal("no provider")
-	}
-	k.api("PATCH", fmt.Sprintf("providers/oauth2/%v/", p.Results[0].PK), change, nil)
-}
-
 // user makes somebody with a second factor, which the blueprints ask for.
 func (k *authentik) user(name, group string) {
 	k.t.Helper()
@@ -250,12 +240,9 @@ func TestRealAuthentik(t *testing.T) {
 		}
 		return d.Round(time.Minute)
 	}
-	k.signIn(p, "mira", 0)
-	t.Log("a session with the blueprints as they are lasts", life())
-	k.provider(map[string]any{"access_token_validity": "hours=12", "logout_method": "backchannel", "logout_uri": os.Getenv("SINK_URL")})
-	mira := k.signIn(p, "mira", 1)
+	mira := k.signIn(p, "mira", 0)
 	if d := life(); d != 12*time.Hour {
-		t.Error("a session with tokens of 12 hours lasts", d)
+		t.Error("a session lasts", d)
 	}
 
 	p.older("6 minutes")
@@ -298,7 +285,7 @@ func TestRealAuthentik(t *testing.T) {
 	ivo = k.signIn(p, "ivo", 1)
 	stream = ivo.stream()
 	// Its call about the disabled user can be late. That one is about another session, and must not end this one.
-	p.until("Authentik says that the disabled user's session ended", func() bool { return len(k.sink()) > 0 })
+	k.calls("the disabled user's session ended", 1)
 	relay := func(calls []string) {
 		t.Helper()
 		for _, said := range calls {
@@ -314,7 +301,7 @@ func TestRealAuthentik(t *testing.T) {
 		t.Error("the call about another session ended this one:", n)
 	}
 	k.end("ivo")
-	p.until("Authentik says that the session ended", func() bool { return len(k.sink()) > len(old) })
+	k.calls("the session ended", len(old)+1)
 	relay(k.sink()[len(old):])
 	p.closes(stream, 4401)
 	if n := code(ivo, "/api/me"); n != 401 {
@@ -323,7 +310,7 @@ func TestRealAuthentik(t *testing.T) {
 
 	// Without the call, the check finds it as well.
 	k.group("admins", "add", "mira")
-	mira = k.signIn(p, "mira", 2)
+	mira = k.signIn(p, "mira", 1)
 	k.end("mira")
 	p.older("6 minutes")
 	if n := code(mira, "/api/me"); n != 401 {
@@ -331,7 +318,7 @@ func TestRealAuthentik(t *testing.T) {
 	}
 
 	// An outage: the server hangs.
-	mira = k.signIn(p, "mira", 3)
+	mira = k.signIn(p, "mira", 2)
 	docker := func(args ...string) {
 		t.Helper()
 		if out, err := exec.CommandContext(t.Context(), "docker", args...).CombinedOutput(); err != nil {
@@ -373,6 +360,19 @@ func (k *authentik) end(name string) {
 	for _, s := range sessions.Results {
 		k.api("DELETE", "core/authenticated_sessions/"+s.UUID+"/", nil, nil)
 	}
+}
+
+// calls waits until Authentik has sent n sign-outs.
+func (k *authentik) calls(what string, n int) {
+	k.t.Helper()
+	began := time.Now()
+	for len(k.sink()) < n {
+		if time.Since(began) > 5*time.Minute {
+			k.t.Fatal("Authentik never says that", what)
+		}
+		time.Sleep(time.Second)
+	}
+	k.t.Log("Authentik says that", what, "after", time.Since(began).Round(time.Second))
 }
 
 // sink gives the sign-outs that Authentik has sent.
