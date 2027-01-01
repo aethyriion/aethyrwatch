@@ -42,6 +42,7 @@ spec:
             - { name: GF_AUTH_GENERIC_OAUTH_AUTH_URL, value: "https://auth.aethyrwatch.gg/application/o/authorize/" }
             - { name: GF_AUTH_GENERIC_OAUTH_TOKEN_URL, value: "https://auth.aethyrwatch.gg/application/o/token/" }
             - { name: GF_AUTH_GENERIC_OAUTH_API_URL, value: "https://auth.aethyrwatch.gg/application/o/userinfo/" }
+            - { name: GF_AUTH_GENERIC_OAUTH_EMAIL_ATTRIBUTE_PATH, value: "email || preferred_username" } # staff need no email address in Authentik
             - { name: GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH, value: "contains(groups[*], 'admins') && 'Admin'" }
             - { name: GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_STRICT, value: "true" }
           envFrom: [{ secretRef: { name: grafana-env } }, { secretRef: { name: grafana-db } }]

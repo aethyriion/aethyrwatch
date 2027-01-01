@@ -16,7 +16,7 @@ groups:
         for: 5m
         noDataState: Alerting
         execErrState: Error
-        annotations: { summary: "{{ $$labels.server }}: no status. Players may still be playing: look at the game server first." }
+        annotations: { summary: "{{ $labels.server }}: no status. Players may still be playing: look at the game server first." }
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -31,7 +31,7 @@ groups:
         for: 5m
         noDataState: OK
         execErrState: Error
-        annotations: { summary: "{{ $$labels.server }}: the agent is there and the server does not answer." }
+        annotations: { summary: "{{ $labels.server }}: the agent is there and the server does not answer." }
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -46,7 +46,7 @@ groups:
         for: 10m
         noDataState: OK
         execErrState: Error
-        annotations: { summary: "{{ $$labels.server }}: over 1% of the ticks. Lower OW174_MATCHES_PER_CORE or take a larger plan." }
+        annotations: { summary: "{{ $labels.server }}: over 1% of the ticks. Lower OW174_MATCHES_PER_CORE or take a larger plan." }
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -61,7 +61,7 @@ groups:
         for: 15m
         noDataState: OK
         execErrState: Error
-        annotations: { summary: "{{ $$labels.server }}" }
+        annotations: { summary: "{{ $labels.server }}" }
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -76,12 +76,12 @@ groups:
         for: 15m
         noDataState: OK
         execErrState: Error
-        annotations: { summary: "{{ $$labels.volume }}" }
+        annotations: { summary: "{{ $labels.volume }}" }
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
             datasourceUid: vm
-            model: { refId: A, instant: true, expr: "100 - 100 * (label_replace(aethyrwatch_disk_free_bytes / aethyrwatch_disk_total_bytes, \"volume\", \"$$1\", \"server\", \"(.*)\") or label_replace(kubelet_volume_stats_available_bytes / kubelet_volume_stats_capacity_bytes, \"volume\", \"$$1\", \"persistentvolumeclaim\", \"(.*)\"))" }
+            model: { refId: A, instant: true, expr: "100 - 100 * (label_replace(aethyrwatch_disk_free_bytes / aethyrwatch_disk_total_bytes, \"volume\", \"$1\", \"server\", \"(.*)\") or label_replace(kubelet_volume_stats_available_bytes / kubelet_volume_stats_capacity_bytes, \"volume\", \"$1\", \"persistentvolumeclaim\", \"(.*)\"))" }
           - refId: C
             datasourceUid: __expr__
             model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [85] } }] }
@@ -121,7 +121,7 @@ groups:
         for: 0s
         noDataState: OK
         execErrState: Error
-        annotations: { summary: "{{ $$labels.namespace }} {{ $$labels.container }}: see the memory budget in cluster/README.md." }
+        annotations: { summary: "{{ $labels.namespace }} {{ $labels.container }}: see the memory budget in cluster/README.md." }
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -136,7 +136,7 @@ groups:
         for: 0s
         noDataState: OK
         execErrState: OK
-        annotations: { summary: "{{ $$labels.server }} {{ $$labels.app }}: look for panic in the dashboard Logs." }
+        annotations: { summary: "{{ $labels.server }} {{ $labels.app }}: look for panic in the dashboard Logs." }
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -151,7 +151,7 @@ groups:
         for: 30m
         noDataState: OK
         execErrState: Error
-        annotations: { summary: "{{ $$labels.server }}: more than double of what it had a day ago, without more players. Look at the dashboard Go runtime." }
+        annotations: { summary: "{{ $labels.server }}: more than double of what it had a day ago, without more players. Look at the dashboard Go runtime." }
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -166,7 +166,7 @@ groups:
         for: 5m
         noDataState: OK
         execErrState: Error
-        annotations: { summary: "{{ $$labels.server }}: 1 in 100 ticks takes longer than the 16 ms it has. Look at the profile of that time in the dashboard Go runtime." }
+        annotations: { summary: "{{ $labels.server }}: 1 in 100 ticks takes longer than the 16 ms it has. Look at the profile of that time in the dashboard Go runtime." }
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -181,7 +181,7 @@ groups:
         for: 5m
         noDataState: OK
         execErrState: Error
-        annotations: { summary: "{{ $$labels.server }}: its UDP buffers are full." }
+        annotations: { summary: "{{ $labels.server }}: its UDP buffers are full." }
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -196,7 +196,7 @@ groups:
         for: 0s
         noDataState: OK
         execErrState: Error
-        annotations: { summary: "{{ $$labels.namespace }} {{ $$labels.container }}: 4 times or more within an hour." }
+        annotations: { summary: "{{ $labels.namespace }} {{ $labels.container }}: 4 times or more within an hour." }
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -211,7 +211,7 @@ groups:
         for: 15m
         noDataState: OK
         execErrState: Error
-        annotations: { summary: "{{ $$labels.kind }} {{ $$labels.name }}: run flux get all -A." }
+        annotations: { summary: "{{ $labels.kind }} {{ $labels.name }}: run flux get all -A." }
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
@@ -226,7 +226,7 @@ groups:
         for: 15m
         noDataState: OK
         execErrState: Error
-        annotations: { summary: "{{ $$labels.server }}: its agent is there, and nothing arrives at ingest.aethyrwatch.gg. Logs and profiles are missing too." }
+        annotations: { summary: "{{ $labels.server }}: its agent is there, and nothing arrives at ingest.aethyrwatch.gg. Logs and profiles are missing too." }
         data:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
