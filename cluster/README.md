@@ -20,16 +20,17 @@ Requests are what the node reserves; limits are where the kernel stops a contain
 | VictoriaMetrics | 192 | 448 | 94 |
 | Loki | 192 | 512 | 46 with little in it |
 | Pyroscope | 160 | 448 | 90 with little in it |
-| Alloy | 128 | 256 | 50 |
+| Alloy, with the check of the game servers from outside | 128 | 256 | 50 without the check |
 | vmauth | 24 | 96 | 4 |
 | kube-state-metrics | 32 | 96 | |
+| udp-probe | 32 | 64 | 22 in a test outside the cluster |
 | Grafana | 160 | 384 | 262 |
 | cloudflared | 48 | 128 | 21, not connected |
 | Panel | 64 | 128 | 28 at its peak |
 | The nightly dump, for a few seconds | 64 | 256 | |
-| **Total** | **3456** | **8232** | |
+| **Total** | **3488** | **8296** | |
 
-The node has 8192, of which Vultr's own parts (kubelet, Calico, CSI, CoreDNS) take an estimated 900. So the limits together are about 900 more than there is, and not every container can be at its limit at once; what they use in fact is far below. When the dashboard **Cluster** shows over 85% of the node in use, take a larger one (`vhp-4c-12gb-amd`). CPU requests are 0.5 of 4 cores. Something new has to fit in here: update the table with it. The next step up is a larger node, not a second one, because the volumes hang on one.
+The node has 8192, of which Vultr's own parts (kubelet, Calico, CSI, CoreDNS) take an estimated 900. So the limits together are about 1000 more than there is, and not every container can be at its limit at once; what they use in fact is far below. When the dashboard **Cluster** shows over 85% of the node in use, take a larger one (`vhp-4c-12gb-amd`). CPU requests are 0.5 of 4 cores. Something new has to fit in here: update the table with it. The next step up is a larger node, not a second one, because the volumes hang on one.
 
 ## Rules
 
@@ -110,6 +111,8 @@ rm /dev/shm/key otf.dump
 | Players' levels, ranks and visits | the agent, through the panel | PostgreSQL, the schema `stats` | until the account is deleted; visits 90 days |
 
 Game servers send to `ingest.aethyrwatch.gg`. There `vmauth` takes one token per server, which can only write, and puts the server's name on its metrics. For one more server, add `TOKEN_<SERVER>` to the secret `ingest`, a user to `monitoring/vmauth-config.yaml`, and the token to OTF's variable `telemetry_tokens`.
+
+**From outside**, Alloy in the cluster does every 30 s what a player's launcher does first: it asks each game server's sign-in port for its version, and looks whether the lobby and the voice chat take a connection (`monitoring/config.alloy`, `probe_success`). The agent's own status comes from the machine itself, so only this notices a firewall, a DNS name or a network that keeps players out. The game's UDP port gets the route probe that a joining launcher sends, from the pod `udp-probe` (`monitoring/udp-probe.py`), because Alloy's prober knows no UDP. Nobody is signed in, and the voice chat's UDP ports are not asked. For one more server, add its three targets there and its address to `TARGETS` in `monitoring/udp-probe.yaml`. While `public` in `infra/servers/main.tf` is `false`, the check fails unless the node's address is in `tester_cidrs`.
 
 **Who wrote or whispered to whom never leaves a game server**: its Alloy drops those lines. The privacy notice promises that, and the periods above too. Change them together.
 

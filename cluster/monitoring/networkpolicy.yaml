@@ -25,15 +25,15 @@ spec:
   podSelector: { matchLabels: { app: victoria-metrics } }
   policyTypes: [Ingress, Egress]
   ingress:
-    - from: [{ podSelector: { matchExpressions: [{ key: app, operator: In, values: [grafana, vmauth] }] } }]
+    - from: [{ podSelector: { matchExpressions: [{ key: app, operator: In, values: [grafana, vmauth, alloy] }] } }]
       ports: [{ port: 8428, protocol: TCP }]
     - from: # it says when the nightly dump arrived
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: databases } }
           podSelector: { matchLabels: { app: dump } }
       ports: [{ port: 8428, protocol: TCP }]
   egress:
-    - to: [{ podSelector: { matchExpressions: [{ key: app, operator: In, values: [loki, pyroscope, vmauth, alloy, kube-state-metrics] }] } }]
-      ports: [{ port: 3100, protocol: TCP }, { port: 4040, protocol: TCP }, { port: 8426, protocol: TCP }, { port: 12345, protocol: TCP }, { port: 8080, protocol: TCP }]
+    - to: [{ podSelector: { matchExpressions: [{ key: app, operator: In, values: [loki, pyroscope, vmauth, alloy, kube-state-metrics, udp-probe] }] } }]
+      ports: [{ port: 3100, protocol: TCP }, { port: 4040, protocol: TCP }, { port: 8426, protocol: TCP }, { port: 12345, protocol: TCP }, { port: 8080, protocol: TCP }, { port: 9116, protocol: TCP }]
     - to:
         - namespaceSelector: { matchExpressions: [{ key: kubernetes.io/metadata.name, operator: In, values: [authentik, cert-manager, cnpg-system, flux-system] }] }
       ports: [{ port: 9300, protocol: TCP }, { port: 9402, protocol: TCP }, { port: 8080, protocol: TCP }]
@@ -90,6 +90,10 @@ spec:
   egress:
     - to: [{ podSelector: { matchLabels: { app: loki } } }]
       ports: [{ port: 3100, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app: victoria-metrics } } }] # what the check of the game servers found
+      ports: [{ port: 8428, protocol: TCP }]
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16] } }] # the game servers, as a player reaches them: sign-in, lobby, voice chat
+      ports: [{ port: 13726, protocol: TCP }, { port: 13724, protocol: TCP }, { port: 5222, protocol: TCP }]
     - ports: [{ port: 443, protocol: TCP }, { port: 6443, protocol: TCP }] # the Kubernetes API
 ---
 apiVersion: networking.k8s.io/v1
@@ -103,3 +107,16 @@ spec:
       ports: [{ port: 8080, protocol: TCP }]
   egress:
     - ports: [{ port: 443, protocol: TCP }, { port: 6443, protocol: TCP }] # the Kubernetes API
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: udp-probe }
+spec:
+  podSelector: { matchLabels: { app: udp-probe } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app: victoria-metrics } } }]
+      ports: [{ port: 9116, protocol: TCP }]
+  egress:
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16] } }] # the game servers' game port, as a player reaches it
+      ports: [{ port: 13730, protocol: UDP }]
