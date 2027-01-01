@@ -36,6 +36,9 @@ func (h *Hub) Samples() []Sample {
 		put("server_up", flag(st.Server.Up))
 		put("players", float64(st.Server.Players))
 		put("matches", float64(st.Server.Matches))
+		if st.Server.InMatches != nil {
+			put("players_in_matches", float64(*st.Server.InMatches))
+		}
 		put("searching", float64(st.Server.Searching))
 		put("signed_in", float64(st.Server.SignedIn))
 		put("waiting", float64(st.Server.Waiting))

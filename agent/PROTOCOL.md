@@ -102,7 +102,14 @@ There is no action that runs a command, and unknown arguments are an error. The 
 
 The panel offers these on `GET /metrics` at port **9090**, which the tunnel does not route; its site and API are on port **8080**. VictoriaMetrics scrapes 9090, so a game server needs no route to the metrics store. All gauges have the label `server`; a server without a status for 30 s gives only `aethyrwatch_agent_connected 0`.
 
-`aethyrwatch_agent_connected`, `aethyrwatch_server_up`, `aethyrwatch_players`, `aethyrwatch_matches`, `aethyrwatch_searching`, `aethyrwatch_signed_in`, `aethyrwatch_waiting`, `aethyrwatch_login_limit`, `aethyrwatch_ticks_total`, `aethyrwatch_ticks_skipped_total`, `aethyrwatch_matches_refused_total`, `aethyrwatch_host_cpu_percent`, `aethyrwatch_host_steal_percent`, `aethyrwatch_host_load1`, `aethyrwatch_host_memory_total_bytes`, `aethyrwatch_host_memory_available_bytes`, `aethyrwatch_server_memory_bytes`, `aethyrwatch_disk_total_bytes`, `aethyrwatch_disk_free_bytes`, `aethyrwatch_backup_stored_age_seconds`, `aethyrwatch_operation_running`, and `aethyrwatch_server_info{release,commit} 1`.
+`aethyrwatch_agent_connected`, `aethyrwatch_server_up`, `aethyrwatch_players`, `aethyrwatch_matches`, `aethyrwatch_searching`, `aethyrwatch_players_in_matches`, `aethyrwatch_signed_in`, `aethyrwatch_waiting`, `aethyrwatch_login_limit`, `aethyrwatch_ticks_total`, `aethyrwatch_ticks_skipped_total`, `aethyrwatch_matches_refused_total`, `aethyrwatch_host_cpu_percent`, `aethyrwatch_host_steal_percent`, `aethyrwatch_host_load1`, `aethyrwatch_host_memory_total_bytes`, `aethyrwatch_host_memory_available_bytes`, `aethyrwatch_server_memory_bytes`, `aethyrwatch_disk_total_bytes`, `aethyrwatch_disk_free_bytes`, `aethyrwatch_backup_stored_age_seconds`, `aethyrwatch_operation_running`, and `aethyrwatch_server_info{release,commit} 1`.
+
+### Figures for the metrics store
+
+These do not go through the panel. Every 15 s the agent writes them to a file (`metrics` in `agent.json`; empty: none), in Prometheus' text format, and Alloy on the same machine reads it. They come from two places:
+
+- **Go's profiler in OpenWatch** (`profiler` in `agent.json`, `OW_PPROF` in the server): the runtime's `go_…` figures with `process="openwatch"`. The agent's own have `process="agent"`. `aethyrwatch_profiler_up` says whether the profiler answered.
+- **OpenWatch's log**, which has two lines with timings every 10 s while matches run: `aethyrwatch_tick_seconds`, `aethyrwatch_tick_late_seconds`, `aethyrwatch_datagram_wait_seconds`, `aethyrwatch_thread_wait_seconds` (each by `quantile`; 1 is the slowest), `aethyrwatch_gc_cores` and others. Without matches they are left out, so a graph has a gap and not an old value.
 
 ## Images: how an update appears
 
