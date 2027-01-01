@@ -41,6 +41,9 @@ test('the steps of an operation', () => {
 	assert.deepEqual(short(operation('restart', ['hold', 'swap', 'open'], { ended: at(500) })), ['hold done', 'swap done', 'open done']);
 	const back = operation('update', ['download', 'backup', 'hold', 'wait', 'swap', 'check', 'rollback'], { ended: at(500) });
 	assert.deepEqual(short(back).slice(-3), ['swap done', 'check failed', 'rollback back']);
+	const lost = operation('update', ['download', 'swap', 'check', 'rollback'], { ended: at(500), from_copy: true, lost: true });
+	assert.deepEqual(short(lost), ['download done', 'swap done', 'check failed', 'rollback failed'], 'no backup and no wait after a failed rollback');
+	assert.deepEqual(short(operation('update', ['download', 'swap'], { from_copy: true })), ['download done', 'swap now', 'check next', 'open next']);
 	const stopped = operation('update', ['download', 'backup', 'hold', 'wait', 'open'], { ended: at(300), ok: false, detail: 'the server was not touched: cancelled' });
 	assert.equal(steps(server, stopped, 0, false)[3].text, 'Cancelled. The matches go on.');
 	assert.deepEqual(short(operation('update', ['download'], { ended: at(50) })), ['download done'], 'what never began is not listed');

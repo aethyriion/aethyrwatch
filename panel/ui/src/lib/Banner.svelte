@@ -44,4 +44,16 @@
 		letter-spacing: 0;
 		margin-bottom: 4px;
 	}
+	@media (max-width: 999px) {
+		.banner {
+			flex-wrap: wrap;
+		}
+		.banner > div {
+			flex: 1;
+		}
+		.banner > .push {
+			display: grid;
+			flex: 1 0 100%;
+		}
+	}
 </style>

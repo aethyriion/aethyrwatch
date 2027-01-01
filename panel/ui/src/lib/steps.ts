@@ -9,6 +9,12 @@ export interface Line {
 	time: string;
 }
 
+interface Step {
+	key: string;
+	before: [string, string];
+	after?: [string, string];
+}
+
 /** cancelled tells that somebody ended the wait. Nothing went wrong then. */
 export function cancelled(o: Operation): boolean {
 	return !!o.ended && !o.ok && !!o.detail?.endsWith('cancelled');
@@ -22,28 +28,29 @@ export function steps(s: Server, o: Operation, now: number, short: boolean): Lin
 	const limit = s.limit ? `Sign-in limit back to ${s.limit}.` : 'No sign-in limit, as before.';
 	const size = s.backup?.size ? `, ${megabytes(s.backup.size)}` : '';
 
-	const plan: { key: string; before: [string, string]; after?: [string, string] }[] = [];
+	const plan: Step[] = [];
 	if (update) {
 		plan.push({ key: 'download', before: [`Download ${o.new}`, o.size ? megabytes(o.size) : 'And its data pack, when it is a new one'] });
-		plan.push({ key: 'backup', before: ['Back up accounts', 'An encrypted copy in the backup store'], after: ['Back up accounts', `Stored${size}${short ? '' : ', encrypted'}`] });
+		if (!o.from_copy) plan.push({ key: 'backup', before: ['Back up accounts', 'An encrypted copy in the backup store'], after: ['Back up accounts', `Stored${size}${short ? '' : ', encrypted'}`] });
 	}
-	plan.push({
+	const hold: Step = {
 		key: 'hold',
 		before: ['Hold new sign-ins', short ? 'They wait in the queue' : `New players wait in the login queue. ${s.limit ? `The limit goes back to ${s.limit} at the end.` : 'They get in at the end.'}`]
-	});
+	};
 	const most = count(o.matches, 'match', 'matches');
-	plan.push({
+	const wait: Step = {
 		key: 'wait',
 		before: ['Wait for matches', o.matches ? (short ? `${o.waiting} of ${o.matches} left` : `${o.waiting} of ${most} left. At 20 minutes the ${o.kind} goes ahead anyway.`) : 'Up to 20 minutes'],
 		after: [cancelled(o) ? 'Wait for matches' : 'Waited for matches', waited(o)]
-	});
+	};
+	if (!o.from_copy) plan.push(hold, wait);
 	plan.push({
 		key: 'swap',
 		before: [update ? 'Swap the version' : 'Restart the server', short ? 'Everyone is disconnected' : 'Everyone still online is disconnected.'],
 		after: [update ? 'Swapped the version' : 'Restarted the server', update ? `${o.new} started.` : 'It answers again.']
 	});
 	if (update) plan.push({ key: 'check', before: ['Check its health', short ? 'Up to 4 minutes' : 'It must answer within 4 minutes, then stay up for 45 seconds.'], after: back ? ['Health check failed', `${o.new} was not healthy.`] : ['Checked its health', 'It answers and stays up.'] });
-	if (back) plan.push({ key: 'rollback', before: [`Put ${o.old} back`, 'The version and the accounts'], after: [`Put ${o.old} back`, `Accounts are as they were just before the swap. ${limit}`] });
+	if (back) plan.push({ key: 'rollback', before: [`Put ${o.old} back`, 'The version and the accounts'], after: o.lost ? [`Could not put ${o.old} back`, 'No version runs that is known to work.'] : [`Put ${o.old} back`, `Accounts are as they were just before the swap. ${limit}`] });
 	else plan.push({ key: 'open', before: ['Let players in again', short && s.limit ? `Limit back to ${s.limit}` : limit] });
 
 	return plan
@@ -58,7 +65,7 @@ export function steps(s: Server, o: Operation, now: number, short: boolean): Lin
 			const done = !!next || over;
 			const end = next?.at ?? o.ended;
 			const [title, text] = done && p.after ? p.after : p.before;
-			const state = !done ? 'now' : p.key === 'check' && back ? 'failed' : p.key === 'rollback' ? 'back' : 'done';
+			const state = !done ? 'now' : p.key === 'check' && back ? 'failed' : p.key === 'rollback' ? (o.lost ? 'failed' : 'back') : 'done';
 			return { key: p.key, title, text, state, time: minutes((end ? new Date(end).getTime() : now) - new Date(o.steps[i].at).getTime()) };
 		})
 		.filter((l) => l !== null);

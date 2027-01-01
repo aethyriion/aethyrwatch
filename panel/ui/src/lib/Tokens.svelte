@@ -9,6 +9,7 @@
 		made: string;
 		connected: boolean;
 		seen: string | null;
+		public: boolean;
 	}
 	const id = $props.id();
 	let list = $state.raw<Token[]>([]);
@@ -29,6 +30,16 @@
 		}
 	}
 	read();
+
+	async function show(t: Token, on: boolean) {
+		error = '';
+		try {
+			await app.post(`/api/tokens/${t.name}/public`, { public: on });
+		} catch (e) {
+			error = (e as Error).message;
+		}
+		await read();
+	}
 
 	function begin(old: Token | null) {
 		open = { old };
@@ -65,11 +76,13 @@
 	<ul>
 		{#each list as t (t.name)}
 			<li>
-				<div><b>{t.label}</b><p>{t.name}, {t.connected ? 'connected' : t.seen ? `last seen ${ago(t.seen, app.now)}` : 'never connected'}</p></div>
+				<div><b>{t.label}</b><p>{t.name}, {t.connected ? 'connected' : t.seen ? `last seen ${ago(t.seen, app.now)}` : 'never connected'}, {t.public ? 'on the public page' : 'not on the public page'}</p></div>
+				<button class="button little push" onclick={() => show(t, !t.public)}>{t.public ? 'Hide' : 'Show'}<span class="sr"> {t.label} on the public page</span></button>
 				<button class="button little" onclick={() => begin(t)}>Replace<span class="sr"> the token of {t.label}</span></button>
 			</li>
 		{/each}
 	</ul>
+	{#if error && !open}<p class="help error" role="alert">{error}</p>{/if}
 	<button class="button" onclick={() => begin(null)}>Add a server</button>
 	<p class="small help">An agent proves with its token which server it is. Put it in the OTF workspace, not in a chat.</p>
 </section>

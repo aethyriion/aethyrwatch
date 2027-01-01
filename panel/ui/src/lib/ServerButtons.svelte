@@ -16,8 +16,8 @@
 
 {#if app.admin}
 	<div class="buttons">
-		<button class="button" disabled={off} onclick={() => restart(server)}>Restart</button>
-		<button class="button" disabled={off || busy} onclick={back}>{busy ? 'Backing up…' : 'Back up'}</button>
+		<button class="button" disabled={off || !!server.broken} onclick={() => restart(server)}>Restart</button>
+		<button class="button" disabled={off || busy || !!server.broken} onclick={back}>{busy ? 'Backing up…' : 'Back up'}</button>
 		{#if server.update || off}
 			<button class="button outline first" disabled={off} onclick={() => (app.updating = server.name)}>Update<span>&nbsp;to {server.update?.id}</span></button>
 		{/if}

@@ -23,6 +23,7 @@
 	function headline(o: Operation): string {
 		if (cancelled(o)) return o.kind === 'restart' ? 'A restart was cancelled' : `The update to ${o.new} was cancelled`;
 		if (o.kind === 'restart') return o.ok ? 'Restarted' : 'The restart did not work';
+		if (o.old === o.new) return o.ok ? `Went back to ${o.new}` : `Going back to ${o.new} did not work`;
 		return o.ok ? `Updated from ${o.old} to ${o.new}` : `The update to ${o.new} did not go through`;
 	}
 	function story(o: Operation): string {

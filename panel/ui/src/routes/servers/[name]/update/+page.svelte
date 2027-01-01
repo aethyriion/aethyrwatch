@@ -2,6 +2,7 @@
 	import { page } from '$app/state';
 	import { app, groups } from '#lib/app.svelte.ts';
 	import Banner from '#lib/Banner.svelte';
+	import Broken from '#lib/Broken.svelte';
 	import { count, minutes } from '#lib/format.ts';
 	import Head from '#lib/Head.svelte';
 	import Log from '#lib/Log.svelte';
@@ -17,7 +18,6 @@
 	const lines = $derived(s && o ? steps(s, o, app.now, phone.current) : []);
 	const left = $derived(o?.deadline ? Math.max(0, new Date(o.deadline).getTime() - app.now) : null);
 	const back = $derived(o?.detail?.startsWith('rolled back'));
-	const lost = $derived(o?.detail?.includes('THE ROLLBACK FAILED TOO'));
 	const word = $derived(o?.kind === 'restart' ? 'restart' : 'update');
 	const still = $derived.by(() => {
 		if (!s || !o) return '';
@@ -41,8 +41,8 @@
 		{/if}
 	</Head>
 
-	{#if o.ended && lost}
-		<Banner tone="error" title="The update and the rollback both failed">{s.label} is down and needs a person. Nobody can play. Open the hosting provider’s console and follow infra/servers/README.md.</Banner>
+	{#if o.ended && s.broken}
+		<Broken server={s} />
 	{:else if o.ended && back}
 		<Banner tone="error" title="The update did not hold, so {s.label} runs {o.old} again">Players can sign in. No progress was lost: the copy was made after the last match ended.</Banner>
 	{:else if o.ended && cancelled(o)}

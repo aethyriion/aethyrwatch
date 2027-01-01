@@ -37,6 +37,10 @@ export interface Operation {
 	waiting: number;
 	matches: number;
 	ok: boolean;
+	/** It goes on from a failed rollback: no backup is made, and nobody plays. */
+	from_copy: boolean;
+	/** Going back failed too. */
+	lost: boolean;
 	detail?: string;
 }
 
@@ -55,6 +59,8 @@ export interface Update {
 	same: boolean;
 	skipped: string;
 	changes: { key: string; what: string; result: string; detail: string }[];
+	/** This server was updated to it before, and did not run after that. */
+	failed: boolean;
 	launcher: 'keep' | 'warn' | 'try' | 'new';
 }
 
@@ -94,6 +100,8 @@ export interface Server {
 	/** Why the panel cannot look for a new version. */
 	no_updates?: string;
 	last_operation?: Operation;
+	/** An update failed, and going back too: what it can go back to, and the newest version, when it is one that failed. */
+	broken?: { failed: string; digest: string; id: string; version: string };
 }
 
 export interface Account {
@@ -109,7 +117,9 @@ export interface Entry {
 	seq: number;
 	at: string;
 	actor: string;
-	role: Role | 'agent';
+	/** Who the actor is to the sign-in service. */
+	subject?: string;
+	role: Role | 'agent' | 'visitor';
 	server: string;
 	action: string;
 	text: string;

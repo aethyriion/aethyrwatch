@@ -100,7 +100,7 @@
 					{#each entries ?? [] as e (e.seq)}
 						<tr>
 							<td><time datetime={e.at}>{stamp(e.at)}</time></td>
-							<td>{e.actor}</td>
+							<td title={e.subject}>{e.actor}</td>
 							<td class="what">{e.text}{#if e.result === 'ok' && e.detail && e.role !== 'agent'}<p>{e.detail}</p>{/if}{#if outcome(e)}<em>{outcome(e)}</em>{/if}</td>
 							<td>{where(e)}</td>
 						</tr>

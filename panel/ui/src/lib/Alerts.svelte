@@ -4,11 +4,11 @@
 	import { old } from '#lib/facts.ts';
 	import { clock, span } from '#lib/format.ts';
 	import { phone } from '#lib/phone.ts';
+	import Broken from '#lib/Broken.svelte';
 	import type { Server } from '#lib/types.ts';
 
 	/** What is wrong with a server, or in the way. */
 	let { server: s }: { server: Server } = $props();
-	const failed = $derived(s.last_operation && !s.last_operation.ok && s.last_operation.detail?.includes('THE ROLLBACK FAILED TOO') && s.state === 'down');
 </script>
 
 {#if s.state === 'offline'}
@@ -21,8 +21,8 @@
 	{/if}
 {:else if s.state === 'too_new'}
 	<Banner tone="info" title="This agent is newer than the panel">{s.label} runs, but the panel sends it nothing until the panel is updated.</Banner>
-{:else if failed}
-	<Banner tone="error" title="The update and the rollback both failed">{s.label} is down and needs a person. Nobody can play. Open the hosting provider’s console and follow infra/servers/README.md.</Banner>
+{:else if s.broken}
+	<Broken server={s} />
 {:else if s.state === 'down'}
 	<Banner tone="error" title="{s.label} is down">
 		Its agent answers, but the game server does not, so nobody can play.{#if s.error} The agent says: {s.error}.{/if}

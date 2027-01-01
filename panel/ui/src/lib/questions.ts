@@ -176,6 +176,18 @@ export function update(s: Server, launcher: boolean) {
 	});
 }
 
+export function goBack(s: Server) {
+	const b = s.broken!;
+	app.ask({
+		title: `Go back to ${b.id}?`,
+		body: () => `The agent puts the accounts back as they were just before the update, and starts ${b.id}${b.version ? `, OpenWatch ${b.version}` : ''}. Players can sign in once it is healthy.`,
+		button: 'Go back',
+		run: async () => {
+			if (await app.act(s, 'update', { digest: b.digest }, 'the way back was being started. It may have begun')) app.toast('good', 'The way back has begun', `${s.label} gets ${b.id} and its accounts back.`);
+		}
+	});
+}
+
 export function cancel(s: Server, kind: string) {
 	app.ask({
 		title: `Cancel the ${kind}?`,

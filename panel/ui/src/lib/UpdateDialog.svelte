@@ -82,6 +82,12 @@
 				<div><dt>Pack it needs</dt><dd>{u.pack || 'not made yet'}</dd></div>
 			</dl>
 		{:else}
+			{#if u.failed}
+				<div class="notice error">
+					<h3>This version failed on {server.label} before</h3>
+					<p class="small">The server did not run after the update, and going back failed too. Install it again only when you know why.</p>
+				</div>
+			{/if}
 			<div class="notice {launcher[0]}">
 				<h3>{launcher[1]}</h3>
 				<p class="small">{launcher[2]}</p>

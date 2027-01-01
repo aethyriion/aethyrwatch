@@ -335,6 +335,40 @@ try {
 	await go(desk, '/servers/chicago');
 	await shot(desk, 'd03-updated');
 
+	// An update that fails together with its rollback, and the way back.
+	await scene('fresh');
+	await scene('lost');
+	await go(desk, '/servers/chicago');
+	await button(desk, 'Update').click();
+	await button(desk, 'Continue').click();
+	await button(desk, 'Update').last().click();
+	await desk.getByText('The update and the rollback both failed').first().waitFor({ timeout: 90_000 });
+	await expect(desk, 'The newest version, b7d03e1, is one that failed here');
+	await shot(desk, 'd18-lost');
+	await go(hand, '/servers/chicago');
+	await shot(hand, 'p18-lost', true);
+	await go(desk, '/servers/chicago/update');
+	await expect(desk, 'Could not put a41f2c9 back');
+	await shot(desk, 'd18-lost-steps');
+	await button(desk, 'Go back to the previous version').click();
+	await shot(desk, 'd18-back');
+	await button(desk, 'Go back').click();
+	await desk.getByText('The update is finished').first().waitFor({ timeout: 90_000 });
+	await go(desk, '/servers/chicago');
+	await expect(desk, 'Went back to a41f2c9');
+	await button(desk, 'Update').click();
+	await expect(desk, 'This version failed on Chicago before');
+	await shot(desk, 'd18-again');
+	await button(desk, 'Not now').click();
+	await go(hand, '/settings');
+	await button(hand, 'Hide Chicago on the public page').click();
+	await expect(hand, 'not on the public page');
+	await shot(hand, 'p18-public', true);
+	await go(desk, '/settings');
+	await button(desk, 'Show Chicago on the public page').click();
+	await expect(desk, ', on the public page');
+	await shot(desk, 'd18-public', true);
+
 	// The rarer states.
 	await scene('fresh');
 	await scene('no-invite');
