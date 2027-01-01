@@ -19,6 +19,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    environment: images # it has the key, and lets only main have it
     permissions: {}
     steps:
       - run: |
@@ -93,6 +94,7 @@ jobs:
     needs: server
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    environment: images
     permissions: {}
     outputs:
       signature: ${{ steps.sign.outputs.signature }}
