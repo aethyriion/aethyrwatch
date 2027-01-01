@@ -3,6 +3,8 @@ package status
 import (
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -49,5 +51,38 @@ func TestParseStat(t *testing.T) {
 	idle, steal, total, cpus := parseStat("cpu  10 1 5 100 4 0 1 2 9 0\ncpu0 5 0 2 50 2 0 0 1 4 0\ncpu1 5 1 3 50 2 0 1 1 5 0\nintr 1 2 3 4 5 6 7 8 9 10\n")
 	if idle != 104 || steal != 2 || total != 123 || cpus != 2 {
 		t.Error(idle, steal, total, cpus)
+	}
+}
+
+// The log is the game server's, and its container may be in other hands.
+func TestHostileLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "openwatch.log")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	c := &LogCounter{Path: path}
+	c.Read()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	if err := f.Truncate(1 << 30); err != nil { // sparse, and without one line end
+		t.Fatal(err)
+	}
+	c.Read()
+	runtime.ReadMemStats(&after)
+	if used := after.TotalAlloc - before.TotalAlloc; used > 4<<20 {
+		t.Errorf("%d MB were put in memory", used>>20)
+	}
+	_, _ = f.WriteString("the rest of it " + ticks[:20])
+	c.Read()
+	_, _ = f.WriteString("\n" + ticks + strings.Repeat("x", 3*maxLine))
+	c.Read()
+	_, _ = f.WriteString(ticks + refuse)
+	if got, want := c.Read(), (Counters{1000, 10, 1}); got != want {
+		t.Errorf("after a long line: got %+v, want %+v", got, want)
 	}
 }

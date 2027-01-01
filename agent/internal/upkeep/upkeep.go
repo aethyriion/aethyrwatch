@@ -26,10 +26,10 @@ const (
 // matchFile is a name that begins with a match's id (server/internal/game/match, recordingName).
 var matchFile = regexp.MustCompile(`^[0-9a-f]{32}-.*\.(jsonl|json|prp|gz|part|csv)$`)
 
-// Logs bounds those files, once an hour until ctx ends.
-func Logs(ctx context.Context, dir string, log *slog.Logger) {
+// Logs bounds those files in the folder logs of config, once an hour until ctx ends.
+func Logs(ctx context.Context, config string, log *slog.Logger) {
 	for {
-		if n, err := sweep(dir, time.Now()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if n, err := sweep(config, time.Now()); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			log.Warn("old match files could not be deleted", "error", err)
 		} else if n > 0 {
 			log.Info("deleted old match files", "files", n)
@@ -42,9 +42,14 @@ func Logs(ctx context.Context, dir string, log *slog.Logger) {
 	}
 }
 
-func sweep(dir string, now time.Time) (deleted int, err error) {
-	// The folder is the game server's: os.Root never follows a link out of it.
-	root, err := os.OpenRoot(dir)
+func sweep(config string, now time.Time) (deleted int, err error) {
+	// What is in config is the game server's, and the folder logs too, so it may be a link: os.Root never follows one out of config.
+	base, err := os.OpenRoot(config)
+	if err != nil {
+		return 0, err
+	}
+	defer base.Close()
+	root, err := base.OpenRoot("logs")
 	if err != nil {
 		return 0, err
 	}

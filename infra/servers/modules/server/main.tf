@@ -57,13 +57,14 @@ locals {
       max_ram       = var.max_ram
       record_inputs = var.record_inputs
     }) }
-    "/etc/aethyrwatch/metadata.nft"                         = { mode = "0644", content = file("${path.module}/files/metadata.nft") }
-    "/usr/local/sbin/aethyrwatch-setup"                     = { mode = "0755", content = file("${path.module}/files/setup.sh") }
-    "/usr/local/lib/aethyrwatch/fetch-pack"                 = { mode = "0755", content = file("${path.module}/files/fetch-pack.sh") }
-    "/etc/systemd/system/aethyrwatch-metadata.service"      = { mode = "0644", content = file("${path.module}/files/aethyrwatch-metadata.service") }
-    "/etc/systemd/system/aethyrwatch-setup.service"         = { mode = "0644", content = file("${path.module}/files/aethyrwatch-setup.service") }
-    "/etc/systemd/system/aethyrwatch-agent.service"         = { mode = "0644", content = file("${path.module}/files/aethyrwatch-agent.service") }
-    "/etc/systemd/system/docker.service.d/aethyrwatch.conf" = { mode = "0644", content = "[Unit]\nAfter=srv-aethyrwatch.mount\n" }
+    "/etc/aethyrwatch/metadata.nft"                    = { mode = "0644", content = file("${path.module}/files/metadata.nft") }
+    "/usr/local/sbin/aethyrwatch-setup"                = { mode = "0755", content = file("${path.module}/files/setup.sh") }
+    "/usr/local/lib/aethyrwatch/fetch-pack"            = { mode = "0755", content = file("${path.module}/files/fetch-pack.sh") }
+    "/etc/systemd/system/aethyrwatch-metadata.service" = { mode = "0644", content = file("${path.module}/files/aethyrwatch-metadata.service") }
+    "/etc/systemd/system/aethyrwatch-setup.service"    = { mode = "0644", content = file("${path.module}/files/aethyrwatch-setup.service") }
+    "/etc/systemd/system/aethyrwatch-agent.service"    = { mode = "0644", content = file("${path.module}/files/aethyrwatch-agent.service") }
+    # No container without the firewall before the metadata service
+    "/etc/systemd/system/docker.service.d/aethyrwatch.conf" = { mode = "0644", content = "[Unit]\nAfter=srv-aethyrwatch.mount aethyrwatch-metadata.service\nRequires=aethyrwatch-metadata.service\n" }
     "/etc/docker/daemon.json" = { mode = "0644", content = jsonencode({
       live-restore = true # an update of docker does not stop the matches
       log-driver   = "journald"

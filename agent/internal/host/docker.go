@@ -36,6 +36,7 @@ type Docker struct {
 	Packs       string              // a folder with one folder per data pack, named by the SHA-256 of its archive
 	FetchPack   string              // the program that puts a pack there; its only argument is that SHA-256
 	Keys        []ed25519.PublicKey // who may sign an image
+	Verified    string              // a file with the images whose signature was good, one on each line
 	Login       string              // a folder for docker's --config with a sign-in to the registry; it may be empty or missing
 }
 

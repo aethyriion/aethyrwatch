@@ -53,12 +53,17 @@ fi
 resize2fs /dev/disk/by-label/aethyrwatch >/dev/null 2>&1 || true # the volume may have grown
 
 chmod 0755 "$base"
-install -d -m 0700 -o "$uid" -g "$uid" "$base/config" "$base/config/local"
 install -d -m 0700 "$base/agent"
-if [[ ! -e $base/config/local/voice.json ]]; then
-  # Voice on the ports the firewall opens. The rest of the file is the server's own business.
-  printf '{"provider":"builtin","media_ports":[3850,4149]}\n' >"$base/config/local/voice.json"
-  chown "$uid:$uid" "$base/config/local/voice.json"
+install -d -m 0700 -o "$uid" -g "$uid" "$base/config"
+# What is in config belongs to the game server, so there may be links. Its own user makes these, who can do no harm with one.
+# shellcheck disable=SC2016 # the inner shell fills these in
+if ! setpriv --reuid="$uid" --regid="$uid" --clear-groups --no-new-privs bash -euc '
+  mkdir -p "$1/local"
+  # Voice on the ports the firewall opens. The rest of the file is for the server alone.
+  [[ -e $1/local/voice.json ]] || printf "%s\n" "{\"provider\":\"builtin\",\"media_ports\":[3850,4149]}" >"$1/local/voice.json"
+' setup "$base/config"; then
+  echo "config/local cannot be prepared: is there a link that leads out of it?" >&2
+  exit 1
 fi
 
 # --- The data packs. The agent downloads the one its image needs. The container reads them as its own user. ---

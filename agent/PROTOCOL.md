@@ -54,7 +54,7 @@ When the panel does not know the `protocol` number in `hello`, it shows the serv
 
 | Action | Role | `args` | Result |
 |---|---|---|---|
-| `act` | per act | `act`, `args` (all strings) | what OpenWatch answers, redacted |
+| `act` | per act | `act`, `args` (all strings) | what OpenWatch answers, redacted. Since 0.4.0 `log.tail` comes without the lines that tell who wrote, whispered or talked to whom, so there may be fewer than `limit` |
 | `secrets.read` | admin | – | the secret switches that are set, by name; `sensitive: true` |
 | `account.create` | admin | `name`, `password` | `account` |
 | `account.password` | admin | `name`, `password` | `account` |
@@ -148,7 +148,7 @@ The label is JSON, made by `scripts/release label` from what `scripts/import-ope
 
 The order the agent works in: check the image's signature, pull the image, read the label, compare the version with the running one, download the pack when it is not on the machine, compare the pack with `needs`, back up. Only then does it block sign-ins. A pack that does not fit ends the operation with "nothing was changed: …".
 
-**The signature.** The agent fetches an image only when one of the keys it was installed with signed `repository@sha256:…` (Ed25519). The workflow `images` does that for what it built from `main`, and publishes the signature as the label of a tiny image with the tag `sig-<the digest's hex>`. So whoever can write packages, or has taken over the panel, can choose among the versions that we published, and nothing else.
+**The signature.** The agent fetches an image only when one of the keys it was installed with signed `repository@sha256:…` (Ed25519). The workflow `images` does that for what it built from `main`, and publishes the signature as the label of a tiny image with the tag `sig-<the digest's hex>`. So whoever can write packages, or has taken over the panel, can choose among the versions that we published, and nothing else. Since 0.4.0 this holds for an image that is on the machine already, too: the agent keeps a list of those it checked.
 
 **No older version.** The agent refuses an image whose `version` in the label is lower than that of the server's image, or when one of the two does not say a version such as `v1.0.8`. The signature covers the label, because it covers the digest, and docker checks what it downloads against that. The one exception is the previous version after a failed rollback ("Operations"). An earlier build of the *same* version is not refused.
 

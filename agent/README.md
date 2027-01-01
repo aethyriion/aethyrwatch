@@ -6,7 +6,7 @@ A small program beside each game server. It connects out to the panel, listens o
 |---|---|
 | `internal/panel` | the connection, and the check of each request against the role |
 | `internal/policy` | the list of OpenWatch admin acts that may pass, per role |
-| `internal/redact` | takes the sign-up code and the relay switches out of everything but the admin-only read |
+| `internal/redact` | takes the sign-up code and the relay switches out of everything but the admin-only read, and who wrote or talked to whom out of the server's log |
 | `internal/openwatch` | the server's admin surface and sign-in port |
 | `internal/operation` | update, restart, first start: a journal on the volume, so that a crash in the middle is finished or undone at the next start |
 | `internal/backup` | encrypted backups (age), the plain copy for a rollback, the upload |
@@ -24,11 +24,15 @@ Tag `agent-v1.2.3` on `main`. The workflow builds the binary and publishes it in
 
 ## Which images it accepts
 
-`image_keys` in its configuration has one or two Ed25519 public keys. Before an update it looks for a signature of exactly this image by one of them, and without one nothing happens: no pull, no block of sign-ins (`internal/host/signature.go`; `agent/PROTOCOL.md`, "Images"). The image that a machine already has needs no new check, so a rollback works without the registry.
+`image_keys` in its configuration has one or two Ed25519 public keys. Before an update it looks for a signature of exactly this image by one of them, and without one nothing happens: no pull, no block of sign-ins (`internal/host/signature.go`; `agent/PROTOCOL.md`, "Images"). It writes down which images passed (`verified-images` beside its journal, readable by root alone), so a restart or a rollback works without the registry. That an image is on the machine says nothing: the one with the signature gets there unchecked.
 
 The keyless way (Sigstore) is not used. It would write the repository's and the workflow's names to a public log while both are private, and checking it needs a large library and a trust root that changes, in a program that runs as root. What the key does not stop: somebody who can push to `main`. An image of an older version is refused even with a good signature, except for the way back after a failed rollback; an earlier build of the same version is not.
 
 To change a key: the spare one is already accepted, so sign with that, and put a new spare into `image_keys` for new machines.
+
+## What it does not trust
+
+The server's container may be in other hands, and the folder `config` is its own. So a file there over 256 MB is left out of every copy, with an error in the agent's log, and a rollback leaves such a file as it is; the log and the profiler's answers are read in bounded pieces; and no link leads out of the folder.
 
 ## Deleted accounts
 

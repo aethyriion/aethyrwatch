@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -292,7 +293,7 @@ func TestLargeAndGrowingFiles(t *testing.T) {
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	count := &counter{each: func() { _, _ = grow.WriteString("one more line\n") }}
-	if err := writeTar(dir, count); err != nil {
+	if err := writeTar(dir, count, nil); err != nil {
 		t.Fatal(err)
 	}
 	runtime.ReadMemStats(&after)
@@ -301,6 +302,38 @@ func TestLargeAndGrowingFiles(t *testing.T) {
 	}
 	if count.n < size || count.n > size+10240 {
 		t.Errorf("the copy has %d bytes", count.n)
+	}
+}
+
+// A server in other hands must not stop the backups and the updates with one file.
+func TestTooLargeFileIsLeftOut(t *testing.T) {
+	s, _ := store(t)
+	var said strings.Builder
+	s.Log = slog.New(slog.NewTextHandler(&said, nil))
+	put(t, s.Config, "local/accounts.json", "before")
+	put(t, s.Config, "local/large", "")
+	large := filepath.Join(s.Config, "local/large")
+	if err := os.Truncate(large, maxFile+1); err != nil { // sparse
+		t.Fatal(err)
+	}
+	if _, err := s.Create(); err != nil {
+		t.Error(err)
+	}
+	if err := s.Snapshot(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(said.String(), "file=local/large") != 2 {
+		t.Errorf("it was not reported: %q", said.String())
+	}
+	put(t, s.Config, "local/accounts.json", "after")
+	if err := s.Restore(); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(s.Config, "local/accounts.json")); string(raw) != "before" {
+		t.Errorf("the accounts are %q", raw)
+	}
+	if info, err := os.Stat(large); err != nil || info.Size() != maxFile+1 {
+		t.Error("a rollback deleted a file that its copy does not have")
 	}
 }
 

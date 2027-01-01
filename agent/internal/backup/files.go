@@ -31,11 +31,13 @@ func skip(name string, also []string) bool {
 	return false
 }
 
+// maxFile is the largest file a copy takes. The server's own are far smaller. A larger one is left out and reported: if it ended the
+// copy, a server in other hands could stop every backup and every update with one file.
 const maxFile = 256 << 20
 
 // writeTar writes the state under dir. The folder belongs to the game server's user, and the agent is root, so nothing outside
 // dir is ever read: os.Root refuses links that lead out, and only regular files are taken.
-func writeTar(dir string, w io.Writer, also ...string) error {
+func writeTar(dir string, w io.Writer, large func(name string, size int64), also ...string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
@@ -75,7 +77,8 @@ func writeTar(dir string, w io.Writer, also ...string) error {
 			return err
 		}
 		if info.Size() > maxFile {
-			return fmt.Errorf("%s is larger than %d MB", name, maxFile>>20)
+			large(name, info.Size())
+			return nil
 		}
 		if err := tw.WriteHeader(header(name, info, tar.TypeReg, info.Size())); err != nil {
 			return err
@@ -132,6 +135,9 @@ func readTar(dir string, r io.Reader) error {
 		}
 		if e.IsDir() {
 			return nil
+		}
+		if info, err := root.Lstat(name); err == nil && info.Mode().IsRegular() && info.Size() > maxFile {
+			return nil // the copy does not have it, so it stays as it is
 		}
 		return ignoreMissing(root.Remove(name))
 	})

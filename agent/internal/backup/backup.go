@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -63,8 +64,16 @@ type Store struct {
 	Recipient  string // the age public key. The private one is not on this machine.
 	UploadHost string // the host suffix an upload may go to
 	HTTP       *http.Client
+	Log        *slog.Logger // nil: nothing is reported
 
 	mu sync.Mutex
+}
+
+// large reports a file that no copy takes.
+func (s *Store) large(name string, size int64) {
+	if s.Log != nil {
+		s.Log.Error("a file is too large for the backup, which was made without it", "file", name, "bytes", size)
+	}
 }
 
 // ParseRecipient reads one age public key, of the classic kind (age1...) or the post-quantum kind (age1pq1...), which
@@ -101,7 +110,7 @@ func (s *Store) Create() (File, error) {
 		return File{}, err
 	}
 	zip := gzip.NewWriter(sealed)
-	if err := writeTar(s.Config, zip, notOffSite); err != nil {
+	if err := writeTar(s.Config, zip, s.large, notOffSite); err != nil {
 		return File{}, fmt.Errorf("copying the state: %w", err)
 	}
 	if err := errors.Join(zip.Close(), sealed.Close(), tmp.Sync()); err != nil {
@@ -260,7 +269,7 @@ func (s *Store) Snapshot() error {
 		return err
 	}
 	defer tmp.Close()
-	if err := errors.Join(writeTar(s.Config, tmp), tmp.Sync()); err != nil {
+	if err := errors.Join(writeTar(s.Config, tmp, s.large), tmp.Sync()); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp.Name(), s.Rollback); err != nil {

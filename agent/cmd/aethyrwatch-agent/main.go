@@ -126,10 +126,10 @@ func run(c config, log *slog.Logger) error {
 		return err
 	}
 	docker := &host.Docker{Container: "openwatch", ComposeFile: c.ComposeFile, ImageFile: filepath.Join(dir, "image.env"), Repository: c.ImageRepository,
-		Packs: c.Packs, FetchPack: c.FetchPack, Keys: keys, Login: c.RegistryLogin}
+		Packs: c.Packs, FetchPack: c.FetchPack, Keys: keys, Verified: filepath.Join(dir, "verified-images"), Login: c.RegistryLogin}
 	server := &openwatch.Client{Dir: filepath.Join(conf, "local"), UID: c.ServerUID}
 	store := &backup.Store{Server: c.Server, Config: conf, Dir: filepath.Join(dir, "backups"), Rollback: filepath.Join(dir, "rollback.tar"),
-		Recipient: c.BackupRecipient, UploadHost: c.BackupHost,
+		Recipient: c.BackupRecipient, UploadHost: c.BackupHost, Log: log,
 		HTTP: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("the backup store must not redirect") }}}
 
 	agent := &panel.Agent{URL: c.PanelURL, Token: token, Server: c.Server, Version: version, Acts: server, Accounts: docker, Redact: &redact.Redactor{}, Log: log}
@@ -162,7 +162,7 @@ func run(c config, log *slog.Logger) error {
 			HTTP: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 		go figures.Run(ctx, log)
 	}
-	go upkeep.Logs(ctx, filepath.Join(conf, "logs"), log)
+	go upkeep.Logs(ctx, conf, log)
 	go upkeep.Settings(ctx, server, filepath.Join(dir, "applied-settings.json"), map[string]string{"OW174_MATCHES_PER_CORE": c.MatchesPerCore}, log)
 	log.Info("the agent runs", "version", version, "server", c.Server)
 	return agent.Run(ctx)

@@ -58,7 +58,7 @@ Read from the source of OpenWatch v1.0.8 and our switches (`compose.yaml`). The 
 | Client reports: crashes, ping results, screen times, commands and voice lines used | `config/logs/telemetry.jsonl` | 128 MB, no age limit |
 | Integrity reports; names of unknown programs are replaced by codes whose key changes each month and is never stored | `config/logs/integrity` | 30 days, 64 MB |
 | Server log | `config/logs`, and the system's journal (300 MB, 7 days) | 50 MB. Public addresses are replaced by tags that change at each start. |
-| **Chat, in the server log**: time, channel, the sender's name, the number of characters; for a whisper also the recipient's name; who squelched whom; chat commands | `config/logs`, journal | as the server log. **It never leaves the machine**: `alloy.alloy` drops these lines, and the rest of the log goes to Loki for 30 days |
+| **Chat, in the server log**: time, channel, the sender's name, the number of characters; for a whisper also the recipient's name; who squelched whom; chat commands | `config/logs`, journal | as the server log. **It never leaves the machine**: `alloy.alloy` drops these lines, the agent takes them out of the log in the panel (since 0.4.0), and the rest of the log goes to Loki for 30 days |
 | The text of chat and whispers | nowhere, except what a player report may hold, below | |
 | Voice | nowhere: only passed on | |
 

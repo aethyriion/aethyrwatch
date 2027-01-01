@@ -437,7 +437,11 @@ func (a *Agent) act(ctx context.Context, by Actor, raw json.RawMessage) (any, er
 	if in.Act == "setting.set" && redact.IsSecret(in.Args["name"]) {
 		a.Redact.Learn(in.Args["value"])
 	}
-	return a.Acts.Call(ctx, in.Act, in.Args)
+	out, err := a.Acts.Call(ctx, in.Act, in.Args)
+	if err == nil && in.Act == "log.tail" {
+		return redact.WithoutChat(out)
+	}
+	return out, err
 }
 
 // learn reads the secret settings and tells the redactor.

@@ -131,7 +131,7 @@ Game servers send to `ingest.aethyrwatch.gg`. There `vmauth` takes one token per
 
 **From outside**, Alloy in the cluster does every 30 s what a player's launcher does first: it asks each game server's sign-in port for its version, and looks whether the lobby and the voice chat take a connection (`monitoring/config.alloy`, `probe_success`). The agent's own status comes from the machine itself, so only this notices a firewall, a DNS name or a network that keeps players out. The game's UDP port gets the route probe that a joining launcher sends, from the pod `udp-probe` (`monitoring/udp-probe.py`), because Alloy's prober knows no UDP. Nobody is signed in, and the voice chat's UDP ports are not asked. For one more server, add its three targets there and its address to `TARGETS` in `monitoring/udp-probe.yaml`. While `public` in `infra/servers/main.tf` is `false`, the check fails unless the node's address is in `tester_cidrs`.
 
-**Who wrote or whispered to whom never leaves a game server**: its Alloy drops those lines. The privacy notice promises that, and the periods above too. Change them together.
+**Who wrote or whispered to whom never leaves a game server**: its Alloy drops those lines, and its agent takes them out of the log that the panel shows. The privacy notice promises that, and the periods above too. Change them together.
 
 ## Alerts
 
