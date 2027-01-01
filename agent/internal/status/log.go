@@ -3,6 +3,7 @@ package status
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"os"
 	"regexp"
@@ -24,7 +25,8 @@ type LogCounter struct {
 	Path string
 
 	file  *os.File
-	rest  string
+	rest  []byte
+	skip  bool // the line that is being read is too long to be one of ours
 	total Counters
 	slow  int64
 	sent  float64 // bytes
@@ -81,7 +83,7 @@ func (c *LogCounter) Read() Counters {
 	if err == nil && werr == nil && !os.SameFile(now, was) {
 		c.drain()
 		c.file.Close()
-		c.rest = ""
+		c.rest, c.skip = nil, false
 		if c.file = c.open(); c.file != nil {
 			c.drain()
 		}
@@ -101,19 +103,36 @@ func (c *LogCounter) open() *os.File {
 	return f
 }
 
+// The log belongs to the game server, which may be in other hands: a line and what is read at a time are bounded.
+const (
+	maxLine  = 64 << 10
+	maxDrain = 64 << 20 // more than the server's whole log
+)
+
 func (c *LogCounter) drain() {
-	r := bufio.NewReader(c.file)
+	from := &io.LimitedReader{R: c.file, N: maxDrain}
+	r := bufio.NewReaderSize(from, maxLine)
 	for {
-		part, err := r.ReadString('\n')
-		c.rest += part
+		part, err := r.ReadSlice('\n')
+		if c.skip = c.skip || len(c.rest)+len(part) > maxLine; c.skip {
+			c.rest = nil
+		} else {
+			c.rest = append(c.rest, part...)
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
 		if err != nil {
-			if len(c.rest) > 1<<20 {
-				c.rest = ""
+			if from.N <= 0 { // go on at the end, in the middle of some line
+				_, _ = c.file.Seek(0, io.SeekEnd)
+				c.rest, c.skip = nil, true
 			}
 			return
 		}
-		c.count(strings.TrimSuffix(c.rest, "\n"))
-		c.rest = ""
+		if !c.skip {
+			c.count(strings.TrimSuffix(string(c.rest), "\n"))
+		}
+		c.rest, c.skip = c.rest[:0], false
 	}
 }
 

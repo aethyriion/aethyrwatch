@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,6 +30,7 @@ func TestOnlySignedImagesAreFetched(t *testing.T) {
 	ref, _ := d.Ref(sum)
 	other := "ghcr.io/x/y@sha256:" + strings.Repeat("a", 64)
 	os.Remove(filepath.Join(dir, "here")) // the image is not on the machine
+	os.Remove(d.Verified)
 
 	good := d.Keys
 	for name, spoil := range map[string]func(){
@@ -60,6 +62,49 @@ func TestOnlySignedImagesAreFetched(t *testing.T) {
 	os.Remove(filepath.Join(dir, "signature"))
 	if err := d.Up(ctx, ref); err != nil {
 		t.Error(err)
+	}
+}
+
+// Looking for a signature puts an image on the machine that nobody checked. It may be any image, if its clean-up fails.
+func TestAnImageOnTheMachineIsNotTrustedForThat(t *testing.T) {
+	d, read := fakeDocker(t)
+	dir, ctx := filepath.Dir(d.ImageFile), context.Background()
+	ref, _ := d.Ref(sum)
+	os.Remove(d.Verified)
+	for what, try := range map[string]func() error{"pull": func() error { return d.Pull(ctx, ref, "") }, "up": func() error { return d.Up(ctx, ref) }} {
+		if err := try(); err == nil || !strings.Contains(err.Error(), "signature") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if strings.Contains(read("args"), "compose") || read("image.env") != "" || read("verified") != "" {
+		t.Error("the image was used")
+	}
+	d.Keys = []ed25519.PublicKey{sign(t, dir, ref)}
+	if err := d.Pull(ctx, ref, ""); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(read("args"), "--quiet\n"+ref) || read("verified") != ref+"\n" {
+		t.Errorf("with a signature it is used as it is, and remembered: %q", read("verified"))
+	}
+}
+
+// A machine from before there was a list keeps its image without the registry, and can go back to it.
+func TestTheConfiguredImageIsTrusted(t *testing.T) {
+	d, read := fakeDocker(t)
+	ctx := context.Background()
+	ref, _ := d.Ref(sum)
+	os.Remove(d.Verified)
+	os.WriteFile(d.ImageFile, []byte("OPENWATCH_IMAGE="+ref+"\nOPENWATCH_PACK="+packSum+"\n"), 0o600)
+	if err := d.Up(ctx, ref); err != nil || read("verified") != ref+"\n" {
+		t.Errorf("%v %q", err, read("verified"))
+	}
+	for i := range 2 * maxVerified {
+		if err := d.trust(fmt.Sprint("ghcr.io/x/y@", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if list := d.verified(); len(list) != maxVerified || list[len(list)-1] != fmt.Sprint("ghcr.io/x/y@", 2*maxVerified-1) {
+		t.Errorf("%q", list)
 	}
 }
 

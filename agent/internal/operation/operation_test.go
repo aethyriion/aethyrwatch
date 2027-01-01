@@ -270,8 +270,11 @@ func TestUpdate(t *testing.T) {
 	if _, err := m.Start(t.Context(), Restart, "", "mira", true); !errors.Is(err, ErrBusy) {
 		t.Errorf("a second operation: %v", err)
 	}
-	time.Sleep(60 * time.Millisecond)
 	w.mu.Lock()
+	for end := time.Now().Add(5 * time.Second); (w.limit != blockLimit || len(w.notices) == 0) && time.Now().Before(end); w.mu.Lock() {
+		w.mu.Unlock()
+		time.Sleep(time.Millisecond)
+	}
 	if w.limit != blockLimit || w.image != oldRef || len(w.notices) == 0 {
 		t.Errorf("while matches run: limit %d, image %s, notices %v", w.limit, w.image, w.notices)
 	}

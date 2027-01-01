@@ -27,7 +27,9 @@ func TestParseHeap(t *testing.T) {
 	if err != nil || m.Sys != 18700552 || m.NumGC != 4 || m.HeapObjects != 623 || m.StackInuse != 524288 || m.NextGC != 4194304 || math.Abs(m.LastGC-1798780079.94) > 0.01 || len(pauses) != 256 {
 		t.Errorf("%+v %d %v", m, len(pauses), err)
 	}
-	for _, bad := range []string{"", "# Sys = 5\n", "# runtime.MemStats\n# Sys = 5\n", "# runtime.MemStats\n# Sys = x\n", "# runtime.MemStats\n# PauseNs = [1 x]\n", strings.Repeat("x", maxLine+1)} {
+	for _, bad := range []string{"", "# Sys = 5\n", "# runtime.MemStats\n# Sys = 5\n", "# runtime.MemStats\n# Sys = x\n", "# runtime.MemStats\n# PauseNs = [1 x]\n", strings.Repeat("x", maxLine+1),
+		strings.Replace(heap(1, 1), "NumGC = 1", "NumGC = 0.5", 1), strings.Replace(heap(1, 1), "NumGC = 1", "NumGC = 1e18", 1),
+		strings.Replace(heap(1, 1), "NumGC = 1", "NumGC = -1", 1), strings.Replace(heap(1, 1), "NumGC = 1", "NumGC = NaN", 1), strings.Replace(heap(1, 1), "# NumGC = 1\n", "", 1)} {
 		if _, _, err := parseHeap(strings.NewReader(bad)); err == nil {
 			t.Errorf("%.40q was read", bad)
 		}

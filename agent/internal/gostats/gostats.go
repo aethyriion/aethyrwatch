@@ -172,10 +172,10 @@ func (e *Exporter) memory(ctx context.Context) (Mem, error) {
 func parseHeap(r io.Reader) (m Mem, pauses []float64, err error) {
 	fields := map[string]*float64{"TotalAlloc": &m.TotalAlloc, "Sys": &m.Sys, "Mallocs": &m.Mallocs, "Frees": &m.Frees, "HeapAlloc": &m.HeapAlloc,
 		"HeapSys": &m.HeapSys, "HeapIdle": &m.HeapIdle, "HeapInuse": &m.HeapInuse, "HeapReleased": &m.HeapReleased, "HeapObjects": &m.HeapObjects,
-		"Stack": &m.StackInuse, "NextGC": &m.NextGC, "LastGC": &m.LastGC, "NumGC": &m.NumGC, "GCCPUFraction": &m.GCCPUFraction}
+		"Stack": &m.StackInuse, "NextGC": &m.NextGC, "LastGC": &m.LastGC, "GCCPUFraction": &m.GCCPUFraction}
 	lines := bufio.NewScanner(r)
 	lines.Buffer(nil, maxLine)
-	stats, found := false, 0
+	stats, cycles, found := false, false, 0
 	for lines.Scan() {
 		line := lines.Text()
 		if stats = stats || line == "# runtime.MemStats"; !stats {
@@ -195,6 +195,16 @@ func parseHeap(r io.Reader) (m Mem, pauses []float64, err error) {
 			}
 			continue
 		}
+		if name == "NumGC" {
+			// It counts the pauses above, so a fraction or a number that is too large must not get through.
+			n, err := strconv.ParseUint(value, 10, 32)
+			if err != nil {
+				return m, nil, errors.New("the profiler's NumGC cannot be read")
+			}
+			m.NumGC = float64(n)
+			cycles = true
+			continue
+		}
 		if to := fields[name]; to != nil {
 			value, _, _ = strings.Cut(value, " / ") // in use / from the system
 			if *to, err = strconv.ParseFloat(value, 64); err != nil {
@@ -206,7 +216,7 @@ func parseHeap(r io.Reader) (m Mem, pauses []float64, err error) {
 	if err := lines.Err(); err != nil {
 		return m, nil, err
 	}
-	if found != len(fields) {
+	if found != len(fields) || !cycles {
 		return m, nil, errors.New("the profiler's answer has no memory statistics, or not all")
 	}
 	m.LastGC /= 1e9

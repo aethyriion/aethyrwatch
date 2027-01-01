@@ -81,8 +81,9 @@ loki.source.journal "machine" {
 loki.process "journal" {
 	// Who wrote or whispered to whom, and who talked, stays on this machine: the privacy notice says so. The server never logs the
 	// text itself. A line begins with the time and the player's session, so the word can be anywhere in it.
+	// The agent has the same rule for the log in the panel (agent/internal/redact/chat.go), and a test that compares the two.
 	stage.drop {
-		expression          = "(?i)\\[(chat|whisper|voice)|whisper|used a blocked word"
+		expression          = "(?i)\\[(chat|whisper|voice)[\\] ]|\\] Whisper to an unknown player|used a blocked word, not delivered"
 		drop_counter_reason = "chat"
 	}
 

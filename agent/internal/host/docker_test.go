@@ -32,9 +32,13 @@ func fakeDocker(t *testing.T) (d *Docker, read func(string) string) {
 	if err := os.WriteFile(filepath.Join(dir, "here"), nil, 0o600); err != nil { // the image is on the machine
 		t.Fatal(err)
 	}
+	// Their signatures were good before.
+	if err := os.WriteFile(filepath.Join(dir, "verified"), []byte("ghcr.io/x/y@"+sum+"\nghcr.io/x/y@sha256:"+strings.Repeat("b", 64)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	return &Docker{Container: "openwatch", ComposeFile: "/c.yaml", ImageFile: filepath.Join(dir, "image.env"), Repository: "ghcr.io/x/y",
-			Packs: filepath.Join(dir, "packs"), FetchPack: filepath.Join(dir, "fetch-pack"),
+			Packs: filepath.Join(dir, "packs"), FetchPack: filepath.Join(dir, "fetch-pack"), Verified: filepath.Join(dir, "verified"),
 			Keys: []ed25519.PublicKey{make(ed25519.PublicKey, ed25519.PublicKeySize)}},
 		func(name string) string { raw, _ := os.ReadFile(filepath.Join(dir, name)); return string(raw) }
 }

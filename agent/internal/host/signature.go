@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -56,6 +57,33 @@ func (d *Docker) verify(ctx context.Context, ref string) error {
 		}
 	}
 	return errors.New("the image's signature is not from our workflow: it is not used")
+}
+
+// maxVerified is how many images are remembered: the one that runs, the one before it, and some more.
+const maxVerified = 20
+
+// trusted reports whether ref's signature was good before, so that a restart or a rollback works without the registry. The
+// configured image counts too: only Up names one there, after the check, or setup.sh on a new machine, which has no image yet.
+func (d *Docker) trusted(ref string) bool {
+	if now, err := d.Configured(); err == nil && now == ref {
+		return true
+	}
+	return slices.Contains(d.verified(), ref)
+}
+
+func (d *Docker) verified() []string {
+	raw, _ := os.ReadFile(d.Verified) // without the file, signatures are checked again
+	return strings.Fields(string(raw))
+}
+
+// trust remembers ref, the newest last.
+func (d *Docker) trust(ref string) error {
+	list := d.verified()
+	if len(list) > 0 && list[len(list)-1] == ref {
+		return nil
+	}
+	list = append(slices.DeleteFunc(list, func(r string) bool { return r == ref }), ref)
+	return WriteFile(d.Verified, []byte(strings.Join(list[max(0, len(list)-maxVerified):], "\n")+"\n"), 0o600)
 }
 
 // fetch pulls a reference. While our packages are private, the folder Login has the sign-in for them. The registry refuses a

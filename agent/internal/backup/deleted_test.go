@@ -101,7 +101,7 @@ func TestNoCopyHoldsADeletedAccount(t *testing.T) {
 	put(t, s.Config, "profiles/Other.json", "live")
 	for _, also := range [][]string{{notOffSite}, nil} { // the backup, and the copy for a rollback
 		var out bytes.Buffer
-		if err := writeTar(s.Config, &out, also...); err != nil {
+		if err := writeTar(s.Config, &out, nil, also...); err != nil {
 			t.Fatal(err)
 		}
 		live := false

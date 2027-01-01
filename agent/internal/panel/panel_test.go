@@ -49,7 +49,7 @@ func (f *fake) Call(_ context.Context, act string, args map[string]string) (json
 		return json.RawMessage(`{"settings":[{"name":"OW174_SIGNUP_CODE","value":"` + code + `"},{"name":"OW174_CHAT_STAR","value":"noob"}]}`), nil
 	case "log.tail":
 		f.acts = append(f.acts, act)
-		return json.RawMessage(`{"lines":[{"text":"a sign-up with ` + code + `"}]}`), nil
+		return json.RawMessage(`{"lines":[{"text":"a sign-up with ` + code + `"},{"text":"[lobby #1 Mira] [whisper] Mira -> Alpha: 3 characters"}]}`), nil
 	case "account.kick":
 		f.acts = append(f.acts, act)
 		return nil, errors.New("no account " + args["name"] + " " + code)

@@ -12,7 +12,11 @@ import (
 )
 
 func TestSweep(t *testing.T) {
-	dir, outside := t.TempDir(), filepath.Join(t.TempDir(), "keep")
+	config, outside := t.TempDir(), filepath.Join(t.TempDir(), "keep")
+	dir := filepath.Join(config, "logs")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	id := strings.Repeat("0123456789abcdef", 2)
 	now := time.Now()
 	write := func(path string, age time.Duration, size int64) {
@@ -36,7 +40,7 @@ func TestSweep(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(dir, id+"-link.json")); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := sweep(dir, now); n != 3 || err != nil {
+	if n, err := sweep(config, now); n != 3 || err != nil {
 		t.Errorf("deleted %d, %v", n, err)
 	}
 	for _, name := range []string{"openwatch.log", "telemetry.jsonl", id + "-b-inputs.jsonl", id + "-killcam-leave-00000001-2.prp"} {
@@ -46,6 +50,17 @@ func TestSweep(t *testing.T) {
 	}
 	if _, err := os.Stat(outside); err != nil {
 		t.Error("a link was followed")
+	}
+
+	// The folder itself is a link.
+	elsewhere := t.TempDir()
+	write(filepath.Join(elsewhere, id+"-inputs.jsonl.gz"), old, 1)
+	linked := t.TempDir()
+	if err := os.Symlink(elsewhere, filepath.Join(linked, "logs")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := sweep(linked, now); n != 0 || err == nil {
+		t.Errorf("deleted %d outside, %v", n, err)
 	}
 }
 

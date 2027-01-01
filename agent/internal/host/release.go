@@ -117,18 +117,26 @@ func checkPack(dir string, n Needs) error {
 	return nil
 }
 
-// label reads what the image says of itself. An image that is not on this machine is fetched, when its signature is good. The
-// signature names the digest, and docker checks what it fetches against that: so the label is as good as the signature.
+// label reads what the image says of itself, once its signature was good. That an image is on this machine says nothing: the one
+// with a signature gets here unchecked. The signature names the digest, and docker checks what it fetches against that: so the
+// label is as good as the signature.
 func (d *Docker) label(ctx context.Context, ref string) (string, error) {
 	inspect := func() (string, error) {
 		out, err := run(ctx, 30*time.Second, nil, "image", "inspect", "--format", `{{index .Config.Labels "`+Label+`"}}`, ref)
 		return strings.TrimSpace(string(out)), err
 	}
-	if label, err := inspect(); err == nil {
-		return label, nil
+	label, missing := inspect()
+	if missing == nil && d.trusted(ref) {
+		return label, d.trust(ref)
 	}
 	if err := d.verify(ctx, ref); err != nil {
 		return "", err
+	}
+	if err := d.trust(ref); err != nil {
+		return "", err
+	}
+	if missing == nil {
+		return label, nil
 	}
 	if err := d.fetch(ctx, 10*time.Minute, ref); err != nil {
 		return "", err
@@ -162,8 +170,8 @@ func (d *Docker) checkVersion(ctx context.Context, ref, inUse string) error {
 	return nil
 }
 
-// ready makes sure that ref can start here: the image is on this machine, which means that its signature was good, and so is a
-// data pack that fits it. It gives the pack.
+// ready makes sure that ref can start here: the image is on this machine, its signature was good, and there is a data pack that
+// fits it. It gives the pack.
 func (d *Docker) ready(ctx context.Context, ref string) (string, error) {
 	label, err := d.label(ctx, ref)
 	if err != nil {
