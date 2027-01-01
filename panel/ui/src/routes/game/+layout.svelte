@@ -13,7 +13,8 @@
 		['/game/arcade', 'Arcade'],
 		['/game/season', 'Season'],
 		['/game/rewards', 'Rewards'],
-		['/game/changes', 'Changes']
+		['/game/changes', 'Changes'],
+		['/game/advanced', 'Advanced']
 	];
 	const at = $derived(page.url.pathname.replace(/\/$/, ''));
 </script>

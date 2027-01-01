@@ -1,6 +1,6 @@
 import { app, groups, type Values } from '#lib/app.svelte.ts';
 import { count, megabytes } from '#lib/format.ts';
-import type { Account, Match, Queue, RewardCode, Server } from '#lib/types.ts';
+import type { Account, Match, Queue, RewardCode, Server, Toggle } from '#lib/types.ts';
 
 /** fresh gives the server as it is now, so that a dialog's numbers follow it. */
 const fresh = (s: Server) => app.servers?.find((v) => v.name === s.name) ?? s;
@@ -351,6 +351,48 @@ export function endCode(s: Server, c: RewardCode) {
 		danger: true,
 		run: async () => {
 			if (await app.act(s, 'reward-revoke', { code: c.code }, `the code ${c.code} was being ended. It may have worked`, look)) app.toast('good', `${c.code} has ended`, 'Nobody can use it any more.');
+		}
+	});
+}
+
+/** everybody overwrites a value of every account. The server's name is typed first. */
+export function everybody(s: Server, action: 'level-all' | 'rank-all', what: string, body: object, done: () => void) {
+	app.ask({
+		title: `${what} for every account?`,
+		body: () => `All ${s.accounts ?? ''} accounts on ${s.label} get it, and what they had is lost. A backup is made first, but it brings back the whole server, not this alone: whatever happened since then would be lost too.`,
+		danger: true,
+		name: 'The server’s name',
+		nameHelp: `Type ${s.label} to confirm`,
+		button: 'Back up and change all',
+		run: async (v) => {
+			if (await app.act(s, action, { ...body, to: v.name }, 'every account was being changed. It may have worked')) {
+				app.toast('good', 'Every account is being changed', 'A large server needs a few minutes.');
+				done();
+			}
+		}
+	});
+}
+
+export function toggle(s: Server, t: Toggle, c: { value: string; text: string }) {
+	const run = async () => {
+		if (await app.act(s, 'switch', { kind: t.name, value: c.value }, `“${t.title}” was being changed. It may have worked`)) app.toast('good', `${t.title}: ${c.text}`, 'It stays after a restart.');
+	};
+	app.ask({
+		title: `${t.title}: ${c.text}?`,
+		body: () => `${t.text}${t.test && c.value ? ` This is for tests and spoils real matches. It reaches ${s.players ? `all ${s.players} players here` : 'everybody who plays here'} until somebody turns it off.` : ' It counts for the whole server.'}`,
+		danger: t.test && !!c.value,
+		button: 'Change it',
+		run
+	});
+}
+
+export function clearSignIns(s: Server) {
+	app.ask({
+		title: 'Clear old sign-ins?',
+		body: () => 'For when the server refuses new players because it remembers too many sign-ins. Nobody who is connected, or signed in during the last 10 minutes, is affected.',
+		button: 'Clear them',
+		run: async () => {
+			if (await app.act(s, 'signins-clear', {}, 'old sign-ins were being cleared. It may have worked')) app.toast('good', 'Old sign-ins are cleared', '');
 		}
 	});
 }

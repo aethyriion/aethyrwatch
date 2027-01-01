@@ -76,6 +76,8 @@ type call struct {
 	text   string
 	detail string
 	wait   time.Duration
+	// backup is made first. Without it nothing else is asked.
+	backup bool
 	// done improves the text from the agent's answer.
 	done func(result json.RawMessage) string
 	// look reads how things are before the change, and gives a done that can say it. nil: it could not be read.
@@ -209,6 +211,13 @@ var actions = map[string]action{
 		return act("account.testban", map[string]string{"name": in.Name}, "Tried a ban out on "+in.Name, ""), account(in.Name)
 	}),
 	"start": rules(startFor),
+
+	"level-all": forAll(levelAll),
+	"rank-all":  forAll(rankAll),
+	"switch":    rules(setSwitch),
+	"signins-clear": rules(func(*input) (*call, error) {
+		return act("signins.clear", nil, "Cleared the old sign-ins", ""), nil
+	}),
 
 	"bot-add":    rules(addBot),
 	"bot-change": rules(changeBot),

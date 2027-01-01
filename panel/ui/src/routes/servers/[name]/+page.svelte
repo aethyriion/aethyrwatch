@@ -2,6 +2,8 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import Alerts from '#lib/Alerts.svelte';
+	import Banner from '#lib/Banner.svelte';
+	import { load } from '#lib/load.svelte.ts';
 	import { answers, app, groups } from '#lib/app.svelte.ts';
 	import Dial from '#lib/Dial.svelte';
 	import { backupLine, machine, uptime } from '#lib/facts.ts';
@@ -14,9 +16,11 @@
 	import StateBadge from '#lib/StateBadge.svelte';
 	import Stats from '#lib/Stats.svelte';
 	import { cancelled } from '#lib/steps.ts';
-	import type { Operation } from '#lib/types.ts';
+	import type { Operation, Toggle } from '#lib/types.ts';
 
 	const s = $derived(app.servers?.find((v) => v.name === page.params.name));
+	const toggles = load<{ switches: Toggle[] }>(() => (app.admin && s?.game && s.state === 'live' ? `/api/servers/${s.name}/switches` : null));
+	const tests = $derived((toggles.value?.switches ?? []).filter((t) => t.test && t.now));
 	const known = $derived(!!s && answers(s));
 	const g = $derived(s ? groups(s) : null);
 
@@ -41,6 +45,12 @@
 		{#if !phone.current}<ServerButtons server={s} />{/if}
 	</Head>
 	<Alerts server={s} />
+	{#if tests.length}
+		<Banner tone="warning" title="A test is on">
+			{tests.map((t) => t.title).join(', ')}. This spoils real matches.
+			{#snippet action()}<a class="button" href="/game/advanced">Open switches</a>{/snippet}
+		</Banner>
+	{/if}
 	{#if known}
 		<div class="columns">
 			<section class="panel dial" aria-label="Players">
