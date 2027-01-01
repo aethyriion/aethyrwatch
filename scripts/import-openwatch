@@ -117,9 +117,9 @@ def compare(work, archive, files):
     return wrong
 
 
-# Files that AI assistants take as instructions when they work in a repository.
-INSTRUCTIONS = re.compile(r"(^|/)((claude|agents?|gemini|copilot|conventions)[^/]*\.md|\.cursorrules|\.windsurfrules|\.clinerules|\.mcp\.json|copilot-instructions\.md"
-                          r"|\.(claude|cursor|codex|gemini|windsurf|clinerules|agents|junie|kiro)/.+)$", re.I)
+# Files that AI assistants take as instructions when they work in a repository, and an editor's own, which can start programs.
+INSTRUCTIONS = re.compile(r"(^|/)((claude|agents?|gemini|copilot|conventions)[^/]*\.md|\.cursorrules|\.windsurfrules|\.clinerules|\.mcp\.json|copilot-instructions\.md|skill\.md|\.aider[^/]*|\.github/(instructions|prompts|agents|chatmodes)/.+"
+                          r"|\.(claude|cursor|codex|gemini|windsurf|clinerules|agents|junie|kiro|roo|continue|vscode|amazonq|augment)/.+)$", re.I)
 
 
 def instructions(root, base, server):
