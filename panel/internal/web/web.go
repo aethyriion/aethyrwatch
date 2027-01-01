@@ -110,6 +110,7 @@ func (s *Server) routes() []route {
 		{"GET /api/live", wire.Moderator, s.live},
 		{"POST /api/logout", wire.Moderator, s.logout},
 		{"GET /api/servers/{server}/accounts", wire.Moderator, s.accounts},
+		{"GET /api/servers/{server}/accounts/{name}/profile", wire.Admin, s.profile},
 		{"GET /api/servers/{server}/settings", wire.Admin, s.settings},
 		{"GET /api/servers/{server}/log", wire.Admin, s.serverLog},
 		{"POST /api/servers/{server}/invite", wire.Admin, s.invite},
@@ -208,14 +209,23 @@ func (s *Server) view(r *http.Request, role wire.Role) (*hub.View, error) {
 
 // ask reads something from a server for a page.
 func (s *Server) ask(r *http.Request, who *store.Session, act string, args map[string]string, into any) error {
-	res, err := s.Hub.Do(r.Context(), r.PathValue("server"), "act", wire.Actor{Name: who.Name, Role: who.Role}, wire.Act{Act: act, Args: args}, 20*time.Second)
-	if err != nil {
+	if err := s.reader(r.Context(), r.PathValue("server"), who, 20*time.Second).act(act, args, into); err != nil {
 		return refusal(err)
 	}
-	if json.Unmarshal(res.Result, into) != nil {
-		return problem{http.StatusBadGateway, "the server's answer is not valid"}
-	}
 	return nil
+}
+
+func (s *Server) reader(ctx context.Context, server string, who *store.Session, wait time.Duration) reader {
+	return func(action string, args, into any) error {
+		res, err := s.Hub.Do(ctx, server, action, wire.Actor{Name: who.Name, Role: who.Role}, args, wait)
+		if err != nil {
+			return err
+		}
+		if json.Unmarshal(res.Result, into) != nil {
+			return problem{http.StatusBadGateway, "the server's answer is not valid"}
+		}
+		return nil
+	}
 }
 
 // refusal turns the hub's errors into answers.
@@ -280,6 +290,11 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request, who *store.Session,
 	var result json.RawMessage
 	go func() {
 		done <- s.record(who, v.Name, name, c.text, c.detail, func(ctx context.Context) (string, error) {
+			if c.look != nil {
+				if say := c.look(s.reader(ctx, v.Name, who, 5*time.Second)); say != nil {
+					c.done = say
+				}
+			}
 			res, err := s.Hub.Do(ctx, v.Name, c.action, wire.Actor{Name: who.Name, Role: who.Role}, c.args, c.wait)
 			if err != nil {
 				return "", err
@@ -313,6 +328,7 @@ func small(raw json.RawMessage) any {
 		SentHome *int   `json:"sent_home,omitempty"`
 		Players  *int   `json:"players,omitempty"`
 		Size     *int64 `json:"size,omitempty"`
+		Changed  *int   `json:"changed,omitempty"`
 	}
 	if json.Unmarshal(raw, &v) != nil {
 		return nil

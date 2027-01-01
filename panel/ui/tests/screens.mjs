@@ -59,7 +59,7 @@ function audit() {
 			const ratio = (a + 0.05) / (b + 0.05);
 			if (ratio < 4.5 && !el.closest(':disabled')) found.push(`contrast ${ratio.toFixed(2)}: ${el.textContent.trim().slice(0, 40)}`);
 		}
-		if (el.matches('button, a[href], input, textarea')) {
+		if (el.matches('button, a[href], input, select, textarea')) {
 			const box = el.getBoundingClientRect();
 			if (box.height < 24 && !el.closest('p, nav[aria-label="Where this page is"]')) found.push(`only ${box.height.toFixed(0)} px high: ${el.textContent.trim().slice(0, 40)}`);
 			const name = el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || el.textContent.trim() || el.querySelector('img')?.alt || el.labels?.length;
@@ -216,6 +216,44 @@ try {
 	await go(hand, '/accounts');
 	await button(hand, 'Manage bracken').click();
 	await shot(hand, 'p09-drawer');
+	await hand.keyboard.press('Escape');
+
+	// A profile.
+	await go(desk, '/accounts');
+	await button(desk, 'Manage dorn').click();
+	await button(desk, 'Edit').click();
+	await desk.getByLabel('Level', { exact: true }).waitFor();
+	await shot(desk, 'd09-profile');
+	await desk.getByLabel('Level', { exact: true }).fill('50');
+	await button(desk, 'Save level').click();
+	await expect(desk, 'dorn has a new level');
+	await desk.getByLabel('Open queue SR').fill('3100');
+	await button(desk, 'Save ranks').click();
+	await expect(desk, 'dorn has a new rank');
+	await desk.getByLabel('How many').fill('5');
+	await button(desk, 'Give boxes').click();
+	await expect(desk, 'dorn has 5 loot boxes more');
+	await expect(desk, 'They have 8 standard');
+	await button(desk, 'Take away').click();
+	await expect(desk, 'Take every item from dorn?');
+	await shot(desk, 'd09-profile-take');
+	await button(desk, 'Take away').last().click();
+	await expect(desk, 'dorn has 40 items fewer');
+	await button(desk, 'Suspend from competitive').click();
+	await shot(desk, 'd09-profile-suspend');
+	await button(desk, 'Until the season ends').click();
+	await button(desk, 'Suspend for the season').click();
+	await expect(desk, 'dorn is suspended from competitive play');
+	if ((await desk.getByLabel('Level', { exact: true }).inputValue()) !== '50') problems.push('the new level is not shown');
+	if ((await desk.getByLabel('Open queue SR').inputValue()) !== '3100') problems.push('the new rank is not shown');
+	await desk.keyboard.press('Escape');
+	await desk.keyboard.press('Escape');
+	await go(hand, '/accounts');
+	await button(hand, 'Manage bracken').click();
+	await button(hand, 'Edit').click();
+	await hand.getByLabel('Level', { exact: true }).waitFor();
+	await shot(hand, 'p09-profile');
+	await hand.keyboard.press('Escape');
 	await hand.keyboard.press('Escape');
 
 	// Settings.

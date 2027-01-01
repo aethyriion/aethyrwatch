@@ -321,6 +321,58 @@ export function rename(s: Server, account: string) {
 	});
 }
 
+export function suspendRanked(s: Server, account: string) {
+	const send = async (until: string) => {
+		if (await app.act(s, 'comp-suspend', { name: account, until }, `${account} was being suspended from competitive play. It may have worked`)) app.toast('good', `${account} is suspended from competitive play`, 'They can still play everything else.');
+	};
+	app.ask({
+		title: `Suspend ${account} from competitive play?`,
+		body: () => 'They can still play everything else. A competitive match that they are in goes on to its end.',
+		until: true,
+		button: 'Suspend',
+		other: {
+			button: 'Until the season ends',
+			run: () =>
+				app.ask({
+					title: `Keep ${account} out of competitive play for the season?`,
+					body: () => 'It ends with this season, or when an admin lifts it.',
+					button: 'Suspend for the season',
+					danger: true,
+					run: () => send('season')
+				})
+		},
+		run: (v) => send(v.until)
+	});
+}
+
+type Items = { hero: string; kind: string; on: boolean };
+
+function items(s: Server, account: string, body: Items, done: (n: string) => string) {
+	return async () => {
+		const res = await app.act(s, 'items', { name: account, ...body }, `the items of ${account} were being changed. It may have worked`);
+		if (res) app.toast('good', done(count(res.result?.changed ?? 0, 'item')), online(s, account) ? 'The server sent it to the player’s game.' : 'They see it when they next sign in.');
+	};
+}
+
+export function unlockAll(s: Server, account: string, body: Items) {
+	app.ask({
+		title: `Unlock everything for ${account}?`,
+		body: () => 'They get every cosmetic item in the game. Nothing keeps a list of what they had before, so this cannot be undone exactly.',
+		button: 'Unlock everything',
+		run: items(s, account, body, (n) => `${account} has ${n} more`)
+	});
+}
+
+export function takeItems(s: Server, account: string, what: string, body: Items) {
+	app.ask({
+		title: `Take ${what} from ${account}?`,
+		body: () => 'This also takes what they earned or bought, and it cannot be undone. Items that everybody starts with, or that come with their level, stay. Their game may show the others until they next sign in.',
+		button: 'Take away',
+		danger: true,
+		run: items(s, account, body, (n) => `${account} has ${n} fewer`)
+	});
+}
+
 export function gameAdmin(s: Server, a: Account) {
 	app.ask({
 		title: a.admin ? `Take the game admin rights of ${a.name}?` : `Make ${a.name} a game admin?`,

@@ -102,6 +102,19 @@ export interface Server {
 	last_operation?: Operation;
 	/** An update failed, and going back too: what it can go back to, and the newest version, when it is one that failed. */
 	broken?: { failed: string; digest: string; id: string; version: string };
+	/** Its agent can change what players have. */
+	profiles?: boolean;
+}
+
+/** What a player has: internal/web/profile.go. */
+export interface Profile {
+	has: { level: number; credits: number; comp_points: number; league_tokens: number; boxes: { type: number; name: string; count: number }[] };
+	event: string;
+	season: number;
+	ratings: Record<string, number>;
+	heroes: string[];
+	events: string[];
+	box_types: { id: number; name: string }[];
 }
 
 export interface Account {

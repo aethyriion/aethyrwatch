@@ -34,6 +34,18 @@ type input struct {
 	Now      bool   `json:"now"`      // a restart that waits for nobody
 	Digest   string `json:"digest"`   // the version the admin saw
 	Launcher bool   `json:"launcher"` // the admin confirmed that players can get the launcher they need
+
+	// What a player has. A number that was not sent stays as it is.
+	Level        *int   `json:"level"`
+	Credits      *int   `json:"credits"`
+	CompPoints   *int   `json:"comp_points"`
+	LeagueTokens *int   `json:"league_tokens"`
+	Boxes        int    `json:"boxes"` // how many more, or fewer
+	BoxType      int    `json:"box_type"`
+	Queue        string `json:"queue"` // tank, damage, support, open or all
+	SR           int    `json:"sr"`
+	Hero         string `json:"hero"` // a name; none: the items of no hero
+	Kind         string `json:"kind"` // of items
 }
 
 // call is what an action asks the agent, and what the audit log says about it.
@@ -45,6 +57,8 @@ type call struct {
 	wait   time.Duration
 	// done improves the text from the agent's answer.
 	done func(result json.RawMessage) string
+	// look reads how things are before the change, and gives a done that can say it. nil: it could not be read.
+	look func(read reader) func(result json.RawMessage) string
 }
 
 type action struct {
@@ -136,6 +150,15 @@ var actions = map[string]action{
 		return &call{action: "account.password", args: map[string]string{"name": in.Name, "password": in.Password}, text: "Set a new password for " + in.Name},
 			errors.Join(account(in.Name), password(in.Password))
 	}},
+
+	"balance":        edit(editBalance),
+	"boxes":          edit(editBoxes),
+	"rank":           edit(editRank),
+	"border":         edit(editBorder),
+	"items":          edit(editItems),
+	"player-event":   edit(editEvent),
+	"comp-suspend":   edit(suspendRanked),
+	"comp-unsuspend": {wire.Admin, onAccount("account.comp-unsuspend", "Lifted the competitive suspension of %s")},
 
 	"limit": {wire.Admin, func(in *input, v *hub.View) (*call, error) {
 		if in.Limit < 0 || in.Limit > 100000 {

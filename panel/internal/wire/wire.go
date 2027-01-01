@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -114,6 +115,19 @@ type Hello struct {
 	Protocol int    `json:"protocol"`
 	Server   string `json:"server"`
 	Agent    string `json:"agent"`
+	// What it does for whom. An agent from before 0.2.0 has no account.rank.
+	Actions []string          `json:"actions"`
+	Acts    map[Role][]string `json:"acts"`
+}
+
+// Edits reports whether the agent can read and change what a player has.
+func (h *Hello) Edits() bool {
+	for _, act := range []string{"account.balance", "account.sr", "account.border", "account.give", "account.take", "heroes"} {
+		if !slices.Contains(h.Acts[Admin], act) {
+			return false
+		}
+	}
+	return slices.Contains(h.Actions, "account.rank")
 }
 
 // Actor is who asks for something.

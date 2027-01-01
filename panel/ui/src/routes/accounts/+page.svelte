@@ -3,6 +3,7 @@
 	import { answers, app } from '#lib/app.svelte.ts';
 	import Badge from '#lib/Badge.svelte';
 	import { date } from '#lib/format.ts';
+	import EditProfile from '#lib/EditProfile.svelte';
 	import Head from '#lib/Head.svelte';
 	import Modal from '#lib/Modal.svelte';
 	import { phone } from '#lib/phone.ts';
@@ -21,6 +22,7 @@
 	let find = $state('');
 	let shown = $state(step);
 	let chosen = $state('');
+	let editing = $state(false);
 
 	$effect(() => {
 		void app.changes;
@@ -36,6 +38,7 @@
 		);
 	});
 
+	const edit = 'Edit profile';
 	const suspended = (a: Account) => !!a.suspended_until && new Date(a.suspended_until).getTime() > app.now;
 	const chips = [
 		{ key: 'all', name: 'All', of: () => true },
@@ -106,7 +109,7 @@
 {#snippet item(title: string, text: string, button: string, run: () => void, danger = false)}
 	<div class="item">
 		<div><h3>{title}</h3><p class="small">{text}</p></div>
-		<button class={['button little', { danger }]} onclick={run} aria-label={button === 'Set' ? title : undefined}>{button}</button>
+		<button class={['button little', { danger }]} disabled={title === edit && !s?.profiles} onclick={run} aria-label={button === 'Set' ? title : undefined}>{button}</button>
 	</div>
 {/snippet}
 
@@ -127,6 +130,7 @@
 		{#if a.banned || suspended(a)}<button class="button outline wide" onclick={() => lift(s, a)}>Lift {a.banned ? 'ban' : 'suspension'}</button>{/if}
 		<div class="items">
 			{#if app.admin}
+				{@render item(edit, s.profiles ? 'Level, currency, loot boxes, rank, cosmetics and event.' : 'This server’s agent is too old for it. It comes with the server’s next new machine.', 'Edit', () => (editing = true))}
 				{@render item('Set a new password', 'Signs them out if they are playing. The password is shown to nobody afterwards.', 'Set', () => password(s, a.name))}
 				{@render item('Rename', 'Changes the name other players see.', 'Rename', () => rename(s, a.name))}
 				{@render item(a.admin ? 'Take game admin rights' : 'Make game admin', a.admin ? 'Takes the admin chat commands inside the game away.' : 'Gives them the admin chat commands inside the game.', 'Set', () => gameAdmin(s, a))}
@@ -145,6 +149,7 @@
 	</Modal>
 {/snippet}
 {#if account && s}{@render drawer(s, account)}{/if}
+{#if account && s && app.admin && editing}{#key account.name}<EditProfile server={s} account={account.name} close={() => (editing = false)} />{/key}{/if}
 
 <style>
 	.tools {

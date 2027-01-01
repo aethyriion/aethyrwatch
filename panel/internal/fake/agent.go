@@ -1,10 +1,12 @@
 package fake
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -21,7 +23,7 @@ import (
 type Agent struct {
 	URL, Token, Server string
 	Protocol           int           // of the messages; 0: the panel's
-	Old                bool          // it does not send what was added to the status later
+	Old                bool          // it does not send what was added to the status later, and cannot edit profiles
 	Every              time.Duration // between two statuses
 	Pace               time.Duration // how long a step of an operation takes
 	HTTP               *http.Client  // for the connection; nil: the usual one
@@ -71,6 +73,25 @@ type account struct {
 	InLobby        bool   `json:"in_lobby"`
 	SuspendedUntil string `json:"suspended_until,omitempty"`
 	Reason         string `json:"reason,omitempty"`
+
+	Event   string   `json:"event,omitempty"`
+	Balance *balance `json:"balance,omitempty"`
+	sr      map[string]int
+	items   int // how many of the 120 it has
+}
+
+type balance struct {
+	Level        int   `json:"level"`
+	Credits      int   `json:"credits"`
+	CompPoints   int   `json:"comp_points"`
+	LeagueTokens int   `json:"league_tokens"`
+	Boxes        []box `json:"boxes"`
+}
+
+type box struct {
+	Type  int    `json:"type"`
+	Name  string `json:"name"`
+	Count int    `json:"count"`
 }
 
 var names = []string{"kesk", "orrin", "tamsin", "vael", "pike", "junob", "halden", "mossy", "reeve", "ondra", "sable", "quill", "bram", "isolde", "corvin", "lark",
@@ -131,6 +152,12 @@ func NewAgent(url, token, server string, total, searching, limit int, sizes ...i
 		account{Name: "fenwick", Password: true, Banned: true, Reason: "aim assistance"}, account{Name: "gorse", Password: true, Banned: true}, account{Name: "Wren", Password: true}, account{Name: "bracken", Password: true, Banned: true})
 	for i := len(a.accounts); i < 212; i++ {
 		a.accounts = append(a.accounts, account{Name: fmt.Sprintf("player%d", i), Password: true})
+	}
+	for i := range a.accounts {
+		v := &a.accounts[i]
+		v.Event, v.items = "off", 40
+		v.Balance = &balance{Level: 12 + i*7%180, Credits: 150 * (i % 20), CompPoints: 5 * (i % 9), Boxes: []box{{0, "Standard", 3}}}
+		v.sr = map[string]int{"tank": 1800 + i*13%900, "support": 2100 + i*17%900}
 	}
 	slices.SortFunc(a.accounts, func(x, y account) int { return strings.Compare(x.Name, y.Name) })
 	return a
@@ -196,7 +223,12 @@ func (a *Agent) session(ctx context.Context) error {
 	a.conn = conn
 	protocol := max(a.Protocol, wire.Protocol)
 	a.mu.Unlock()
-	a.send("hello", "", map[string]any{"protocol": protocol, "server": a.Server, "agent": "fake"})
+	hello := map[string]any{"protocol": protocol, "server": a.Server, "agent": "fake"}
+	if !a.Old {
+		hello["actions"] = []string{"account.rank", "act"}
+		hello["acts"] = map[string][]string{"admin": {"account.balance", "account.border", "account.give", "account.sr", "account.take", "heroes"}}
+	}
+	a.send("hello", "", hello)
 	go func() {
 		for ctx.Err() == nil && a.report() == nil {
 			time.Sleep(a.Every)
@@ -325,6 +357,14 @@ func (a *Agent) do(ctx context.Context, action string, by wire.Actor, raw json.R
 		}
 		a.accounts = append(a.accounts, account{Name: args.Name, Password: true})
 		return map[string]string{"account": args.Name}, nil
+	case "account.rank":
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		at := slices.IndexFunc(a.accounts, func(v account) bool { return v.Name == args.Name })
+		if at < 0 || a.accounts[at].sr == nil {
+			return map[string]any{"season": 0, "ratings": map[string]int{}}, nil
+		}
+		return map[string]any{"season": 32, "ratings": maps.Clone(a.accounts[at].sr)}, nil
 	case "account.password":
 		return map[string]string{"account": args.Name}, nil
 	case "backup":
@@ -471,7 +511,60 @@ func (a *Agent) perform(name string, in map[string]string) (any, error) {
 	case "account.delete":
 		leave("")
 		a.accounts = slices.Delete(a.accounts, at, at+1)
-	case "account.silence", "account.unsilence", "account.rename":
+	case "heroes":
+		list := []map[string]string{}
+		for _, h := range []string{"Hero C", "Hero A", "Hero B"} {
+			list = append(list, map[string]string{"guid": "0x1", "name": h, "role": "Tank"})
+		}
+		return map[string]any{"heroes": list}, nil
+	case "event.set":
+		at := slices.IndexFunc(a.accounts, func(v account) bool { return v.Name == in["account"] })
+		if at < 0 {
+			return nil, fmt.Errorf("there is no account %s", in["account"])
+		}
+		a.accounts[at].Event = in["event"]
+	case "account.balance":
+		v := a.accounts[at]
+		b := *cmp.Or(v.Balance, &balance{Level: 1})
+		b.Boxes = slices.Clone(b.Boxes)
+		for arg, to := range map[string]*int{"level": &b.Level, "credits": &b.Credits, "comp_points": &b.CompPoints, "league_tokens": &b.LeagueTokens} {
+			if in[arg] != "" {
+				*to, _ = strconv.Atoi(in[arg])
+			}
+		}
+		if in["boxes"] != "" {
+			kind, _ := strconv.Atoi(in["box_type"])
+			n, _ := strconv.Atoi(in["boxes"])
+			k := slices.IndexFunc(b.Boxes, func(x box) bool { return x.Type == kind })
+			if k < 0 {
+				k, b.Boxes = len(b.Boxes), append(b.Boxes, box{Type: kind, Name: "Box"})
+			}
+			if b.Boxes[k].Count += n; b.Boxes[k].Count < 0 {
+				return nil, fmt.Errorf("the balance cannot be changed so: boxes would be %d, and it goes from 0", b.Boxes[k].Count)
+			}
+			b.Boxes = slices.DeleteFunc(b.Boxes, func(x box) bool { return x.Count == 0 })
+		}
+		a.accounts[at].Balance = &b
+		return b, nil
+	case "account.sr":
+		sr, _ := strconv.Atoi(in["sr"])
+		all := maps.Clone(a.accounts[at].sr)
+		if all == nil {
+			all = map[string]int{}
+		}
+		for _, q := range []string{"tank", "damage", "support", "open"} {
+			if in["queue"] == q || in["queue"] == "all" {
+				all[q] = sr
+			}
+		}
+		a.accounts[at].sr = all
+	case "account.give", "account.take":
+		was := a.accounts[at].items
+		if a.accounts[at].items = 120; name == "account.take" {
+			a.accounts[at].items = 0
+		}
+		return map[string]int{"changed": max(a.accounts[at].items-was, was-a.accounts[at].items)}, nil
+	case "account.silence", "account.unsilence", "account.rename", "account.border", "account.comp-suspend", "account.comp-unsuspend":
 	default:
 		return nil, fmt.Errorf("the act %q is not on the agent's list", name)
 	}

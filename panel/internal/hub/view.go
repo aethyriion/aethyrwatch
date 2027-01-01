@@ -57,6 +57,7 @@ type View struct {
 	NoUpdates string         `json:"no_updates,omitempty"` // why the panel cannot look for a new version
 	Last      *Operation     `json:"last_operation,omitempty"`
 	Broken    *Broken        `json:"broken,omitempty"`
+	Profiles  bool           `json:"profiles,omitempty"` // its agent can change what players have
 }
 
 // Broken is a server on which an update failed, and going back too. It needs a person.
@@ -141,6 +142,7 @@ func (h *Hub) view(s *server, role wire.Role, now time.Time) View {
 		return v
 	}
 	v.Error = st.Server.Error
+	v.Profiles = s.conn != nil && s.agent.Edits()
 	v.Machine = &Machine{Host: st.Host, RefusedToday: s.refused(now.In(h.Location))}
 	if ticks, skipped := s.ticks(now); ticks > 0 {
 		p := 100 * float64(skipped) / float64(ticks)

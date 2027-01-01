@@ -226,11 +226,14 @@ var everyone = map[string]struct {
 	role wire.Role
 	body string
 }{
-	"GET /api/me":                         {role: wire.Moderator},
-	"GET /api/live":                       {role: wire.Moderator},
-	"POST /api/logout":                    {role: wire.Moderator, body: `{}`},
-	"GET /api/servers/{server}/accounts":  {role: wire.Moderator},
-	"GET /api/servers/{server}/settings":  {role: wire.Admin},
+	"GET /api/me":                        {role: wire.Moderator},
+	"GET /api/live":                      {role: wire.Moderator},
+	"POST /api/logout":                   {role: wire.Moderator, body: `{}`},
+	"GET /api/servers/{server}/accounts": {role: wire.Moderator},
+	"GET /api/servers/{server}/settings": {role: wire.Admin},
+
+	"GET /api/servers/{server}/accounts/{name}/profile": {role: wire.Admin},
+
 	"GET /api/servers/{server}/log":       {role: wire.Admin},
 	"POST /api/servers/{server}/invite":   {role: wire.Admin, body: `{}`},
 	"POST /api/images/look":               {role: wire.Admin, body: `{}`},
@@ -255,6 +258,14 @@ var everyone = map[string]struct {
 	"delete-account":   {role: wire.Admin, body: `{"name":"sable"}`},
 	"create-account":   {role: wire.Admin, body: `{"name":"fresh","password":"a long password"}`},
 	"password":         {role: wire.Admin, body: `{"name":"junob","password":"a long password"}`},
+	"balance":          {role: wire.Admin, body: `{"name":"pike","level":50}`},
+	"boxes":            {role: wire.Admin, body: `{"name":"pike","boxes":5,"box_type":7}`},
+	"rank":             {role: wire.Admin, body: `{"name":"pike","queue":"all","sr":2500}`},
+	"border":           {role: wire.Admin, body: `{"name":"pike","value":"off"}`},
+	"items":            {role: wire.Admin, body: `{"name":"pike","hero":"Hero A","kind":"skin","on":true}`},
+	"player-event":     {role: wire.Admin, body: `{"name":"pike","event":"off"}`},
+	"comp-suspend":     {role: wire.Admin, body: `{"name":"pike","until":"season"}`},
+	"comp-unsuspend":   {role: wire.Admin, body: `{"name":"pike"}`},
 	"limit":            {role: wire.Admin, body: `{"limit":50}`},
 	"matches-per-core": {role: wire.Admin, body: `{"value":"1.25"}`},
 	"chat-block":       {role: wire.Admin, body: `{"value":"a b"}`},
@@ -299,7 +310,7 @@ func TestEveryRouteAndRole(t *testing.T) {
 		if pattern == "POST /api/logout" && who != "nobody" {
 			b = p.signIn(map[string]string{"moderator": "ivo", "admin": "mira"}[who])
 		}
-		res, text := b.do(method, p.url+strings.ReplaceAll(path, "{server}", server), body, b.ours())
+		res, text := b.do(method, p.url+strings.NewReplacer("{server}", server, "{name}", "pike").Replace(path), body, b.ours())
 		return res.StatusCode, text
 	}
 	role := func(pattern string) wire.Role {
@@ -860,6 +871,13 @@ func TestInput(t *testing.T) {
 		"event":            {`{}`},
 		"update":           {`{}`, `{"digest":"` + fake.Digest("a41f2c9") + `"}`},
 		"cancel":           {`{}`},
+		"balance":          {`{"name":"a"}`, `{"level":5}`, `{"name":"a","level":0}`, `{"name":"a","level":10000}`, `{"name":"a","credits":-1}`, `{"name":"a","credits":2147483648}`, `{"name":"a","level":"5"}`, `{"name":"a","level":5,"comp_points":-1}`},
+		"boxes":            {`{"name":"a"}`, `{"name":"a","boxes":1001}`, `{"name":"a","boxes":-1001}`, `{"name":"a","boxes":1,"box_type":8}`},
+		"rank":             {`{"name":"a","queue":"tank"}`, `{"name":"a","queue":"tank","sr":5001}`, `{"name":"a","queue":"flex","sr":5}`, `{"name":"a","sr":5}`},
+		"border":           {`{"name":"a"}`, `{"name":"a","value":"0"}`, `{"name":"a","value":"x"}`},
+		"items":            {`{}`, `{"name":"a","kind":"everything"}`, `{"name":"a","hero":"a\nb"}`},
+		"player-event":     {`{"name":"a"}`, `{"event":"off"}`},
+		"comp-suspend":     {`{"name":"a"}`, `{"name":"a","until":"permanent"}`},
 	} {
 		for _, body := range bodies {
 			if code, text := mira.post("/api/servers/chicago/actions/"+action, body); code != 400 {
