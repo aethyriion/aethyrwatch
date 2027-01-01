@@ -29,6 +29,7 @@ def main():
     names = [n.decode(errors="surrogateescape") for n in names.split(b"\0") if n]
     # The content of the index, not of the working tree: that is what a commit takes.
     wanted = "".join(f":{n}\n" for n in names).encode(errors="surrogateescape")
+    keys = guard.recipients(git("cat-file", "blob", ":.sops.yaml"))
     raw, at, bad = git("cat-file", "--batch", input=wanted), 0, 0
     for name in names:
         end = raw.index(b"\n", at)
@@ -37,7 +38,7 @@ def main():
             sys.exit(f"{name}: git cannot read it")
         size = int(head[2])
         content, at = raw[end + 1:end + 1 + size], end + 2 + size
-        for problem in guard.problems(name, content):
+        for problem in guard.problems(name, content, keys):
             print(f"REFUSED {name}: {problem}", file=sys.stderr)
             bad += 1
     if bad:

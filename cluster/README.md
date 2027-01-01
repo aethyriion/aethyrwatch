@@ -44,6 +44,23 @@ The node has 8192, of which Vultr's own parts (kubelet, Calico, CSI, CoreDNS) ta
 
 `secrets-templates/` says which keys there are. `scripts/secrets-init` makes the missing files in `secrets/`, encrypted for the key in `.sops.yaml`; `<gen:…>`, `<hex:…>` and `<base64:…>` values it makes itself, and `<input:…>` it asks for. To change one value: `sops cluster/secrets/<file>`, with the private key in `SOPS_AGE_KEY` from the password manager. A value that is in two files (database passwords, OIDC secrets) must change in both. Pods read most secrets at their start only: `kubectl rollout restart` afterwards.
 
+The encrypted files are public, and that is meant to be: the key is a post-quantum one, which also holds against somebody who copies them today and has better computers later. What everybody can see is which secrets there are, and about how long each is. A secrets manager in the cluster would need a key from outside just the same, and memory that the node does not have.
+
+**A second key for emergencies.** Without the age key nobody can change a secret or set the cluster up again. So there can be a spare one: make it with `age-keygen -pq` (sops would take one of the old kind too, and then the files would be only as strong as that), keep the private half offline and away from the first, and write the public half after the first in `.sops.yaml`, with a comma between them. Then, with the first private key in `SOPS_AGE_KEY`, `sops updatekeys cluster/secrets/<file>` for each file, and commit them together: `scripts/guard` refuses files that are not encrypted for exactly the keys in `.sops.yaml`. Check that the spare alone opens one: `sops decrypt <file> >/dev/null`.
+
+### If the age key leaks
+
+Whoever has it can read every version of these files that was ever public. **A new age key alone repairs nothing**: each secret needs a new value. In this order:
+
+1. **The keys that reach furthest, where they were made** (`infra/bootstrap/README.md`, "Keys"). Delete the old one in each case: R2 for postgres and backups, then Vultr and Cloudflare for OTF, and R2 for the pack. The last three are not in these files, but OTF's site token is, and the database's copies can be read with `r2-postgres`: both lead to all of OTF's variables. So its `panel_tokens`, `telemetry_tokens` and `registry_token` change too.
+2. **A new age pair.** The public half into `.sops.yaml`, the private one into the cluster: `TF_VAR_age_key`, and `age_key_revision` one higher (`infra/bootstrap/cluster`).
+3. **New values for the rest.** Delete the files in `secrets/` but `databases.r2-postgres` and `panel.panel-env`, which need the care below, and let `scripts/secrets-init` make them again. It makes files that share a value only together, so take the shared values of `panel-env` from the new ones: `sops` shows them. For the tunnel: `terraform apply -replace=random_bytes.tunnel` in `infra/bootstrap/cloud`, and look at the plan, because a new tunnel has a new `tunnel_id`. Delete the Discord webhook and make another.
+4. **Three that are not simply replaced.**
+   - `ENCRYPTION_KEY` of the database's copies: with a new `destinationPath` in `databases/backups.yaml`, then take a full copy at once. Keep the old key offline for 14 days, while the old copies are all there is.
+   - `AUDIT_KEY`: press "Check for tampering" in the panel first and keep the answer. With another key the entries before the change no longer fit, for good. Say so in an entry outside the panel, with the number of the last one.
+   - `AUTHENTIK_SECRET_KEY`: everybody has to sign in again. Set `akadmin`'s password by hand too, because the one in the file counts at the first start only.
+5. Commit, wait for Flux, restart every pod, and look for strangers: new users in Authentik, runs in OTF, instances in Vultr, DNS names in Cloudflare, servers' tokens in the panel.
+
 ## Sign-in
 
 Everyone who works on AethyrWatch signs in with Authentik and a second factor. The group `admins` gets the panel, OTF and Grafana, and can add and remove people; `moderators` gets the panel, with fewer rights. Players are not here: they have accounts on the game server. `authentik-theme/` has the looks and its own README.

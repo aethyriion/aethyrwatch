@@ -24,6 +24,7 @@ SECRETS = {
     "a GitHub token": re.compile(rb"\b(gh[pousr]_[A-Za-z0-9]{30}|github_pat_[A-Za-z0-9_]{30})"),
     "an AWS-style access key": re.compile(rb"\bAKIA[0-9A-Z]{16}\b"),
     "a Grafana token": re.compile(rb"\bglsa_[A-Za-z0-9]{20}"),
+    "a Discord webhook": re.compile(rb"\bdiscord(app)?\.com/api/(v\d+/)?webhooks/\d{15,}/[\w-]{20}"),
 }
 PROGRAM = (b"MZ", b"\x7fELF")
 MAX = 5 << 20  # nothing here is bigger; the data pack is
@@ -45,8 +46,16 @@ def identity(folder):
                     "git config user.email <id>+<name>@users.noreply.github.com, and user.name to the GitHub name")
 
 
-def problems(path, content):
-    """path as it is (or would be) in the repository."""
+AGE = re.compile(rb"\bage1[0-9a-z]{50,}\b")
+
+
+def recipients(settings):
+    """The public keys in .sops.yaml."""
+    return set(AGE.findall(settings))
+
+
+def problems(path, content, keys=None):
+    """path as it is (or would be) in the repository. keys: who must be able to read what sops encrypts, and nobody else."""
     out = []
     if NAMES.search(path) and path not in NAMES_OK:
         out.append("a name of game data, a program, an archive or a private file")
@@ -63,10 +72,26 @@ def problems(path, content):
         if ".sops." in path.rsplit("/", 1)[-1][1:]:  # .sops.yaml itself is sops' settings
             if b"ENC[AES256_GCM," not in content or b"mac: ENC[" not in content and b'"mac": "ENC[' not in content:
                 out.append("is named as encrypted by sops, but is not")
+            out += _clear(content)
+            if keys is not None and (found := set(re.findall(rb"^\s*(?:- )?recipient: (\S+)$", content, re.M))) != keys:
+                out.append(f"is encrypted for {len(found)} keys that are not the {len(keys)} in .sops.yaml: run sops updatekeys on it")
         elif path.endswith((".template.yaml", ".template.yml")):
             out += _template(content)
         elif KIND_SECRET.search(content) and re.search(rb"^(stringData|data):", content, re.M):
             out.append("a Kubernetes Secret in the clear: use scripts/secrets-init")
+    return out
+
+
+def _clear(content):
+    """A Secret that sops encrypted has nothing readable in data or stringData, comments included."""
+    out, inside = [], False
+    for line in content.splitlines():
+        if re.match(rb"^\S", line):
+            inside = re.match(rb"^(stringData|data):", line) is not None
+            if inside and not re.fullmatch(rb"(stringData|data):\s*", line):
+                out.append("has its values in a form that this cannot check: one line for each")
+        elif inside and line.strip() and not re.fullmatch(rb"\s+(#|[\w.-]+: )ENC\[AES256_GCM,[^\]]+\](\s+#ENC\[AES256_GCM,[^\]]+\])?", line):
+            out.append(f"has a value in the clear: {line.split(b':')[0].strip()[:60].decode(errors='replace')}")
     return out
 
 
