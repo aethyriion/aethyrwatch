@@ -6,7 +6,9 @@ A new machine sets itself up: cloud-init installs Docker, mounts the volume and 
 
 ## Who can reach it
 
-`local.public` in `main.tf` is `false`: the game's ports are open only to the addresses in OTF's variable `tester_cidrs`, and to nobody when that is empty. **Only people of the owner's household**: the licence counts a server as public once anybody else can reach it, and then its source must be public. `public = true` opens all servers at the launch (`infra/bootstrap/README.md`, "Going public"). It changes firewall rules only; no machine is touched.
+Everyone: `local.public` in `main.tf` is `true`. The licence counts a server as public once anybody from outside the owner's household can reach it, and then its source, this repository, must be public too (`infra/bootstrap/README.md`, "Going public").
+
+With `false`, the game's ports are open only to the addresses in OTF's variable `tester_cidrs`, and to nobody when that is empty. Put only people of the owner's household there. The switch changes firewall rules only; no machine is touched.
 
 ## Add a server
 

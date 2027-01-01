@@ -90,14 +90,14 @@ GitHub's container registry takes classic tokens only, no fine-grained ones. Tha
    When one can be read, stop: `flux suspend kustomization otf`, and do not give OTF the cloud keys until it is repaired and the readable copies are deleted.
 10. **Authentik.** Sign in at <https://auth.aethyrwatch.gg> as `akadmin`; the password is in `cluster/secrets/authentik.authentik-env.sops.yaml`. It asks for a second factor. Once, because no file can set it: System, Settings, **Avatars**: `initials`. The default sends a hash of each person's email address to gravatar.com. Then add yourself and the others as `cluster/README.md` says under "Sign-in", and keep `akadmin` for emergencies.
 11. **OTF.** `cluster/otf/README.md`. It needs the Vultr key `otf` with the node's address.
-12. **The first server.** Add it in the panel and put its token into OTF's `panel_tokens`. Copy `infra/servers/release.tfvars.example` to `release.auto.tfvars` with the real digests and keys, merge, and approve the plan. **Nobody can reach it yet.** Put your own address, and those of people in your household, into OTF's variable `tester_cidrs`. The licence calls a server public as soon as somebody from outside the household can reach it, and its source must be public then.
+12. **The first server.** Add it in the panel and put its token into OTF's `panel_tokens`. Copy `infra/servers/release.tfvars.example` to `release.auto.tfvars` with the real digests and keys, merge, and approve the plan. **With `public = true` in `infra/servers/main.tf` everyone can reach it at once.** The licence calls a server public as soon as somebody from outside your household can reach it, and its source must be public then. To try it alone first, set `false` and put your own address, and those of people in your household, into OTF's variable `tester_cidrs`.
 13. **Set the invite code** in the panel. Until then sign-ups are closed: only an admin can make accounts, in the panel.
 
 ## Going public
 
-In this order. Before step 3 no stranger may reach a game server, and before step 5 no page may point to the source.
+In this order, and steps 1 to 4 in one sitting: `main` has no protection until step 2, and Flux and OTF do what it says. **The game servers were opened before this**, and the licence wants the source public as soon as strangers can reach them. So do not wait with step 1. If it has to wait, set `public = false` in `infra/servers/main.tf` until then. Before step 3 no page may point to the source.
 
-1. **Look once more** at what becomes visible: `scripts/validate`, and `git log --format='%an %ae'` for names that should not be there. Then Settings, General: make the repository **public**.
+1. **Look once more** at what becomes visible: `scripts/validate`; `git log --all --format='%an %ae %ce'` for names and addresses that should not be there; and a secret scanner over the whole history, such as `gitleaks git --redact=100`. Its many hits in `server/data` and in tests are hashes and made-up values. GitHub keeps commits that were replaced, and those of closed pull requests: only its support can remove them. Then Settings, General: make the repository **public**.
 2. **Rulesets** (Settings, Rules), both without anybody who may bypass them:
    - branch `main`: pull request needed, status check `ci` needed, no force push, no deletion;
    - tags `agent-v*`, and a second one for all tags (`**`): only you may create them, nobody may move or delete them. OTF hears of tags too.
@@ -106,7 +106,7 @@ In this order. Before step 3 no stranger may reach a game server, and before ste
 3. **Packages:** make all three public.
 4. **The signing secret:** make the environment `images`, for the branch `main` alone, put `IMAGE_SIGNING_KEY` there and delete the repository's secret of that name. In `.github/workflows/images.yml`, jobs `key` and `sign`, add `environment: images`. The key and the agents' check stay the same.
 5. **The public page.** In Cloudflare: Workers & Pages, connect this repository. Build command `site/check` (it holds back an unfinished page), build output `site/public`, production branch `main`, previews off, domain `aethyrwatch.gg`. It needs no secret. Turn off Web Analytics, and for the zone Rocket Loader and Email Address Obfuscation: they put scripts into the page, which its headers block.
-6. **Open the servers:** in `infra/servers/main.tf`, `public = true`. Merge, and approve the plan: it changes firewall rules and nothing else. Then empty `tester_cidrs`.
+6. **The servers** are open already (`public = true` in `infra/servers/main.tf`). Empty OTF's variable `tester_cidrs`: it does nothing now.
 7. **Take the private keys back.**
    - Delete `cluster/secrets/panel.ghcr.sops.yaml` and `panel.registry.sops.yaml`, with their templates, then restart the panel.
    - Empty OTF's `registry_username` and `registry_token`.
