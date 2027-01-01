@@ -40,6 +40,21 @@ groups:
           - refId: C
             datasourceUid: __expr__
             model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: lt, params: [1] } }] }
+      - uid: players-shut-out
+        title: Players cannot reach a game server
+        condition: C
+        for: 5m
+        noDataState: Alerting
+        execErrState: Error
+        annotations: { summary: "{{ $labels.server }}: {{ $labels.check }} does not answer from outside. If OpenWatch is up, look at the firewall and the DNS name. With no server named here, the check itself is silent: look at Alloy in the cluster." }
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: vm
+            model: { refId: A, instant: true, expr: 'min by (server, check) (probe_success{check!=""})' }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: lt, params: [1] } }] }
       - uid: skipped-ticks
         title: A game server skips ticks
         condition: C

@@ -60,3 +60,44 @@ loki.write "store" {
     max_backoff_retries = 0
   }
 }
+
+// What a player's launcher does first, from outside the game server: it opens the sign-in port and asks "OWS3", kind 10, for the
+// server's version (server/internal/signon/server_info.go). The prober ends what it sends with a line feed, which is that kind's
+// byte, and the answer begins with the same five bytes. The lobby and the voice chat are only asked whether they take a connection.
+// The agent asks the same on the machine itself; this notices a firewall, a DNS name or a network that keeps players out.
+// One block of targets per game server: cluster/README.md, "Metrics, logs and profiles".
+prometheus.exporter.blackbox "players" {
+  config = "{ modules: { sign_in: { prober: tcp, timeout: 5s, tcp: { preferred_ip_protocol: ip4, ip_protocol_fallback: false, query_response: [{ send: OWS3 }, { expect: \"^OWS3$\" }] } }, connect: { prober: tcp, timeout: 5s, tcp: { preferred_ip_protocol: ip4, ip_protocol_fallback: false } } } }"
+
+  target {
+    name    = "chicago_sign_in"
+    address = "play.aethyrwatch.gg:13726"
+    module  = "sign_in"
+    labels  = { server = "chicago", check = "sign-in" }
+  }
+  target {
+    name    = "chicago_lobby"
+    address = "play.aethyrwatch.gg:13724"
+    module  = "connect"
+    labels  = { server = "chicago", check = "lobby" }
+  }
+  target {
+    name    = "chicago_voice"
+    address = "play.aethyrwatch.gg:5222"
+    module  = "connect"
+    labels  = { server = "chicago", check = "voice" }
+  }
+}
+
+prometheus.scrape "players" {
+  targets         = prometheus.exporter.blackbox.players.targets
+  scrape_interval = "30s"
+  scrape_timeout  = "10s"
+  forward_to      = [prometheus.remote_write.store.receiver]
+}
+
+prometheus.remote_write "store" {
+  endpoint {
+    url = "http://victoria-metrics:8428/api/v1/write"
+  }
+}

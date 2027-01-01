@@ -10,7 +10,7 @@ A new machine sets itself up: cloud-init installs Docker, mounts the volume and 
 
 ## Add a server
 
-Add the entry, add its token to OTF's variable `panel_tokens`, merge, approve.
+Add the entry, add its token to OTF's variable `panel_tokens`, merge, approve. For its metrics and the check from outside: `cluster/README.md`, "Metrics, logs and profiles".
 
 ## Change the size
 

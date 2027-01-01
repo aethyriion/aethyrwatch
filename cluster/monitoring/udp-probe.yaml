@@ -1,0 +1,33 @@
+# Asks the game's UDP port of each game server from outside, as a joining player's launcher does: udp-probe.py. Alloy asks the TCP
+# ports (config.alloy); its prober knows no UDP. The image is one the node has anyway, for its python3.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: udp-probe, labels: { app: udp-probe } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: udp-probe } }
+  template:
+    metadata: { labels: { app: udp-probe } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: udp-probe
+          image: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
+          command: [python3, -I, /script/udp-probe.py]
+          env:
+            - { name: TARGETS, value: "chicago=play.aethyrwatch.gg:13730" } # one more server: after a comma
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          ports: [{ name: metrics, containerPort: 9116 }]
+          readinessProbe: { httpGet: { path: /healthz, port: metrics } }
+          livenessProbe: { httpGet: { path: /healthz, port: metrics }, failureThreshold: 5 }
+          resources: { requests: { cpu: 5m, memory: 32Mi }, limits: { memory: 64Mi } }
+          volumeMounts: [{ name: script, mountPath: /script }]
+      volumes:
+        - { name: script, configMap: { name: udp-probe } }

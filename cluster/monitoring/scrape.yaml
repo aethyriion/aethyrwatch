@@ -37,6 +37,11 @@ scrape_configs:
       - { source_labels: [__meta_kubernetes_pod_label_app], target_label: app }
     metric_relabel_configs:
       - { source_labels: [__name__], regex: "vmauth_.*|loki_(write|process)_.*|go_.*|process_.*", action: keep }
+  - job_name: players # the game's UDP port from outside: udp-probe.py. It asks the game server at each scrape
+    scrape_timeout: 10s
+    kubernetes_sd_configs: [{ role: pod, namespaces: { names: [monitoring] } }]
+    relabel_configs:
+      - { source_labels: [__meta_kubernetes_pod_label_app, __meta_kubernetes_pod_container_port_name], regex: udp-probe;metrics, action: keep }
   - job_name: operators # Flux, cert-manager, the database operator
     kubernetes_sd_configs: [{ role: pod, namespaces: { names: [flux-system, cert-manager, cnpg-system] } }]
     relabel_configs:
