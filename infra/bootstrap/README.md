@@ -20,7 +20,7 @@ Make them by hand, give each only what the table says, and keep them in a passwo
 | R2, postgres | `scripts/secrets-init`; only the database has it | Object Read & Write, bucket `aethyrwatch-postgres` only. **Not the same key as above**: OTF keeps the cloud keys as plain text in its database. |
 | R2, pack, read | OTF variables `pack_access_key`, `pack_secret_key` | Object Read, bucket `aethyrwatch-pack` only |
 | R2, pack, write | `AW_PACK_KEY_ID`, `AW_PACK_KEY` on the PC with the game | Object Read & Write, bucket `aethyrwatch-pack` only |
-| age, cluster | `TF_VAR_age_key`, `SOPS_AGE_KEY` | `age-keygen`. The public half goes into `.sops.yaml`. |
+| age, cluster | `TF_VAR_age_key`, `SOPS_AGE_KEY` | `age-keygen -pq`. The public half goes into `.sops.yaml`. A spare one, and what to do if it leaks: `cluster/README.md`, "Secrets" |
 | age, backups | nowhere: only to restore a game server | `age-keygen`, another pair. The public half is OTF's variable `backup_recipient`. **Without the private half every off-site backup is worthless**: keep a second copy. |
 | Image signing | GitHub Actions secret `IMAGE_SIGNING_KEY` | Ed25519, made in step 6. The public half is in `infra/servers/release.auto.tfvars`. |
 | Deploy key, Flux | `TF_VAR_deploy_key`, for `cluster/` | This repository, **without** "Allow write access". Only while it is private. |
@@ -46,7 +46,7 @@ GitHub's container registry takes classic tokens only, no fine-grained ones. Tha
    - Repository, Settings, Actions, General: **Require actions to be pinned to a full-length commit SHA**; workflow permissions read-only; Actions may not approve pull requests.
    - **While the repository is private, GitHub's free plan has no branch protection and no rulesets.** Until the launch, the lines above are all that protects `main`, and OTF's plans that a person approves. GitHub Pro, $4 a month, has rulesets for private repositories too: then do step 2 of "Going public" now.
    - Why Flux does not check signed commits: it would check the newest commit alone, OTF follows `main` without such a check and is the worse one to lose, and an unsigned fix in an emergency would stop the cluster's updates.
-2. **Keys.** Make both age pairs with `age-keygen`. Its new kind, `age1pq1...`, works everywhere here. Put the cluster's public key into `.sops.yaml`.
+2. **Keys.** Make both age pairs with `age-keygen -pq`: its new kind, `age1pq1...`, works everywhere here. Put the cluster's public key into `.sops.yaml`.
 3. **Cloudflare.** Add the zone aethyrwatch.gg and move the domain's name servers. Switch on R2, and make the bucket `aethyrwatch-tfstate` and its key by hand: the state must have a place before Terraform starts. Copy `cloud/backend.example.hcl` to `cloud/backend.hcl` and `cluster/backend.hcl` with your account ID.
 4. **The cloud.** With the keys in the environment and `terraform.tfvars` holding `cloudflare_account_id` and `admin_cidrs` (your address, such as `["203.0.113.7/32"]`):
 

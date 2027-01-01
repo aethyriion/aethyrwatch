@@ -36,6 +36,7 @@ An image whose pack is missing is published too, marked as such: the panel shows
 | Look for forgotten boot disks | `scripts/vultr-orphans` |
 | A new secret | a template in `cluster/secrets-templates`, then `scripts/secrets-init` |
 | Change a secret | `sops cluster/secrets/<file>`, commit, restart the pods that read it |
+| The age key leaked, or a spare one is wanted | `cluster/README.md`, "Secrets" |
 | Restore the database or a game server's accounts | `cluster/README.md`, `agent/README.md` |
 | Check that OTF ignores pull requests | `scripts/otf-workspace check` |
 | Get into a game server | Vultr's web console. There is no SSH |
