@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -35,7 +36,10 @@ image() { sed -n 's/^OPENWATCH_IMAGE=//p' "$1"; }
 case "$*" in
   "container ls"*) [ -e running ] && echo 0123456789abcdef || true ;;
   "container inspect"*) echo "$(cat running) 0123456789abcdef true 0" ;;
+  "pull"*":sig-"*) ;;
+  "image inspect"*":sig-"*) last="${!#}"; cat "signature-${last##*:sig-}" ;;
   "image inspect"*) cat label ;;
+  "image rm"*) ;;
   "container stop"* | "stop"*) rm -f running ;;
   "container rm"*) ;;
   "compose"*) image agent/image.env > running; date +%s%N > started ;;
@@ -118,14 +122,21 @@ func TestRealAgent(t *testing.T) {
 
 	pack := strings.Repeat("ab", 32)
 	label := `{"schema":1,"version":"v1.0.9","pack":{"sha256":"` + pack + `","ready":true,"needs":{"format":1,"decoders":[8],"inputs":"x","rig":1,"collision":1,"navigation":1,"profile":1,"build":1}}}`
+	// The workflow's signature (agent/PROTOCOL.md, "Images"). The agent wants one even though docker has the image.
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := fake.Digest("b7d03e1")
+	signature := base64.StdEncoding.EncodeToString(ed25519.Sign(private, []byte("aethyrwatch image v1\n"+fake.Image("b7d03e1")+"\n")))
 	conf, _ := json.Marshal(map[string]any{"server": "chicago", "panel_url": "wss" + strings.TrimPrefix(p.url, "https") + "/api/agent/v1/connect", "token_file": at("token"), "volume": dir,
 		"compose_file": at("compose.yaml"), "image_repository": "ghcr.io/aethyriion/aethyrwatch-server", "backup_host": "0.0.1", "server_uid": os.Getuid(), "packs": at("packs"), "fetch_pack": "/bin/false",
-		"image_keys":       []string{base64.StdEncoding.EncodeToString(make([]byte, 32))},
+		"image_keys":       []string{base64.StdEncoding.EncodeToString(public)},
 		"backup_recipient": "age1fh3xmg8vcspa853sk6gg0zcwjxyjpkx9e0alx8kml9nl3vu4jsfq6xkkz3"})
 	address, _ := json.Marshal(map[string]string{"address": l.Addr().String(), "token": "x"})
 	roots := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: r2.Certificate().Raw})
 	for name, text := range map[string]string{
-		"bin/docker": docker, "agent.json": string(conf), "token": token, "roots.pem": string(roots), "label": label,
+		"bin/docker": docker, "agent.json": string(conf), "token": token, "roots.pem": string(roots), "label": label, "signature-" + strings.TrimPrefix(next, "sha256:"): signature,
 		"config/local/admin.json": string(address), "config/local/accounts.json": "[]", "config/logs/openwatch.log": "",
 		"agent/image.env": "OPENWATCH_IMAGE=" + fake.Image("a41f2c9") + "\nOPENWATCH_PACK=" + pack + "\n", "running": fake.Image("a41f2c9"), "started": "1",
 		"packs/" + pack + "/pack/pack.json":             `{"format":1,"build":1,"rigVersion":1,"collisionVersion":1,"navigationVersion":1,"graphs":"graphs-1-d8-x.json.gz","models":"models.gz"}`,
@@ -226,7 +237,7 @@ func TestRealAgent(t *testing.T) {
 	files.Unlock()
 
 	// An update that waits for matches, cancelled; the limit comes back.
-	update := `{"digest":"` + fake.Digest("b7d03e1") + `"}`
+	update := `{"digest":"` + next + `"}`
 	time.Sleep(1100 * time.Millisecond) // a backup's name has the second in it
 	good(mira, "actions/update", update)
 	until("the update waits", 30*time.Second, func(v *hub.View) bool {
