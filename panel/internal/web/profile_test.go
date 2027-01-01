@@ -2,6 +2,7 @@ package web_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -17,7 +18,7 @@ type profile struct {
 	}
 	Event   string
 	Ratings map[string]int
-	Heroes  []string
+	Heroes  []struct{ ID, Name string }
 }
 
 func (b *person) profile(t *testing.T, name string) (p profile) {
@@ -49,7 +50,7 @@ func TestEditProfile(t *testing.T) {
 	a := p.agent("chicago")
 	mira := p.signIn("mira")
 	was := mira.profile(t, "pike")
-	if was.Has.Level == 0 || was.Ratings["tank"] == 0 || was.Ratings["open"] != 0 || was.Event != "off" || strings.Join(was.Heroes, ",") != "Hero A,Hero B,Hero C" {
+	if was.Has.Level == 0 || was.Ratings["tank"] == 0 || was.Ratings["open"] != 0 || was.Event != "off" || fmt.Sprint(was.Heroes) != "[{Hero A Hero A} {Hero B Hero B} {Hero C Hero C} {0x02E0000000000A01 Training Bot (A01)} {0x02E0000000000A02 Training Bot (A02)}]" {
 		t.Fatalf("%+v", was)
 	}
 	do := func(action, body, act, want, log string) {

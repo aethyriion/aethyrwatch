@@ -234,6 +234,9 @@ try {
 	await button(desk, 'Give boxes').click();
 	await expect(desk, 'dorn has 5 loot boxes more');
 	await expect(desk, 'They have 8 standard');
+	await desk.getByLabel('Hero', { exact: true }).selectOption('Training Bot (A02)');
+	await expect(desk, 'This is for every item of Training Bot (A02)');
+	await desk.getByLabel('Hero', { exact: true }).selectOption('');
 	await button(desk, 'Take away').click();
 	await expect(desk, 'Take every item from dorn?');
 	await shot(desk, 'd09-profile-take');

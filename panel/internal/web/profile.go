@@ -121,6 +121,7 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request, who *store.Sess
 		sr     rank
 		heroes struct {
 			Heroes wire.Few[struct {
+				GUID string `json:"guid"`
 				Name string `json:"name"`
 			}] `json:"heroes"`
 		}
@@ -150,17 +151,30 @@ func (s *Server) profile(w http.ResponseWriter, r *http.Request, who *store.Sess
 			ratings[q] = n
 		}
 	}
-	names, can := []string{}, []string{}
-	for _, h := range heroes.Heroes {
-		names = append(names, h.Name)
+	// The robots are heroes too, and some share a name. The server takes no name that fits two heroes, so those go by their GUID.
+	type hero struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
 	}
-	slices.Sort(names)
+	named := map[string]int{}
+	for _, h := range heroes.Heroes {
+		named[h.Name]++
+	}
+	all, can := []hero{}, []string{}
+	for _, h := range heroes.Heroes {
+		if named[h.Name] > 1 {
+			all = append(all, hero{h.GUID, h.Name + " (" + h.GUID[max(0, len(h.GUID)-3):] + ")"})
+		} else {
+			all = append(all, hero{h.Name, h.Name})
+		}
+	}
+	slices.SortFunc(all, func(a, b hero) int { return strings.Compare(a.Name, b.Name) })
 	for _, e := range events {
 		if e.Available {
 			can = append(can, e.Name)
 		}
 	}
-	return reply(w, map[string]any{"has": has, "event": event, "season": sr.Season, "ratings": ratings, "heroes": names, "events": can, "box_types": boxTypes})
+	return reply(w, map[string]any{"has": has, "event": event, "season": sr.Season, "ratings": ratings, "heroes": all, "events": can, "box_types": boxTypes})
 }
 
 var errOldAgent = errors.New("this game server's agent is too old to edit profiles: the server needs a new machine first")

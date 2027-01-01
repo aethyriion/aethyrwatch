@@ -112,7 +112,7 @@ export interface Profile {
 	event: string;
 	season: number;
 	ratings: Record<string, number>;
-	heroes: string[];
+	heroes: { id: string; name: string }[];
 	events: string[];
 	box_types: { id: number; name: string }[];
 }

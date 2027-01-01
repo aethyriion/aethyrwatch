@@ -516,6 +516,9 @@ func (a *Agent) perform(name string, in map[string]string) (any, error) {
 		for _, h := range []string{"Hero C", "Hero A", "Hero B"} {
 			list = append(list, map[string]string{"guid": "0x1", "name": h, "role": "Tank"})
 		}
+		for _, id := range []string{"0x02E0000000000A01", "0x02E0000000000A02"} { // the real list has robots too, and some share a name
+			list = append(list, map[string]string{"guid": id, "name": "Training Bot", "role": ""})
+		}
 		return map[string]any{"heroes": list}, nil
 	case "event.set":
 		at := slices.IndexFunc(a.accounts, func(v account) bool { return v.Name == in["account"] })

@@ -107,7 +107,7 @@
 		if (await save('boxes', `${account} has ${count(n, 'loot box', 'loot boxes')} ${sign > 0 ? 'more' : 'fewer'}`, [['boxes', { boxes: sign * n, box_type: box }]])) boxes = '';
 	}
 
-	const what = $derived(`${kind ? `all ${kinds.find((k) => k[0] === kind)![1].toLowerCase()}` : 'every item'}${hero === 'none' ? ' outside the heroes’ lists' : hero ? ` of ${hero}` : ''}`);
+	const what = $derived(`${kind ? `all ${kinds.find((k) => k[0] === kind)![1].toLowerCase()}` : 'every item'}${hero === 'none' ? ' outside the heroes’ lists' : hero ? ` of ${p?.heroes.find((h) => h.id === hero)?.name ?? hero}` : ''}`);
 	function unlock() {
 		const body = { hero, kind, on: true };
 		if (!hero && !kind) unlockAll(s, account, body);
@@ -199,7 +199,7 @@
 				<h3 id="{id}-items">Cosmetics</h3>
 				<form onsubmit={submit(unlock)}>
 					<div class="two">
-						<div><label class="label" for="{id}-hero">Hero</label><select id="{id}-hero" class="field" bind:value={hero}><option value="">All</option><option value="none">No hero</option>{#each p.heroes as h (h)}<option>{h}</option>{/each}</select></div>
+						<div><label class="label" for="{id}-hero">Hero</label><select id="{id}-hero" class="field" bind:value={hero}><option value="">All</option><option value="none">No hero</option>{#each p.heroes as h, i (i)}<option value={h.id}>{h.name}</option>{/each}</select></div>
 						<div><label class="label" for="{id}-kind">Kind</label><select id="{id}-kind" class="field" bind:value={kind}><option value="">All</option>{#each kinds as [key, label] (key)}<option value={key}>{label}</option>{/each}</select></div>
 					</div>
 					<div class="row">
@@ -218,7 +218,7 @@
 						<label class="label" for="{id}-which">The event this player sees</label>
 						<select id="{id}-which" class="field" value={value('event')} onchange={(e) => (typed.event = e.currentTarget.value)}>
 							<option value="off">None</option>
-							{#each p.events as e (e)}<option>{e}</option>{/each}
+							{#each p.events as e, i (i)}<option>{e}</option>{/each}
 							{#if p.event !== 'off' && !p.events.includes(p.event)}<option>{p.event}</option>{/if}
 						</select>
 					</div>
