@@ -15,6 +15,8 @@ locals {
       #   vx1-c-8c-16g    1.5  ->  6 matches: smooth; at 8, over 1% of the ticks were skipped at the end of a run
       #   vx1-c-16c-32g   1.25 -> 10 matches: smooth, 0.09%; 12 is near the limit (0.40%), 16 is too many (2.24%). max_ram = 28
       matches_per_core = 1.5
+
+      generation = 2 # one more makes a new machine: the accounts stay, and players are cut off for a few minutes
     }
   }
 }
