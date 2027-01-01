@@ -11,7 +11,6 @@ ingress:
   - { hostname: otf.aethyrwatch.gg, path: "^/+(metrics|debug)(/|$)", service: "http_status:404" }
   - { hostname: otf.aethyrwatch.gg, service: "http://otf.otf.svc.cluster.local:8080" }
   - { hostname: metrics.aethyrwatch.gg, service: "http://grafana.monitoring.svc.cluster.local:3000" }
-  - { hostname: grafana.aethyrwatch.gg, service: "http://grafana.monitoring.svc.cluster.local:3000" } # the old name
   # The game servers' figures, logs and profiles. Each server has a token, and nothing can be read here.
   - { hostname: ingest.aethyrwatch.gg, service: "http://vmauth.monitoring.svc.cluster.local:8427" }
   - { service: "http_status:404" }

@@ -4,7 +4,7 @@ data "cloudflare_zone" "this" {
 
 locals {
   # Every name here needs a route in cluster/cloudflared/config.yaml.
-  hosts = toset(["auth", "panel", "otf", "grafana", "metrics", "ingest"])
+  hosts = toset(["auth", "panel", "otf", "metrics", "ingest"])
 }
 
 resource "random_bytes" "tunnel" {
