@@ -269,7 +269,7 @@ def main():
             page = open_page(width, answer(GOOD))
             page.problems.clear()
             page.goto(f"{base}/nothing/here")
-            ok(f"{width} 404", page.text_content("h1") == "Nothing here" and page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+            ok(f"{width} 404", page.text_content("h1") == "Page not found" and page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
             shot(page, f"404-{width}")
             page.context.close()
         browser.close()
