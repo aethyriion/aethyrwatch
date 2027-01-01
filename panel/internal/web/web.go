@@ -119,6 +119,7 @@ func (s *Server) routes() []route {
 		{"GET /api/tokens", wire.Admin, s.tokens},
 		{"POST /api/tokens", wire.Admin, s.addServer},
 		{"POST /api/tokens/{server}", wire.Admin, s.rotate},
+		{"POST /api/tokens/{server}/public", wire.Admin, s.setPublic},
 	}
 	for name, a := range actions {
 		list = append(list, route{"POST /api/servers/{server}/actions/" + name, a.role, func(w http.ResponseWriter, r *http.Request, who *store.Session) error {
@@ -234,7 +235,7 @@ func refusal(err error) error {
 func (s *Server) record(who *store.Session, server, name, text, detail string, work func(context.Context) (better string, err error)) error {
 	// The work goes on when the browser leaves, because the agent does not stop either.
 	ctx := context.Background()
-	e := store.Entry{Actor: who.Name, Role: who.Role, Server: server, Action: name, Text: text, Detail: detail, Result: store.Asked}
+	e := store.Entry{Actor: who.Name, Subject: who.Subject, Role: who.Role, Server: server, Action: name, Text: text, Detail: detail, Result: store.Asked}
 	seq, err := s.Store.Audit.Add(ctx, e)
 	if err != nil {
 		return err // nothing is done that the log does not have
@@ -320,14 +321,14 @@ func small(raw json.RawMessage) any {
 }
 
 func (s *Server) accounts(w http.ResponseWriter, r *http.Request, who *store.Session) error {
-	var list []struct {
+	var list wire.Few[struct {
 		Name           string `json:"name"`
 		Banned         bool   `json:"banned"`
 		Admin          bool   `json:"admin"`
 		InLobby        bool   `json:"in_lobby"`
 		SuspendedUntil string `json:"suspended_until,omitempty"`
 		Reason         string `json:"reason,omitempty"`
-	}
+	}]
 	if err := s.ask(r, who, "accounts", nil, &list); err != nil {
 		return err
 	}
@@ -363,7 +364,14 @@ func (s *Server) serverLog(w http.ResponseWriter, r *http.Request, who *store.Se
 			Text  string `json:"text"`
 		} `json:"lines"`
 	}
-	if err := s.ask(r, who, "log.tail", map[string]string{"limit": "200"}, &log); err != nil {
+	v, err := s.view(r, who.Role)
+	if err != nil {
+		return err
+	}
+	err = s.record(who, v.Name, "read-log", "Read the server log", "", func(context.Context) (string, error) {
+		return "", s.ask(r, who, "log.tail", map[string]string{"limit": "200"}, &log)
+	})
+	if err != nil {
 		return err
 	}
 	return reply(w, log)
@@ -507,6 +515,33 @@ func (s *Server) rotate(w http.ResponseWriter, r *http.Request, who *store.Sessi
 		return err
 	}
 	return reply(w, map[string]string{"token": token})
+}
+
+func (s *Server) setPublic(w http.ResponseWriter, r *http.Request, who *store.Session) error {
+	var in struct {
+		Public *bool `json:"public"`
+	}
+	if err := body(r, &in); err != nil {
+		return err
+	}
+	name, text := r.PathValue("server"), "Put the server on the public page"
+	if !wire.ServerName.MatchString(name) {
+		return problem{http.StatusNotFound, "there is no such server"}
+	}
+	if in.Public == nil {
+		return problem{http.StatusBadRequest, "the request is not valid"}
+	}
+	if !*in.Public {
+		text = "Took the server off the public page"
+	}
+	err := s.record(who, name, "public", text, "", func(ctx context.Context) (string, error) { return "", s.Hub.SetPublic(ctx, name, *in.Public) })
+	if errors.Is(err, store.ErrNone) {
+		return problem{http.StatusNotFound, "there is no such server"}
+	}
+	if err != nil {
+		return err
+	}
+	return reply(w, map[string]any{})
 }
 
 // live sends every change to a browser. Nothing secret is in it: see hub.View.

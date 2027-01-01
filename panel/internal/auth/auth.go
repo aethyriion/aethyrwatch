@@ -54,6 +54,8 @@ type Auth struct {
 	state   sync.Mutex
 	quiet   time.Time     // no check before this
 	changed chan struct{} // closed when a session ends or changes
+
+	refusals limit.Budget // that went into the audit log
 }
 
 // connect finds the provider at the first sign-in, so that the panel starts without it.
@@ -119,7 +121,7 @@ func (a *Auth) Callback(w http.ResponseWriter, r *http.Request) {
 	cookie := Random()
 	session, err := a.finish(r, cookie)
 	if errors.Is(err, errRefused) {
-		a.Log.Warn("a sign-in was refused: the person is in neither group")
+		a.refused(r.Context(), session)
 		page(w, http.StatusForbidden, "This account cannot use the panel", "Only staff can sign in here. If you should have access, ask an admin.")
 		return
 	}
@@ -133,12 +135,33 @@ func (a *Auth) Callback(w http.ResponseWriter, r *http.Request) {
 		page(w, http.StatusServiceUnavailable, "Sign-in does not work now", "The panel's database does not answer. Try again in a minute.")
 		return
 	}
+	if _, err := a.Store.Audit.Add(r.Context(), store.Entry{Actor: session.Name, Subject: session.Subject, Role: session.Role, Action: "sign-in", Text: "Signed in", Result: store.OK}); err != nil {
+		a.Log.Error("a sign-in is not in the audit log, so it does not count", "error", err)
+		_ = a.Store.EndSession(context.WithoutCancel(r.Context()), cookie)
+		page(w, http.StatusServiceUnavailable, "Sign-in does not work now", "The panel's database does not answer. Try again in a minute.")
+		return
+	}
 	setCookie(w, sessionCookie, cookie, time.Until(session.Expires))
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
 var errRefused = errors.New("not in a staff group")
 
+// Anybody with an Authentik account can be refused as often as they like, and the audit log only grows.
+var refusalRate = limit.Rate{Most: 20, Every: 30 * time.Minute}
+
+func (a *Auth) refused(ctx context.Context, who *store.Session) {
+	a.Log.Warn("a sign-in was refused: the person is in neither group", "subject", who.Subject)
+	if a.refusals.Take(1, refusalRate) > 0 {
+		return
+	}
+	if _, err := a.Store.Audit.Add(ctx, store.Entry{Actor: who.Name, Subject: who.Subject, Role: store.Visitor, Action: "sign-in", Text: "Tried to sign in",
+		Detail: "the person is in neither staff group", Result: store.Failed}); err != nil {
+		a.Log.Error("a refused sign-in is not in the audit log", "error", err)
+	}
+}
+
+// finish gives the new session. With errRefused, it has only who the person is.
 func (a *Auth) finish(r *http.Request, cookie string) (*store.Session, error) {
 	c, err := r.Cookie(loginCookie)
 	if err != nil {
@@ -183,7 +206,7 @@ func (a *Auth) finish(r *http.Request, cookie string) (*store.Session, error) {
 	}
 	name, role, err := p.staff()
 	if err != nil {
-		return nil, err
+		return &store.Session{Name: name, Subject: id.Subject}, err
 	}
 	sealed, err := seal(cookie, token.AccessToken)
 	if err != nil {
@@ -216,7 +239,7 @@ func (p person) staff() (string, wire.Role, error) {
 	case slices.Contains(p.Groups, "moderators"):
 		return name, wire.Moderator, nil
 	}
-	return "", "", errRefused
+	return name, "", errRefused
 }
 
 func equal(a, b string) bool { return a != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }

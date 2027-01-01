@@ -12,10 +12,12 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/aethyriion/aethyrwatch/panel/internal/limit"
 	"github.com/aethyriion/aethyrwatch/panel/internal/store"
 )
 
@@ -224,18 +226,25 @@ type Watcher struct {
 	current string
 	problem Problem // with the newest version; empty: none
 	known   map[string]*Image
-	wanted  map[string]bool // digests that servers run and that are not known yet
-	wake    chan struct{}   // a digest is wanted now
+	wanted  map[string][]string // by server: the digests it named last and that are not known yet
+	wake    chan struct{}       // a digest is wanted now
 }
 
 // NewWatcher makes a watcher. changed is told when something new is known.
 func NewWatcher(source Source, s *store.Store, log *slog.Logger, changed func()) *Watcher {
 	return &Watcher{Source: source, Store: s, Log: log, Changed: changed,
-		known: map[string]*Image{}, wanted: map[string]bool{}, wake: make(chan struct{}, 1)}
+		known: map[string]*Image{}, wanted: map[string][]string{}, wake: make(chan struct{}, 1)}
 }
+
+// A server can name any digest. So each has room for a few, which only its own newer ones push out, and new ones do not make the
+// panel ask the registry all the time.
+const mostWanted = 3
+
+var wakes = limit.Rate{Most: 10, Every: 30 * time.Second}
 
 // Run looks every few minutes until ctx ends.
 func (w *Watcher) Run(ctx context.Context) {
+	var woken limit.Budget
 	for {
 		if err := w.Look(ctx); err != nil && ctx.Err() == nil {
 			w.Log.Warn("the image registry cannot be read", "error", err)
@@ -244,6 +253,13 @@ func (w *Watcher) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-w.wake:
+			if wait := woken.Take(1, wakes); wait > 0 {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(wait):
+				}
+			}
 		case <-time.After(lookEvery):
 		}
 	}
@@ -269,13 +285,13 @@ func (w *Watcher) Look(ctx context.Context) error {
 	w.note(err)
 	w.mu.Lock()
 	var wanted []string
-	for d := range w.wanted {
-		wanted = append(wanted, d)
+	for _, list := range w.wanted {
+		wanted = append(wanted, list...)
 	}
 	w.mu.Unlock()
 	for _, d := range wanted {
-		if _, rerr := w.read(ctx, d); rerr != nil {
-			err = errors.Join(err, rerr)
+		if _, err := w.read(ctx, d); err != nil {
+			w.Log.Warn("an image that a server names cannot be read", "digest", d, "error", err)
 			continue
 		}
 		w.Changed()
@@ -325,19 +341,25 @@ func (w *Watcher) read(ctx context.Context, digest string) (*Image, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.known[digest] = i
-	delete(w.wanted, digest)
+	for server, list := range w.wanted {
+		if list = slices.DeleteFunc(list, func(d string) bool { return d == digest }); len(list) == 0 {
+			delete(w.wanted, server)
+		} else {
+			w.wanted[server] = list
+		}
+	}
 	return i, nil
 }
 
-// Get gives an image that a server runs. When it is not known yet, that is all it tells; the next look reads it.
-func (w *Watcher) Get(digest string) *Image {
+// Get gives an image that a server names. When it is not known yet, that is all it tells; the next look reads it.
+func (w *Watcher) Get(server, digest string) *Image {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if i := w.known[digest]; i != nil {
 		return i
 	}
-	if digestForm.MatchString(digest) && !w.wanted[digest] && len(w.wanted) < 100 {
-		w.wanted[digest] = true
+	if list := w.wanted[server]; digestForm.MatchString(digest) && !slices.Contains(list, digest) {
+		w.wanted[server] = append(list[max(0, len(list)+1-mostWanted):len(list):len(list)], digest)
 		select {
 		case w.wake <- struct{}{}:
 		default:
@@ -346,16 +368,16 @@ func (w *Watcher) Get(digest string) *Image {
 	return &Image{Digest: digest}
 }
 
-// Update gives what the server that runs digest can be updated to, or nil.
-func (w *Watcher) Update(running string) *Update {
+// Update gives what a server that runs digest can be updated to, or nil.
+func (w *Watcher) Update(server, running string) *Update {
 	if running == "" {
 		return nil
 	}
-	old := w.Get(running)
+	old := w.Get(server, running)
 	w.mu.Lock()
 	next := w.known[w.current]
 	w.mu.Unlock()
-	if next == nil || next.Digest == running {
+	if next == nil || next.Digest == running || older(next.Version(), old.Version()) { // the agent refuses an older one
 		return nil
 	}
 	return Compare(old, next)

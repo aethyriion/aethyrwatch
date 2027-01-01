@@ -23,7 +23,7 @@ import (
 
 const (
 	ticketLife = time.Hour
-	maxSize    = 5 << 30 // the most that one PUT can store
+	maxSize    = 512 << 20 // room for 100 000 accounts: a stored file cannot be deleted for 30 days
 )
 
 // Bucket is an S3 bucket.
@@ -65,7 +65,7 @@ func (b *Bucket) Ticket(ctx context.Context, server string, f wire.BackupFile) (
 		return wire.Ticket{}, err
 	}
 	if f.Size <= 0 || f.Size > maxSize {
-		return wire.Ticket{}, errors.New("the backup's size is not possible")
+		return wire.Ticket{}, fmt.Errorf("the backup has %d bytes, and the panel takes 1 to %d", f.Size, maxSize)
 	}
 	sum := strings.ToLower(f.SHA256)
 	if !fileHash.MatchString(sum) {

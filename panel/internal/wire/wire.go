@@ -2,8 +2,11 @@
 package wire
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -13,6 +16,10 @@ const Protocol = 1
 const (
 	// MaxFromAgent is the largest message an agent may send: 8 MiB of data, and the frame around it.
 	MaxFromAgent = 8<<20 + 64<<10
+	// MaxUnasked is the largest one that is no answer to a request. A status has about 2 KiB.
+	MaxUnasked = 64 << 10
+	// MaxItems is how long a list in an answer may be.
+	MaxItems = 100_000
 	// MaxToAgent is the largest message an agent reads.
 	MaxToAgent = 256 << 10
 )
@@ -38,6 +45,68 @@ type Frame struct {
 	Type string          `json:"type"`
 	ID   string          `json:"id,omitempty"`
 	Data json.RawMessage `json:"data"`
+}
+
+// Few is a list from an agent that cannot fill the memory: in 8 MiB there is room for millions of empty items, which take far more
+// than that once they are read.
+type Few[T any] []T
+
+func (f *Few[T]) UnmarshalJSON(raw []byte) error {
+	*f = nil
+	if string(raw) == "null" {
+		return nil
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if t, err := d.Token(); err != nil || t != json.Delim('[') {
+		return errors.New("that is no list")
+	}
+	list := Few[T]{}
+	for d.More() {
+		if len(list) == MaxItems {
+			return errors.New("the list is too long")
+		}
+		var v T
+		if err := d.Decode(&v); err != nil {
+			return err
+		}
+		list = append(list, v)
+	}
+	*f = list
+	return nil
+}
+
+// Clip shortens a text to a number of characters, and takes out what Postgres does not store.
+func Clip(s string, limit int) string {
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, "?"), "\x00", "?")
+	if r := []rune(s); len(r) > limit {
+		s = string(r[:limit]) + "…"
+	}
+	return s
+}
+
+func clip(limit int, texts ...*string) {
+	for _, s := range texts {
+		*s = Clip(*s, limit)
+	}
+}
+
+// Trim shortens every text in a status, which goes into the database and to every open page.
+func (s *Status) Trim() {
+	clip(64, &s.Server.Release, &s.Server.Commit, &s.Server.Started)
+	clip(300, &s.Server.Image)
+	clip(1000, &s.Server.Error)
+	for _, op := range []*Operation{s.Operation, s.LastOperation} {
+		if op != nil {
+			op.Trim()
+		}
+	}
+}
+
+// Trim shortens every text in an operation.
+func (o *Operation) Trim() {
+	clip(64, &o.ID, &o.Kind, &o.Phase, &o.Actor)
+	clip(300, &o.OldImage, &o.NewImage)
+	clip(2000, &o.Detail)
 }
 
 // Hello is an agent's first message.
@@ -161,7 +230,15 @@ type Operation struct {
 	Limit      int       `json:"limit"`
 	OK         bool      `json:"ok"`
 	Detail     string    `json:"detail"`
+
+	// RollbackFailed: no version runs that is known to work, and only an update gets the server out of it, or a person, after
+	// which the agent sets Repaired.
+	RollbackFailed bool `json:"rollback_failed,omitempty"`
+	Repaired       bool `json:"repaired,omitempty"`
 }
+
+// Broken reports whether the server still is as a failed rollback left it. o may be nil.
+func (o *Operation) Broken() bool { return o != nil && o.RollbackFailed && !o.Repaired }
 
 // BackupFile is a backup, in the answer to "backup" and in "upload_request".
 type BackupFile struct {

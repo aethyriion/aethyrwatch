@@ -90,11 +90,12 @@ type Server struct {
 	Status    *wire.Status
 	StatusAt  time.Time // zero: its agent never connected
 	Accounts  *int
+	Public    bool // on the public page
 }
 
 // Servers lists all servers by label.
 func (s *Store) Servers(ctx context.Context) ([]Server, error) {
-	rows, err := s.pool.Query(ctx, `SELECT name, label, token_hash, token_made, status, status_at, accounts FROM servers ORDER BY label, name`)
+	rows, err := s.pool.Query(ctx, `SELECT name, label, token_hash, token_made, status, status_at, accounts, public FROM servers ORDER BY label, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -102,7 +103,7 @@ func (s *Store) Servers(ctx context.Context) ([]Server, error) {
 		var v Server
 		var raw []byte
 		var at *time.Time
-		if err := row.Scan(&v.Name, &v.Label, &v.TokenHash, &v.TokenMade, &raw, &at, &v.Accounts); err != nil {
+		if err := row.Scan(&v.Name, &v.Label, &v.TokenHash, &v.TokenMade, &raw, &at, &v.Accounts, &v.Public); err != nil {
 			return v, err
 		}
 		if at != nil {
@@ -128,6 +129,15 @@ func (s *Store) AddServer(ctx context.Context, name, label string, tokenHash []b
 // SetToken replaces a server's token.
 func (s *Store) SetToken(ctx context.Context, name string, tokenHash []byte) error {
 	tag, err := s.pool.Exec(ctx, `UPDATE servers SET token_hash = $2, token_made = now() WHERE name = $1`, name, tokenHash)
+	if err == nil && tag.RowsAffected() == 0 {
+		return ErrNone
+	}
+	return err
+}
+
+// SetPublic puts a server on the public page, or takes it off.
+func (s *Store) SetPublic(ctx context.Context, name string, public bool) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE servers SET public = $2 WHERE name = $1`, name, public)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNone
 	}
@@ -171,13 +181,21 @@ func (s *Store) Gains(ctx context.Context, name string, since time.Time) ([]Gain
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Gain])
 }
 
-// Tidy removes what nobody can see any more.
+// Tidy removes what nobody can see any more. Of each server stay the newest operations and backups, and its last good update, which
+// the public page tells.
 func (s *Store) Tidy(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `DELETE FROM gains WHERE minute < now() - interval '8 days'`)
-	if err == nil {
-		_, err = s.pool.Exec(ctx, `DELETE FROM sessions WHERE expires < now()`)
+	for _, q := range []string{
+		`DELETE FROM gains WHERE minute < now() - interval '8 days'`,
+		`DELETE FROM sessions WHERE expires < now()`,
+		`DELETE FROM operations WHERE (server, id) NOT IN (SELECT server, id FROM (SELECT server, id, row_number() OVER (PARTITION BY server ORDER BY began DESC) AS n FROM operations) x WHERE n <= 20)
+			AND (server, id) NOT IN (SELECT DISTINCT ON (server) server, id FROM operations WHERE over AND record->>'kind' = 'update' AND record->>'ok' = 'true' ORDER BY server, began DESC)`,
+		`DELETE FROM backups WHERE (server, name) NOT IN (SELECT server, name FROM (SELECT server, name, row_number() OVER (PARTITION BY server ORDER BY created DESC) AS n FROM backups) x WHERE n <= 100)`,
+	} {
+		if _, err := s.pool.Exec(ctx, q); err != nil {
+			return err
+		}
 	}
-	return err
+	return nil
 }
 
 // Step is when an operation reached a part of its work.
@@ -192,6 +210,9 @@ type Operation struct {
 	Steps   []Step `json:"steps"`
 	Matches int    `json:"matches"` // the most matches it waited for
 	Waiting int    `json:"waiting"` // the matches it waits for now
+
+	// Bad are the digests of the versions whose update ended, here and last time, with a server that did not run.
+	Bad []string `json:"bad,omitempty"`
 }
 
 // SaveOperation keeps an operation. It reports whether this is the first time that it was seen to be over.
@@ -238,6 +259,12 @@ func (s *Store) SaveBackup(ctx context.Context, server string, f wire.BackupFile
 	_, err := s.pool.Exec(ctx, `INSERT INTO backups (server, name, size, sha256, created) VALUES ($1, $2, $3, $4, $5)
 		ON CONFLICT (server, name) DO UPDATE SET size = excluded.size, sha256 = excluded.sha256`, server, f.Name, f.Size, f.SHA256, f.Created)
 	return err
+}
+
+// HasBackup reports whether an agent got an address for a backup of that name before.
+func (s *Store) HasBackup(ctx context.Context, server, name string) (is bool, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT FROM backups WHERE server = $1 AND name = $2)`, server, name).Scan(&is)
+	return is, err
 }
 
 // BackupSize gives the size of the backup made at a time, or 0. An agent reads the time back from the file's name, in whole seconds.

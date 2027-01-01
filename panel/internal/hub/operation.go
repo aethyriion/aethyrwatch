@@ -53,6 +53,9 @@ func (h *Hub) operation(ctx context.Context, server string, rec *wire.Operation)
 	if rec.ID == "" || rec.Kind == wire.FirstStart {
 		return // the first start has no journal, and is no work of the staff
 	}
+	if time.Until(rec.Began) > time.Hour {
+		return // it would hide every later one
+	}
 	h.mu.Lock()
 	s := h.servers[server]
 	op := &store.Operation{Operation: *rec, Steps: []store.Step{}}
@@ -61,10 +64,19 @@ func (h *Hub) operation(ctx context.Context, server string, rec *wire.Operation)
 			h.mu.Unlock()
 			return
 		}
-		op.Steps, op.Matches = slices.Clone(s.op.Steps), s.op.Matches
-	} else if s.op != nil && rec.Began.Before(s.op.Began) {
+		op.Steps, op.Matches, op.Bad = slices.Clone(s.op.Steps), s.op.Matches, s.op.Bad
+	} else if s.op != nil && rec.Began.Before(s.op.Began) || s.use.operations.Take(1, operationRate) > 0 {
 		h.mu.Unlock()
 		return
+	} else if s.op != nil {
+		op.Bad = s.op.Bad
+	}
+	if s.use.steps.Take(1, stepRate) > 0 {
+		h.mu.Unlock()
+		return // the next status tells it again
+	}
+	if op.Phase == wire.Finished && op.Kind == wire.Update && (op.OK || op.RollbackFailed) {
+		op.Bad = failed(op.Bad, digest(op.NewImage), !op.OK)
 	}
 	if key := step(rec); key != "" && !slices.ContainsFunc(op.Steps, func(v store.Step) bool { return v.Key == key }) {
 		op.Steps = append(op.Steps, store.Step{Key: key, At: time.Now().UTC()})
@@ -73,6 +85,7 @@ func (h *Hub) operation(ctx context.Context, server string, rec *wire.Operation)
 		op.Waiting, op.Matches = n, max(op.Matches, n)
 	}
 	s.op = op
+	use := s.use
 	if op.Phase == wire.Finished && op.OK && op.Kind == wire.Update {
 		s.updated = op.Ended
 	}
@@ -87,8 +100,17 @@ func (h *Hub) operation(ctx context.Context, server string, rec *wire.Operation)
 		if !op.OK {
 			result = store.Failed
 		}
-		h.note(ctx, server, op.Kind, text, op.Detail, result)
+		h.note(ctx, server, use, op.Kind, text, op.Detail, result)
 	}
+}
+
+// failed adds a version to the list of those that left the server without one that runs, or takes it off.
+func failed(list []string, digest string, is bool) []string {
+	list = slices.DeleteFunc(slices.Clone(list), func(d string) bool { return d == digest })
+	if is {
+		list = append(list, digest)
+	}
+	return list[max(0, len(list)-10):]
 }
 
 // outcome says in one line how an operation ended.
@@ -104,7 +126,7 @@ func outcome(op *store.Operation) string {
 		return what + " was cancelled"
 	case strings.HasPrefix(op.Detail, "rolled back"):
 		return what + " did not hold: the old version runs again"
-	case strings.Contains(op.Detail, "THE ROLLBACK FAILED TOO"):
+	case op.RollbackFailed:
 		return fmt.Sprintf("%s failed, and so did going back", what)
 	}
 	return what + " failed"

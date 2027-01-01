@@ -1,11 +1,13 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"sync"
@@ -42,6 +44,7 @@ func (e AgentError) Error() string { return string(e) }
 // conn is one agent's connection.
 type conn struct {
 	server  string
+	use     *use
 	ws      *websocket.Conn
 	hello   wire.Hello
 	reading atomic.Bool // the lists are being read
@@ -57,9 +60,10 @@ func (h *Hub) Connect(w http.ResponseWriter, r *http.Request) {
 	name := r.Header.Get("X-Aethyrwatch-Server")
 	token, bearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	want := make([]byte, 32) // no token has this hash
+	var used *use
 	h.mu.Lock()
 	if s := h.servers[name]; s != nil {
-		want = s.TokenHash
+		want, used = s.TokenHash, s.use
 	}
 	h.mu.Unlock()
 	if subtle.ConstantTimeCompare(store.Hash(token), want) != 1 || !bearer || len(token) < 32 {
@@ -77,12 +81,13 @@ func (h *Hub) Connect(w http.ResponseWriter, r *http.Request) {
 	defer ws.CloseNow()
 	ws.SetReadLimit(wire.MaxFromAgent)
 	ctx := context.WithoutCancel(r.Context())
-	c := &conn{server: name, ws: ws, waiting: map[string]chan wire.Response{}}
+	c := &conn{server: name, use: used, ws: ws, waiting: map[string]chan wire.Response{}}
 	f, err := c.read(ctx, helloTimeout)
 	if err != nil || f.Type != "hello" || json.Unmarshal(f.Data, &c.hello) != nil || c.hello.Server != name {
-		h.Log.Warn("an agent did not say hello", "server", name)
+		h.warn(c.use, "an agent did not say hello", "server", name)
 		return
 	}
+	c.hello.Agent = wire.Clip(c.hello.Agent, 40)
 
 	h.mu.Lock()
 	s := h.servers[name]
@@ -96,7 +101,7 @@ func (h *Hub) Connect(w http.ResponseWriter, r *http.Request) {
 	if old != nil {
 		old.end("a newer connection took over")
 	}
-	h.Log.Info("an agent connected", "server", name, "agent", c.hello.Agent, "protocol", c.hello.Protocol)
+	h.warn(c.use, "an agent connected", "server", name, "agent", c.hello.Agent, "protocol", c.hello.Protocol)
 	err = h.serve(ctx, c)
 	c.end("over")
 
@@ -105,20 +110,47 @@ func (h *Hub) Connect(w http.ResponseWriter, r *http.Request) {
 		s.conn = nil
 	}
 	h.mu.Unlock()
-	h.Log.Warn("an agent's connection ended", "server", name, "error", err)
+	h.warn(c.use, "an agent's connection ended", "server", name, "error", err)
 	h.Tell()
 }
 
+// read gives the next message, when the agent's bytes of the time allow it. What an agent sends without being asked must be short:
+// a longer one is thrown away unread, because it can also be a late answer that nobody waits for any more.
 func (c *conn) read(ctx context.Context, wait time.Duration) (wire.Frame, error) {
-	ctx, cancel := context.WithTimeout(ctx, wait)
+	limited, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	var f wire.Frame
-	kind, raw, err := c.ws.Read(ctx)
+	kind, r, err := c.ws.Reader(limited)
 	if err != nil {
+		return f, err
+	}
+	raw, err := io.ReadAll(io.LimitReader(r, wire.MaxUnasked+1))
+	size, skip := int64(len(raw)), false
+	if err == nil && size > wire.MaxUnasked {
+		c.mu.Lock()
+		skip = len(c.waiting) == 0
+		c.mu.Unlock()
+		var n int64
+		if skip {
+			n, err = io.Copy(io.Discard, r)
+		} else {
+			rest := bytes.NewBuffer(raw)
+			n, err = rest.ReadFrom(r)
+			raw = rest.Bytes()
+		}
+		size += n
+	}
+	if err == nil {
+		err = pace(ctx, &c.use.bytes, float64(size), bytesRate)
+	}
+	if err != nil || skip {
 		return f, err
 	}
 	if kind != websocket.MessageText || json.Unmarshal(raw, &f) != nil {
 		return f, errors.New("that is no message")
+	}
+	if f.Type != "response" && len(raw) > wire.MaxUnasked {
+		return wire.Frame{}, nil
 	}
 	return f, nil
 }
@@ -129,11 +161,15 @@ func (h *Hub) serve(ctx context.Context, c *conn) error {
 		if err != nil {
 			return err
 		}
+		asked := false
 		if c.hello.Protocol != wire.Protocol {
 			// Only that it is there is known. Its messages may mean something else.
 			h.mu.Lock()
 			h.servers[c.server].StatusAt = time.Now()
 			h.mu.Unlock()
+			if err := pace(ctx, &c.use.messages, 1, messageRate); err != nil {
+				return err
+			}
 			continue
 		}
 		switch f.Type {
@@ -142,12 +178,14 @@ func (h *Hub) serve(ctx context.Context, c *conn) error {
 			if json.Unmarshal(f.Data, st) != nil {
 				return errors.New("the status is not valid")
 			}
+			st.Trim()
 			h.took(ctx, c, st)
 		case "operation":
 			op := &wire.Operation{}
 			if json.Unmarshal(f.Data, op) != nil {
 				return errors.New("the operation is not valid")
 			}
+			op.Trim()
 			h.mu.Lock()
 			if s := h.servers[c.server]; s.conn == c && s.Status != nil {
 				st := *s.Status // the status itself may be in use elsewhere
@@ -175,11 +213,17 @@ func (h *Hub) serve(ctx context.Context, c *conn) error {
 			ch := c.waiting[f.ID]
 			delete(c.waiting, f.ID)
 			c.mu.Unlock()
-			if ch != nil {
+			if asked = ch != nil; asked {
+				res.Error = wire.Clip(res.Error, 1000)
 				ch <- res
 			}
 		}
 		// Other types are from a newer agent.
+		if !asked {
+			if err := pace(ctx, &c.use.messages, 1, messageRate); err != nil {
+				return err
+			}
+		}
 	}
 }
 
@@ -188,9 +232,13 @@ func (h *Hub) ticket(ctx context.Context, c *conn, f wire.Frame) {
 	defer cancel()
 	var file wire.BackupFile
 	var t wire.Ticket
+	back := func() {}
 	err := json.Unmarshal(f.Data, &file)
 	if err == nil && f.ID != file.Name {
 		err = errors.New("the request names two files")
+	}
+	if err == nil {
+		back, err = h.upload(ctx, c, file.Name)
 	}
 	if err == nil {
 		t, err = h.Tickets.Ticket(ctx, c.server, file)
@@ -199,7 +247,8 @@ func (h *Hub) ticket(ctx context.Context, c *conn, f wire.Frame) {
 		err = h.Store.SaveBackup(ctx, c.server, file)
 	}
 	if err != nil {
-		h.Log.Warn("a backup got no upload address", "server", c.server, "error", err, "same", t.Stored != "" && strings.EqualFold(t.Stored, file.SHA256))
+		back() // nothing new can be stored
+		h.warn(c.use, "a backup got no upload address", "server", c.server, "error", err, "same", t.Stored != "" && strings.EqualFold(t.Stored, file.SHA256))
 		t = wire.Ticket{Error: err.Error(), Stored: t.Stored}
 	}
 	_ = c.write(ctx, "upload_ticket", f.ID, t)
@@ -268,6 +317,9 @@ func (c *conn) do(ctx context.Context, action string, by wire.Actor, args any, w
 		if !res.OK {
 			return res, AgentError(res.Error)
 		}
+		if len(res.Result) > longest(args) {
+			return wire.Response{}, AgentError("the server's answer is too long")
+		}
 		return res, nil
 	case <-ctx.Done():
 		return wire.Response{}, ErrUnknown
@@ -293,6 +345,9 @@ func (h *Hub) Do(ctx context.Context, server, action string, by wire.Actor, args
 	h.mu.Unlock()
 	if c == nil {
 		return wire.Response{}, ErrOffline
+	}
+	if action == "backup" || action == "server.update" {
+		c.use.owe()
 	}
 	return c.do(ctx, action, by, args, wait)
 }

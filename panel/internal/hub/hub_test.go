@@ -80,11 +80,13 @@ func TestOutcome(t *testing.T) {
 	op := func(ok bool, kind, detail string) *store.Operation {
 		return &store.Operation{Operation: wire.Operation{OK: ok, Kind: kind, Detail: detail, NewImage: "x@sha256:b7d03e1000"}}
 	}
+	lost := op(false, wire.Update, "why")
+	lost.RollbackFailed = true
 	for want, o := range map[string]*store.Operation{
 		"Update to b7d03e1 finished":                                 op(true, wire.Update, "done"),
 		"Update to b7d03e1 was cancelled":                            op(false, wire.Update, "the server was not touched: cancelled"),
 		"Update to b7d03e1 did not hold: the old version runs again": op(false, wire.Update, "rolled back: why"),
-		"Update to b7d03e1 failed, and so did going back":            op(false, wire.Update, "why; THE ROLLBACK FAILED TOO, the server needs a person: x"),
+		"Update to b7d03e1 failed, and so did going back":            lost,
 		"The restart failed":                                         op(false, wire.Restart, "the server did not come back"),
 	} {
 		if got := outcome(o); got != want {

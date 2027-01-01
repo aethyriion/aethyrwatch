@@ -174,3 +174,75 @@ func TestSessions(t *testing.T) {
 		t.Error("a session outlived the sign-out")
 	}
 }
+
+// Catches: a log from before there were subjects that looks tampered with, and a subject that somebody can change.
+func TestAuditSubjects(t *testing.T) {
+	url := testdb.New(t)
+	s := open(t, url)
+	fill(t, s, 3)
+	db, err := pgx.Connect(t.Context(), url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close(context.Background())
+	old := `ALTER TABLE audit DROP COLUMN subject, DROP CONSTRAINT audit_role_check, ADD CONSTRAINT audit_role_check CHECK (role IN ('admin', 'moderator', 'agent')); ALTER TABLE servers DROP COLUMN public`
+	if _, err := db.Exec(t.Context(), old); err != nil {
+		t.Fatal(err)
+	}
+	s = open(t, url)
+	if _, err := s.Audit.Add(t.Context(), store.Entry{Actor: "guest", Subject: "0f3a", Role: store.Visitor, Action: "sign-in", Text: "Tried to sign in", Result: store.Failed}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.Audit.Verify(t.Context()); n != 4 || err != nil {
+		t.Fatal(n, err)
+	}
+	if _, err := db.Exec(t.Context(), `ALTER TABLE audit DISABLE TRIGGER ALL; UPDATE audit SET subject = '' WHERE seq = 4`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Audit.Verify(t.Context()); !errors.Is(err, store.ErrTampered) {
+		t.Error("a removed subject was not noticed:", err)
+	}
+}
+
+// Catches: operations and backups that stay for ever, and a date on the public page that goes with them.
+func TestTidy(t *testing.T) {
+	s := open(t, testdb.New(t))
+	began := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
+	for _, server := range []string{"chicago", "frankfurt"} {
+		if err := s.AddServer(t.Context(), server, server, []byte(server)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save := func(server string, i int, kind string) {
+		at := began.Add(time.Duration(i) * time.Second)
+		op := &store.Operation{Operation: wire.Operation{ID: fmt.Sprint("op", i), Kind: kind, Phase: wire.Finished, OK: true, Began: at, Ended: at}}
+		if _, err := s.SaveOperation(t.Context(), server, op); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SaveBackup(t.Context(), server, wire.BackupFile{Name: fmt.Sprint("b", i), Size: 1, Created: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("frankfurt", 0, wire.Restart)
+	save("chicago", 0, wire.Update)
+	for i := range 150 {
+		save("chicago", i+1, wire.Restart)
+	}
+	if err := s.Tidy(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if at, err := s.LastUpdate(t.Context(), "chicago"); err != nil || !at.Equal(began) {
+		t.Error("the last update is gone:", at, err)
+	}
+	if op, err := s.LastOperation(t.Context(), "frankfurt"); err != nil || op == nil {
+		t.Error("the other server's operation is gone:", err)
+	}
+	for name, want := range map[string]bool{"b150": true, "b51": true, "b50": false} {
+		if is, err := s.HasBackup(t.Context(), "chicago", name); is != want || err != nil {
+			t.Error(name, is, err)
+		}
+	}
+	if _, err := s.SaveOperation(t.Context(), "chicago", &store.Operation{Operation: wire.Operation{ID: "op130", Phase: wire.Finished}}); err != nil {
+		t.Fatal(err)
+	}
+}

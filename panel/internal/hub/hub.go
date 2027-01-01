@@ -44,6 +44,7 @@ type Hub struct {
 // server is what is known of one server. The hub's lock guards it.
 type server struct {
 	store.Server
+	use     *use
 	conn    *conn
 	agent   wire.Hello
 	gains   []store.Gain // the last 25 hours, oldest first
@@ -97,7 +98,7 @@ func New(ctx context.Context, s *store.Store, tickets Tickets, log *slog.Logger,
 }
 
 func (h *Hub) add(ctx context.Context, v store.Server) error {
-	s := &server{Server: v}
+	s := &server{Server: v, use: &use{}}
 	var err error
 	if s.gains, err = h.Store.Gains(ctx, v.Name, time.Now().Add(-25*time.Hour)); err != nil {
 		return err
@@ -146,6 +147,19 @@ func (h *Hub) Rotate(ctx context.Context, name, token string) error {
 		old.end("the token was replaced")
 	}
 	h.Tell()
+	return nil
+}
+
+// SetPublic puts a server on the public page, or takes it off.
+func (h *Hub) SetPublic(ctx context.Context, name string, public bool) error {
+	if err := h.Store.SetPublic(ctx, name, public); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if s := h.servers[name]; s != nil {
+		s.Public = public
+	}
 	return nil
 }
 
@@ -289,7 +303,7 @@ func (h *Hub) took(ctx context.Context, c *conn, st *wire.Status) {
 			if st.Operation != nil {
 				text = "Stored the backup before the update"
 			}
-			h.note(ctx, c.server, "backup", text, "", store.OK)
+			h.note(ctx, c.server, c.use, "backup", text, "", store.OK)
 		}
 	}
 	if watched {
@@ -299,9 +313,16 @@ func (h *Hub) took(ctx context.Context, c *conn, st *wire.Status) {
 }
 
 // note writes an entry that nobody of the staff asked for.
-func (h *Hub) note(ctx context.Context, server, action, text, detail, result string) {
-	if _, err := h.Store.Audit.Add(ctx, store.Entry{Actor: "agent", Role: store.Agent, Server: server, Action: action, Text: text, Detail: detail, Result: result}); err != nil {
-		h.Log.Error("an entry is not in the audit log", "server", server, "action", action, "error", err)
+func (h *Hub) note(ctx context.Context, server string, u *use, action, text, detail, result string) {
+	if h.entry(ctx, server, u) {
+		h.log(ctx, store.Entry{Server: server, Action: action, Text: text, Detail: detail, Result: result})
+	}
+}
+
+func (h *Hub) log(ctx context.Context, e store.Entry) {
+	e.Actor, e.Role = "agent", store.Agent
+	if _, err := h.Store.Audit.Add(ctx, e); err != nil {
+		h.Log.Error("an entry is not in the audit log", "server", e.Server, "action", e.Action, "error", err)
 	}
 }
 
@@ -343,7 +364,7 @@ func (h *Hub) Refresh(name string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		if err := h.read(ctx, c, name, count); err != nil && !errors.Is(err, ErrOffline) && !errors.Is(err, ErrUnknown) {
-			h.Log.Warn("the lists cannot be read", "server", name, "error", err)
+			h.warn(c.use, "the lists cannot be read", "server", name, "error", err)
 		}
 		h.Tell()
 	}()
@@ -361,15 +382,15 @@ func (h *Hub) read(ctx context.Context, c *conn, name string, count bool) error 
 		return json.Unmarshal(res.Result, into)
 	}
 	var players struct {
-		Players []Player `json:"players"`
+		Players wire.Few[Player] `json:"players"`
 	}
 	var matches struct {
-		Matches []struct {
+		Matches wire.Few[struct {
 			Match
 			CardName string            `json:"card_name"`
 			Elapsed  int64             `json:"elapsed_s"`
 			Players  []json.RawMessage `json:"players"`
-		} `json:"matches"`
+		}] `json:"matches"`
 	}
 	if err := errors.Join(ask("players", &players), ask("matches", &matches)); err != nil {
 		return err
@@ -384,9 +405,9 @@ func (h *Hub) read(ctx context.Context, c *conn, name string, count bool) error 
 		m.Began, m.Match.Players = now.Unix()-m.Elapsed, len(m.Players)
 		list = append(list, m.Match)
 	}
-	var accounts []json.RawMessage
+	var accounts wire.Few[struct{}]
 	var suspects struct {
-		Suspects []struct{ Name string } `json:"suspects"`
+		Suspects wire.Few[struct{ Name string }] `json:"suspects"`
 	}
 	if count {
 		if err := errors.Join(ask("accounts", &accounts), ask("suspects", &suspects)); err != nil {

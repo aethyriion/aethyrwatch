@@ -35,6 +35,7 @@ type Agent struct {
 	settings map[string]string
 	event    string
 	unwell   bool // the next update does not become healthy
+	lost     bool // and neither does the rollback
 	stuck    bool // no match ends by itself
 	cancel   context.CancelFunc
 	asked    []wire.Request
@@ -152,7 +153,10 @@ func (a *Agent) Change(f func(st *wire.Status)) {
 
 // Unwell makes the next update fail its health check. Stuck keeps the matches from ending by themselves.
 func (a *Agent) Unwell() { a.mu.Lock(); a.unwell = true; a.mu.Unlock() }
-func (a *Agent) Stuck()  { a.mu.Lock(); a.stuck = true; a.mu.Unlock() }
+
+// Lost makes the next update fail together with its rollback.
+func (a *Agent) Lost()  { a.mu.Lock(); a.lost = true; a.mu.Unlock() }
+func (a *Agent) Stuck() { a.mu.Lock(); a.stuck = true; a.mu.Unlock() }
 
 // Asked gives the requests for an action that came so far, or all of them.
 func (a *Agent) Asked(action string) []wire.Request {
@@ -496,19 +500,25 @@ func (a *Agent) operate(ctx context.Context, kind, digest, by string, now bool) 
 	if a.st.Operation != nil {
 		return wire.Operation{}, fmt.Errorf("another operation is running")
 	}
-	old := a.st.Server.Image
+	old, broken := a.st.Server.Image, a.st.LastOperation.Broken()
+	if broken {
+		old = a.st.LastOperation.OldImage
+	}
 	op := wire.Operation{ID: rand.Text()[:16], Kind: kind, Actor: by, Phase: wire.Preparing, OldImage: old, NewImage: old, Began: time.Now().UTC(), Limit: a.st.Server.Limit}
+	if last := a.st.LastOperation; last != nil && last.LimitSaved {
+		op.LimitSaved, op.Limit = true, last.Limit
+	}
 	if kind == wire.Update {
 		op.NewImage = strings.Split(old, "@")[0] + "@" + digest
 	}
 	a.st.Operation = &op
-	unwell := a.unwell
-	a.unwell = false
-	go a.play(ctx, op, now, unwell)
+	unwell, lost := a.unwell, a.lost
+	a.unwell, a.lost = false, false
+	go a.play(ctx, op, now || broken, unwell || lost, lost)
 	return op, nil
 }
 
-func (a *Agent) play(ctx context.Context, op wire.Operation, now, unwell bool) {
+func (a *Agent) play(ctx context.Context, op wire.Operation, now, unwell, lost bool) {
 	limit := op.Limit
 	step := func(phase, detail string) {
 		op.Phase, op.Detail = phase, detail
@@ -580,6 +590,14 @@ func (a *Agent) play(ctx context.Context, op wire.Operation, now, unwell bool) {
 		if unwell {
 			why := "the new version is not healthy: no healthy answer within 4m0s: it did not answer"
 			step(wire.RollingBack, why)
+			if lost {
+				op.Phase, op.Ended, op.RollbackFailed = wire.Finished, time.Now().UTC(), true
+				op.Detail = why + "; THE ROLLBACK FAILED TOO: install another version, or repair the server by hand: no space left on device"
+				o := op
+				a.Change(func(st *wire.Status) { st.Operation, st.LastOperation = nil, &o })
+				_ = a.send("operation", "", o)
+				return
+			}
 			a.Change(func(st *wire.Status) { st.Server.Image, st.Server.Up, st.Server.Error = op.OldImage, true, "" })
 			end(false, "rolled back: "+why)
 			return

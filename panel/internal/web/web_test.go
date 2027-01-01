@@ -117,7 +117,7 @@ func (p *panel) agent(name string) *fake.Agent {
 		p.t.Fatal(err)
 	}
 	a := fake.NewAgent("wss"+strings.TrimPrefix(p.url, "https")+"/api/agent/v1/connect", token, name, 37, 2, 60, 10, 10, 6, 5)
-	a.Every, a.Pace = 50*time.Millisecond, 100*time.Millisecond
+	a.Every, a.Pace = 100*time.Millisecond, 100*time.Millisecond
 	a.HTTP = client(nil)
 	ctx, stop := context.WithCancel(p.t.Context())
 	done := make(chan struct{})
@@ -239,6 +239,7 @@ var everyone = map[string]struct {
 	"GET /api/tokens":                     {role: wire.Admin},
 	"POST /api/tokens":                    {role: wire.Admin, body: `{"name":"tokyo","label":"Tokyo"}`},
 	"POST /api/tokens/{server}":           {role: wire.Admin, body: `{}`},
+	"POST /api/tokens/{server}/public":    {role: wire.Admin, body: `{"public":true}`},
 	"POST /api/servers/{server}/actions/": {},
 
 	"kick":             {role: wire.Moderator, body: `{"name":"kesk"}`},
@@ -329,7 +330,7 @@ func TestEveryRouteAndRole(t *testing.T) {
 		}
 	}
 	// The admin may do all of it. What changes the server for good comes last.
-	last := []string{"tokens/{server}", "actions/cancel", "actions/update", "actions/restart"}
+	last := []string{"tokens/{server}", "tokens/{server}/public", "actions/cancel", "actions/update", "actions/restart"}
 	place := func(r string) int {
 		return slices.IndexFunc(last, func(s string) bool { return strings.HasSuffix(r, s) })
 	}
@@ -604,6 +605,22 @@ func TestModeratorsView(t *testing.T) {
 func TestPublicStatus(t *testing.T) {
 	p := start(t)
 	p.agent("chicago")
+	p.agent("staging")
+	visitor, mira := p.signIn(""), p.signIn("mira")
+	// Nobody sees a server that an admin did not put there, whatever its agent does.
+	for path, want := range map[string]int{"": 200, "/chicago": 404} {
+		if res, text := visitor.do("GET", p.url+"/api/public/status"+path, "", nil); res.StatusCode != want || strings.Contains(text, "hicago") {
+			t.Error(path, res.StatusCode, text)
+		}
+	}
+	for path, want := range map[string]int{"chicago": 200, "nowhere": 404} {
+		if code, text := mira.post("/api/tokens/"+path+"/public", `{"public":true}`); code != want {
+			t.Error(path, code, text)
+		}
+	}
+	if code, _ := mira.post("/api/tokens/chicago/public", `{}`); code != 400 {
+		t.Error("nothing was said, and something was done:", code)
+	}
 	if err := p.hub.Add(t.Context(), "hidden", "Never connected", auth.Random()); err != nil {
 		t.Fatal(err)
 	}
@@ -616,7 +633,7 @@ func TestPublicStatus(t *testing.T) {
 	if _, text := b.do("GET", p.url+"/api/public/status/chicago", "", nil); text != `{"name":"Chicago","live":true,"players":37,"matches":4,"version":"v1.0.8","updated":null}` {
 		t.Error(text)
 	}
-	for _, name := range []string{"hidden", "nowhere"} {
+	for _, name := range []string{"hidden", "staging", "nowhere"} {
 		if res, text := b.do("GET", p.url+"/api/public/status/"+name, "", nil); res.StatusCode != 404 || strings.Contains(text, "Never") {
 			t.Error(name, res.StatusCode, text)
 		}
@@ -624,6 +641,15 @@ func TestPublicStatus(t *testing.T) {
 	h := res.Header
 	if h.Get("Access-Control-Allow-Origin") != "https://site.example" || h.Get("Cache-Control") != "public, max-age=15" || h.Get("Set-Cookie") != "" || h.Get("Access-Control-Allow-Credentials") != "" {
 		t.Error(h)
+	}
+	if code, text := mira.post("/api/tokens/chicago/public", `{"public":false}`); code != 200 {
+		t.Error(code, text)
+	}
+	if _, text := b.do("GET", p.url+"/api/public/status", "", nil); text != `{"servers":[]}` {
+		t.Error("it is still there:", text)
+	}
+	if _, text := mira.get("/api/audit"); !strings.Contains(text, "Put the server on the public page") || !strings.Contains(text, "Took the server off the public page") {
+		t.Error(text)
 	}
 	for range 200 {
 		res, _ = b.do("GET", p.url+"/api/public/status", "", nil)
@@ -807,6 +833,9 @@ func TestOffline(t *testing.T) {
 	if v := p.view("chicago"); v.Players != 37 || v.Machine.CPUs != 8 {
 		t.Error("the last known values are gone")
 	}
+	if err := p.hub.SetPublic(t.Context(), "chicago", true); err != nil {
+		t.Fatal(err)
+	}
 	if pub := p.hub.Public(""); pub[0].Live || pub[0].Players != nil {
 		t.Errorf("%+v", pub)
 	}
@@ -893,6 +922,9 @@ func TestUpdateRules(t *testing.T) {
 		_, text := mira.get("/api/audit?who=agent")
 		return strings.Contains(text, "Update to c52e8f0 finished")
 	})
+	if err := p.hub.SetPublic(t.Context(), "chicago", true); err != nil {
+		t.Fatal(err)
+	}
 	if pub := p.hub.Public(""); pub[0].Updated == nil {
 		t.Error("the public page has no date")
 	}

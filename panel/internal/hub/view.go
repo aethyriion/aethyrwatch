@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"slices"
 	"time"
 
 	"github.com/aethyriion/aethyrwatch/panel/internal/images"
@@ -55,6 +56,15 @@ type View struct {
 	Update    *images.Update `json:"update,omitempty"`
 	NoUpdates string         `json:"no_updates,omitempty"` // why the panel cannot look for a new version
 	Last      *Operation     `json:"last_operation,omitempty"`
+	Broken    *Broken        `json:"broken,omitempty"`
+}
+
+// Broken is a server on which an update failed, and going back too. It needs a person.
+type Broken struct {
+	Failed  string `json:"failed"`  // the newest version, when it is one that failed here: nothing better is published
+	Digest  string `json:"digest"`  // of the previous version, which the agent can go back to
+	ID      string `json:"id"`      // the digest's start
+	Version string `json:"version"` // OpenWatch's, when it is known
 }
 
 // Machine is how the host does.
@@ -86,6 +96,8 @@ type Operation struct {
 	Waiting  int          `json:"waiting"`
 	Matches  int          `json:"matches"`
 	OK       bool         `json:"ok"`
+	FromCopy bool         `json:"from_copy"` // it goes on from a failed rollback: no backup is made, and nobody plays
+	Lost     bool         `json:"lost"`      // going back failed too
 	Detail   string       `json:"detail,omitempty"`
 }
 
@@ -112,11 +124,14 @@ func (h *Hub) view(s *server, role wire.Role, now time.Time) View {
 	admin := role == wire.Admin
 	if op := st.Operation; op != nil && op.LimitSaved {
 		v.Limit = op.Limit // the server's own is 1 for as long as nobody may come in
+	} else if last := st.LastOperation; op == nil && last != nil && last.LimitSaved {
+		v.Limit = last.Limit // and after an operation that could not give it back yet
 	}
 	if s.op != nil {
 		o := operationView(s.op, admin)
-		o.Size = h.Images.Get(digest(s.op.NewImage)).Size
+		o.Size = h.Images.Get(s.Name, digest(s.op.NewImage)).Size
 		if st.Operation != nil && st.Operation.ID == s.op.ID && s.op.Phase != wire.Finished {
+			o.FromCopy = st.LastOperation.Broken()
 			v.Operation = o
 		} else if s.op.Phase == wire.Finished && admin {
 			v.Last = o
@@ -133,7 +148,22 @@ func (h *Hub) view(s *server, role wire.Role, now time.Time) View {
 	}
 	v.Backup = &Backup{Stored: st.Backup.Stored, Size: s.size}
 	if v.State == Live || v.State == Down {
-		v.Update = h.Images.Update(digest(st.Server.Image))
+		var bad []string
+		if s.op != nil {
+			bad = s.op.Bad
+		}
+		running := digest(st.Server.Image)
+		if last := st.LastOperation; last.Broken() {
+			running = digest(last.OldImage) // the accounts and the launchers are that version's
+			old := h.Images.Get(s.Name, running)
+			v.Broken = &Broken{Digest: running, ID: images.Short(running), Version: old.Version()}
+		}
+		if v.Update = h.Images.Update(s.Name, running); v.Update != nil {
+			v.Update.Failed = slices.Contains(bad, v.Update.Digest)
+			if v.Broken != nil && v.Update.Failed {
+				v.Broken.Failed, v.Update = v.Update.ID, nil // the same version again is no way out
+			}
+		}
 		v.NoUpdates = h.Images.Problem()
 	}
 	return v
@@ -169,12 +199,12 @@ func (h *Hub) release(s *server) string {
 	if r := s.Status.Server.Release; r != "" {
 		return r
 	}
-	return h.Images.Get(digest(s.Status.Server.Image)).Version()
+	return h.Images.Get(s.Name, digest(s.Status.Server.Image)).Version()
 }
 
 func operationView(op *store.Operation, admin bool) *Operation {
 	v := &Operation{ID: op.ID, Kind: op.Kind, Phase: op.Phase, Old: images.Short(op.OldImage), New: images.Short(op.NewImage), Began: op.Began, Ended: op.Ended,
-		Steps: op.Steps, Waiting: op.Waiting, Matches: op.Matches, OK: op.OK}
+		Steps: op.Steps, Waiting: op.Waiting, Matches: op.Matches, OK: op.OK, Lost: op.RollbackFailed}
 	for _, s := range op.Steps {
 		if s.Key == "hold" && op.Phase == wire.Draining {
 			end := s.At.Add(drain)
@@ -217,12 +247,12 @@ type Public struct {
 	Updated *time.Time `json:"updated"` // when the running version was put in; nil: it was never updated from here
 }
 
-// Public gives every server for the public page, or the one with that name.
+// Public gives every server that an admin put on the public page, or the one with that name.
 func (h *Hub) Public(name string) []Public {
 	now := time.Now()
 	list := []Public{}
 	for _, s := range h.List() {
-		if s.StatusAt.IsZero() || name != "" && s.Name != name {
+		if !s.Public || s.StatusAt.IsZero() || name != "" && s.Name != name {
 			continue
 		}
 		p := Public{Name: s.Label, Version: h.release(&s)}
@@ -245,13 +275,14 @@ type Token struct {
 	Connected bool       `json:"connected"`
 	Seen      *time.Time `json:"seen"`
 	Agent     string     `json:"agent"`
+	Public    bool       `json:"public"`
 }
 
 // Tokens lists every server with its token's age, also those that never connected.
 func (h *Hub) Tokens() []Token {
 	list := []Token{}
 	for _, s := range h.List() {
-		t := Token{Name: s.Name, Label: s.Label, Made: s.TokenMade, Connected: s.conn != nil, Agent: s.agent.Agent}
+		t := Token{Name: s.Name, Label: s.Label, Made: s.TokenMade, Connected: s.conn != nil, Agent: s.agent.Agent, Public: s.Public}
 		if !s.StatusAt.IsZero() {
 			t.Seen = &s.StatusAt
 		}

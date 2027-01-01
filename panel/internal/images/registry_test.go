@@ -5,8 +5,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -165,5 +167,33 @@ func TestRedirect(t *testing.T) {
 	plain, _ := http.NewRequest(http.MethodGet, "http://ghcr.io/x", nil)
 	if err := redirect(plain, []*http.Request{first}); err == nil {
 		t.Error("a redirect to http was followed")
+	}
+}
+
+func TestOlder(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{{"v1.0.8", "v1.0.10", true}, {"v1.0.10", "v1.0.8", false}, {"v1.0.8", "v1.0.8", false}, {"v0.9.9", "v1.0.0", true}, {"", "v1.0.0", false}, {"v1.0", "v1.0.1", false}} {
+		if older(tc.a, tc.b) != tc.want {
+			t.Errorf("%q, %q", tc.a, tc.b)
+		}
+	}
+}
+
+// Catches: a server that names made-up images, and so keeps another one's from being read or the registry busy.
+func TestMadeUpImages(t *testing.T) {
+	w := NewWatcher(nil, nil, slog.New(slog.DiscardHandler), func() {})
+	made := func(i int) string { return fmt.Sprintf("sha256:%064x", i) }
+	w.Get("honest", made(0))
+	for i := range 1000 {
+		w.Get("hostile", made(i+1))
+	}
+	w.Get("hostile", "sha256:../../x")
+	if list := w.wanted["hostile"]; len(list) != mostWanted || list[mostWanted-1] != made(1000) {
+		t.Error(list)
+	}
+	if !slices.Equal(w.wanted["honest"], []string{made(0)}) {
+		t.Error("the honest server's image was pushed out")
 	}
 }

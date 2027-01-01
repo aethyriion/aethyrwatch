@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS servers (
   status_at       timestamptz, -- null: the agent never connected
   accounts        integer
 );
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS public boolean NOT NULL DEFAULT false; -- on the public page
 
 CREATE TABLE IF NOT EXISTS sessions (
   id_hash  bytea PRIMARY KEY, -- SHA-256 of the cookie
@@ -64,7 +65,7 @@ CREATE TABLE IF NOT EXISTS audit (
   seq      bigint PRIMARY KEY,
   at       timestamptz NOT NULL,
   actor    text NOT NULL,
-  role     text NOT NULL CHECK (role IN ('admin', 'moderator', 'agent')),
+  role     text NOT NULL,
   server   text NOT NULL, -- empty: the panel itself
   action   text NOT NULL,
   text     text NOT NULL,
@@ -73,6 +74,9 @@ CREATE TABLE IF NOT EXISTS audit (
   request  bigint NOT NULL, -- the seq of the request that this is the result of, or 0
   mac      bytea NOT NULL   -- HMAC-SHA-256 of the row before's mac and this row
 );
+ALTER TABLE audit ADD COLUMN IF NOT EXISTS subject text NOT NULL DEFAULT ''; -- who the actor is to the sign-in service
+ALTER TABLE audit DROP CONSTRAINT IF EXISTS audit_role_check,
+  ADD CONSTRAINT audit_role_check CHECK (role IN ('admin', 'moderator', 'agent', 'visitor'));
 CREATE UNIQUE INDEX IF NOT EXISTS audit_result ON audit (request) WHERE request <> 0;
 
 CREATE OR REPLACE FUNCTION audit_is_append_only() RETURNS trigger LANGUAGE plpgsql AS $$

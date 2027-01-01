@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -17,8 +16,11 @@ import (
 	"github.com/aethyriion/aethyrwatch/panel/internal/wire"
 )
 
-// Agent is the role of entries that no staff member asked for.
-const Agent wire.Role = "agent"
+// The roles of entries that no staff member asked for.
+const (
+	Agent   wire.Role = "agent"
+	Visitor wire.Role = "visitor" // somebody who can sign in to Authentik, but not here
+)
 
 // The results of an entry.
 const (
@@ -33,6 +35,7 @@ type Entry struct {
 	Seq     int64     `json:"seq"`
 	At      time.Time `json:"at"`
 	Actor   string    `json:"actor"`
+	Subject string    `json:"subject,omitempty"` // who it is to the sign-in service: a name can change or be given to another person
 	Role    wire.Role `json:"role"`
 	Server  string    `json:"server"`
 	Action  string    `json:"action"`
@@ -75,7 +78,11 @@ func (a *Audit) Head() (int64, string) {
 
 func (a *Audit) sum(before []byte, e *Entry) []byte {
 	// JSON keeps the fields apart, whatever is in them.
-	raw, err := json.Marshal([]any{e.Seq, e.At.UTC().Format(time.RFC3339Nano), e.Actor, e.Role, e.Server, e.Action, e.Text, e.Detail, e.Result, e.Request})
+	fields := []any{e.Seq, e.At.UTC().Format(time.RFC3339Nano), e.Actor, e.Role, e.Server, e.Action, e.Text, e.Detail, e.Result, e.Request}
+	if e.Subject != "" { // one field more, so that entries from before there were subjects still fit
+		fields = append(fields, e.Subject)
+	}
+	raw, err := json.Marshal(fields)
 	if err != nil {
 		panic(err) // strings and numbers always marshal
 	}
@@ -85,21 +92,13 @@ func (a *Audit) sum(before []byte, e *Entry) []byte {
 	return h.Sum(nil)
 }
 
-// clean keeps what Postgres and JSON store without a change, so that the hash still fits when the row is read again.
-func clean(s string, limit int) string {
-	s = strings.ReplaceAll(strings.ToValidUTF8(s, "?"), "\x00", "?")
-	if r := []rune(s); len(r) > limit {
-		s = string(r[:limit]) + "…"
-	}
-	return s
-}
-
 // Add appends an entry and returns its number.
 func (a *Audit) Add(ctx context.Context, e Entry) (int64, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	e.At = time.Now().UTC().Truncate(time.Microsecond) // as exact as Postgres is
-	e.Actor, e.Text, e.Detail = clean(e.Actor, 100), clean(e.Text, 600), clean(e.Detail, 1200)
+	// Without what Postgres and JSON would change, so that the hash still fits when the row is read again.
+	e.Actor, e.Subject, e.Text, e.Detail = wire.Clip(e.Actor, 100), wire.Clip(e.Subject, 255), wire.Clip(e.Text, 600), wire.Clip(e.Detail, 1200)
 	var mac []byte
 	err := pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, lockAudit); err != nil {
@@ -115,9 +114,9 @@ func (a *Audit) Add(ctx context.Context, e Entry) (int64, error) {
 		}
 		e.Seq++
 		mac = a.sum(before, &e)
-		_, err = tx.Exec(ctx, `INSERT INTO audit (seq, at, actor, role, server, action, text, detail, result, request, mac)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-			e.Seq, e.At, e.Actor, e.Role, e.Server, e.Action, e.Text, e.Detail, e.Result, e.Request, mac)
+		_, err = tx.Exec(ctx, `INSERT INTO audit (seq, at, actor, subject, role, server, action, text, detail, result, request, mac)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+			e.Seq, e.At, e.Actor, e.Subject, e.Role, e.Server, e.Action, e.Text, e.Detail, e.Result, e.Request, mac)
 		return err
 	})
 	if err != nil {
@@ -132,7 +131,7 @@ func (a *Audit) Verify(ctx context.Context) (int64, error) {
 	a.mu.Lock()
 	last, head := a.last, a.mac
 	a.mu.Unlock()
-	rows, err := a.pool.Query(ctx, `SELECT seq, at, actor, role, server, action, text, detail, result, request, mac FROM audit WHERE seq <= $1 ORDER BY seq`, last)
+	rows, err := a.pool.Query(ctx, `SELECT seq, at, actor, subject, role, server, action, text, detail, result, request, mac FROM audit WHERE seq <= $1 ORDER BY seq`, last)
 	if err != nil {
 		return 0, err
 	}
@@ -142,7 +141,7 @@ func (a *Audit) Verify(ctx context.Context) (int64, error) {
 	for rows.Next() {
 		var e Entry
 		var mac []byte
-		if err := rows.Scan(&e.Seq, &e.At, &e.Actor, &e.Role, &e.Server, &e.Action, &e.Text, &e.Detail, &e.Result, &e.Request, &mac); err != nil {
+		if err := rows.Scan(&e.Seq, &e.At, &e.Actor, &e.Subject, &e.Role, &e.Server, &e.Action, &e.Text, &e.Detail, &e.Result, &e.Request, &mac); err != nil {
 			return n, err
 		}
 		n++
@@ -170,12 +169,12 @@ type Filter struct {
 
 // List gives entries, newest first. A request and its result are one entry.
 func (a *Audit) List(ctx context.Context, f Filter) ([]Entry, error) {
-	rows, err := a.pool.Query(ctx, `SELECT q.seq, q.at, q.actor, q.role, q.server, q.action,
+	rows, err := a.pool.Query(ctx, `SELECT q.seq, q.at, q.actor, q.subject, q.role, q.server, q.action,
 			coalesce(nullif(r.text, ''), q.text), coalesce(nullif(r.detail, ''), q.detail), coalesce(r.result, q.result), 0::bigint
 		FROM audit q LEFT JOIN audit r ON r.request = q.seq
 		WHERE q.request = 0 AND ($1 = 0 OR q.seq < $1)
 			AND ($2 = '' OR ($2 = 'agent') = (q.role = 'agent'))
-			AND ($3 = '' OR strpos(lower(concat_ws(' ', q.actor, q.server, q.text, r.text, q.detail, r.detail)), lower($3)) > 0)
+			AND ($3 = '' OR strpos(lower(concat_ws(' ', q.actor, q.subject, q.server, q.text, r.text, q.detail, r.detail)), lower($3)) > 0)
 		ORDER BY q.seq DESC LIMIT $4`, f.Before, f.Who, f.Text, f.Limit)
 	if err != nil {
 		return nil, err

@@ -187,6 +187,9 @@ var actions = map[string]action{
 		if err := idle(v); err != nil {
 			return nil, err
 		}
+		if b := v.Broken; b != nil && in.Digest == b.Digest {
+			return &call{action: "server.update", args: map[string]string{"digest": b.Digest}, text: "Started going back to " + b.ID}, nil
+		}
 		u := v.Update
 		switch {
 		case u == nil || in.Digest != u.Digest:

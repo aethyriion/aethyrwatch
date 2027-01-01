@@ -4,6 +4,8 @@ package images
 import (
 	"encoding/json"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -101,6 +103,7 @@ type Update struct {
 	Same    bool     `json:"same"`     // the same OpenWatch version: only our packaging changed
 	Skipped string   `json:"skipped"`  // the changes are listed from this version on, which is not the running one
 	Changes []Change `json:"changes"`
+	Failed  bool     `json:"failed"` // this server was updated to it before, and did not run after that
 
 	Launcher string `json:"launcher"`
 }
@@ -164,6 +167,24 @@ func launcher(o, n *Label) string {
 	}
 	return LauncherKeep
 }
+
+// older reports whether version a is lower than b. Both must look like "v1.0.8", else nobody can say.
+func older(a, b string) bool {
+	x, y := versionForm.FindStringSubmatch(a), versionForm.FindStringSubmatch(b)
+	if x == nil || y == nil {
+		return false
+	}
+	for i := 1; i <= 3; i++ {
+		m, _ := strconv.Atoi(x[i])
+		n, _ := strconv.Atoi(y[i])
+		if m != n {
+			return m < n
+		}
+	}
+	return false
+}
+
+var versionForm = regexp.MustCompile(`^v(\d{1,9})\.(\d{1,9})\.(\d{1,9})$`)
 
 // minor gives "v1.0" of "v1.0.8".
 func minor(version string) string {
