@@ -1,8 +1,8 @@
 # What a NEW machine starts with: public facts. A running server takes new versions from the panel and ignores this.
 release = {
   image         = "ghcr.io/aethyriion/aethyrwatch-server@sha256:ad92427f50b252f481bfe1a4a77a65528655336ebb99a10b460c5896eb23ba03" # v1.0.8, 0d6ce4e
-  agent_version = "0.3.0"
-  agent_sha256  = "72b01249b4aebf297976969b0134a2c1a6253fc0f3ed4fcde2d6b63a0729baee"
+  agent_version = "0.4.0"
+  agent_sha256  = "a1c37cc3fc9bd8da0ec5d637560e2c9aeaa234cc7aeda608cf5200d82dfedf97"
 }
 
 # Who may sign the images of the game server: the key of the images workflow, and a spare whose private half is kept offline.
