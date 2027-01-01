@@ -1,0 +1,146 @@
+#!/usr/bin/env -S python3 -I
+"""The OTF workspace that runs infra/servers. Usage: otf-workspace set [--vcs-provider ID] | check   [--url https://otf.aethyrwatch.gg]
+
+set:   makes the organization, the workspace and its settings, and asks for the variables that are not there yet. Without
+       --vcs-provider it leaves the connection to GitHub as it is. It changes no variable that exists.
+check: reads the settings back and knocks from outside, as GitHub would for a pull request. Run it after every change to OTF or
+       to Cloudflare's rules. cluster/otf/README.md says what it proves.
+
+OTF_TOKEN holds OTF's site token. It is read from the environment and never shown.
+"""
+import argparse
+import getpass
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+ORG, WORKSPACE = "aethyrwatch", "servers"
+REPOSITORY = "aethyriion/aethyrwatch"
+SETTINGS = {
+    "auto-apply": False,  # a person reads each plan
+    "execution-mode": "remote",
+    "speculative-enabled": False,  # no plans for pull requests
+    "terraform-version": "1.17.3",
+    "working-directory": "infra/servers",
+    "trigger-patterns": ["infra/servers/**"],
+}
+VARIABLES = [  # name, category, HCL, secret, what it is
+    ("VULTR_API_KEY", "env", False, True, "Vultr API key of the service user otf"),
+    ("CLOUDFLARE_API_TOKEN", "env", False, True, "Cloudflare token: DNS Write and Zone Read on the zone alone"),
+    ("zone_id", "terraform", False, False, "output zone_id of infra/bootstrap/cloud"),
+    ("r2_host", "terraform", False, False, "output r2_host of infra/bootstrap/cloud"),
+    ("backup_recipient", "terraform", False, False, "age public key for the game servers' backups (not the cluster's key)"),
+    ("panel_tokens", "terraform", True, True, 'Agent tokens from the panel, such as { chicago = "..." }'),
+    ("pack_access_key", "terraform", False, True, "R2 pack read token: Access Key ID"),
+    ("pack_secret_key", "terraform", False, True, "R2 pack read token: Secret Access Key"),
+    ("tester_cidrs", "terraform", True, False, 'who may reach the servers before they are public, such as ["203.0.113.7/32"]'),
+    ("registry_username", "terraform", False, False, "GitHub account that may only read our packages, while they are private"),
+    ("registry_token", "terraform", False, True, "its classic token with read:packages alone"),
+]
+OPTIONAL = {"tester_cidrs", "registry_username", "registry_token"}  # needed only until the repository is public
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
+def call(url, method="GET", body=None, headers=None):
+    request = urllib.request.Request(url, method=method, data=None if body is None else json.dumps(body).encode(),
+                                     headers={"User-Agent": "aethyrwatch-scripts", **(headers or {})})
+    try:
+        with OPENER.open(request, timeout=30) as answer:
+            return answer.status, answer.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def api(base, method, path, kind=None, attributes=None, missing_ok=False):
+    body = {"data": {"type": kind, "attributes": attributes}} if kind else None
+    status, raw = call(f"{base}/api/v2{path}", method, body, {"Authorization": f"Bearer {os.environ['OTF_TOKEN']}", "Content-Type": "application/vnd.api+json"})
+    if status == 404 and missing_ok:
+        return None
+    if status >= 300:
+        # The message may repeat what was sent, so only its beginning, and never for a variable.
+        sys.exit(f"{method} {path}: HTTP {status} {'' if '/vars' in path else raw[:300].decode(errors='replace')}")
+    return json.loads(raw)["data"] if raw else None
+
+
+def set_up(base, provider):
+    if not api(base, "GET", f"/organizations/{ORG}", missing_ok=True):
+        api(base, "POST", "/organizations", "organizations", {"name": ORG, "email": f"noreply@{ORG}.gg"})
+        print(f"made the organization {ORG}")
+    want = dict(SETTINGS)
+    if provider:
+        want["vcs-repo"] = {"identifier": REPOSITORY, "oauth-token-id": provider, "branch": "main"}
+    space = api(base, "GET", f"/organizations/{ORG}/workspaces/{WORKSPACE}", missing_ok=True)
+    if space:
+        api(base, "PATCH", f"/workspaces/{space['id']}", "workspaces", want)
+    else:
+        space = api(base, "POST", f"/organizations/{ORG}/workspaces", "workspaces", {"name": WORKSPACE, **want})
+    print(f"set the workspace {WORKSPACE}")
+    there = {v["attributes"]["key"] for v in api(base, "GET", f"/workspaces/{space['id']}/vars")}
+    for name, category, hcl, secret, what in VARIABLES:
+        if name in there:
+            continue
+        ask = f"{name}: {what}"
+        value = os.environ.get("AW_" + name.upper()) or (getpass.getpass(f"{ask} (not shown; empty: later): ") if secret else input(f"{ask} (empty: later): "))
+        if value.strip():
+            api(base, "POST", f"/workspaces/{space['id']}/vars", "vars", {"key": name, "value": value.strip(), "category": category, "hcl": hcl, "sensitive": secret, "description": what})
+            print(f"set the variable {name}")
+    if not provider and not space["attributes"].get("vcs-repo"):
+        print("Not connected to GitHub yet: make the GitHub App in OTF, then run this again with --vcs-provider.")
+
+
+def check(base):
+    bad = []
+    space = api(base, "GET", f"/organizations/{ORG}/workspaces/{WORKSPACE}")
+    now = space["attributes"]
+    bad += [f"{key} is {now.get(key)!r}, not {want!r}" for key, want in SETTINGS.items() if now.get(key) != want]
+    repo = now.get("vcs-repo") or {}
+    if repo.get("identifier") != REPOSITORY or repo.get("branch") != "main":
+        bad.append(f"the workspace follows {repo.get('identifier')!r}, branch {repo.get('branch')!r}, not {REPOSITORY}, main")
+    others = [w["attributes"]["name"] for w in api(base, "GET", f"/organizations/{ORG}/workspaces") if w["id"] != space["id"]]
+    if others:
+        bad.append(f"there are other workspaces, which this does not check: {', '.join(others)}")
+    there = {v["attributes"]["key"]: v["attributes"] for v in api(base, "GET", f"/workspaces/{space['id']}/vars")}
+    for name, _, _, secret, _ in VARIABLES:
+        if name not in there:
+            if name in OPTIONAL:
+                continue
+            bad.append(f"the variable {name} is missing")
+        elif secret and not there[name]["sensitive"]:
+            bad.append(f"the variable {name} is not marked sensitive")
+    # From outside, with no signature: nothing OTF would act on, whatever the answer.
+    for path in ("/webhooks/github-app", "/webhooks/vcs/x"):
+        for event in ("pull_request", "pull_request_target", "issue_comment"):
+            status, _ = call(base + path, "POST", {}, {"X-GitHub-Event": event, "Content-Type": "application/json"})
+            if status != 403:
+                bad.append(f"Cloudflare lets the event {event} through to {path}: HTTP {status}, not 403")
+    for path in ("/metrics", "//metrics", "/%6detrics", "/debug/pprof/"):
+        status, _ = call(base + path)
+        if status not in (403, 404):
+            bad.append(f"{path} answers from outside: HTTP {status}")
+    if bad:
+        sys.exit("\n".join(bad))
+    print("OTF plans pushes to main alone, and shows nothing but its own site.")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("command", choices=["set", "check"])
+    parser.add_argument("--vcs-provider")
+    parser.add_argument("--url", default="https://otf.aethyrwatch.gg")
+    args = parser.parse_args()
+    if not os.environ.get("OTF_TOKEN"):
+        sys.exit("OTF_TOKEN is not set: it is OTF_SITE_TOKEN in cluster/secrets/otf.otf-env.sops.yaml")
+    base = args.url.rstrip("/")
+    set_up(base, args.vcs_provider) if args.command == "set" else check(base)
+
+
+main()

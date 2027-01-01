@@ -1,0 +1,37 @@
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata: { name: cloudnative-pg, namespace: cnpg-system }
+spec: { interval: 24h, url: https://cloudnative-pg.github.io/charts }
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: cloudnative-pg, namespace: cnpg-system }
+spec:
+  interval: 24h
+  chart:
+    spec:
+      chart: cloudnative-pg
+      version: 0.30.0
+      sourceRef: { kind: HelmRepository, name: cloudnative-pg }
+  values:
+    image: { tag: "1.31.0@sha256:6ed63fb1eabc68487e1abdc5ca70973ccb8caced885f887a8953f0260ca9293e" }
+    resources: { requests: { cpu: 10m, memory: 64Mi }, limits: { memory: 200Mi } }
+---
+# Backups to R2.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: plugin-barman-cloud, namespace: cnpg-system }
+spec:
+  interval: 24h
+  dependsOn:
+    - { name: cloudnative-pg }
+    - { name: cert-manager, namespace: cert-manager }
+  chart:
+    spec:
+      chart: plugin-barman-cloud
+      version: 0.9.0
+      sourceRef: { kind: HelmRepository, name: cloudnative-pg }
+  values:
+    image: { tag: "v0.16.0@sha256:6404a416718bd7aad943c67a25a7bb20d0558b43edfeab0bf167f013ca435882" }
+    sidecarImage: { tag: "v0.16.0@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0" }
+    resources: { requests: { cpu: 5m, memory: 32Mi }, limits: { memory: 96Mi } }

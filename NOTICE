@@ -1,0 +1,23 @@
+AethyrWatch
+Copyright (C) 2026 AethyrWatch
+
+AethyrWatch runs OpenWatch game servers. Its own work is under the OpenWatch Snapshot License, Version 1.0
+(LicenseRef-OpenWatch-Snapshot-1.0), the text in LICENSE, because section 2(b) of that license asks it of add-ons. It is
+source-available and non-commercial, and it comes AS IS, WITHOUT WARRANTY OF ANY KIND.
+
+Our own work is everything in this repository but the two parts below: agent/, authentik-theme/, brand/, cluster/, image/,
+infra/, panel/, release/, scripts/, site/, .github/ and the files beside this one.
+
+OpenWatch
+    server/ is the work of the OpenWatch Team and contributors, unmodified:
+    Copyright (C) 2026 OpenWatch Team and contributors.
+    Its license, its notices and those of the work it contains are in server/LICENSE, server/NOTICE and server/LICENSES.
+    release/import.json says which version it is.
+
+Fonts
+    Unbounded, Manrope and Cascadia Mono are under the SIL Open Font License, Version 1.1, and stay under it. The text, with each
+    font's copyright notice, is beside the font files, in the files named OFL-*.txt.
+
+The programs we build also contain the work of others, under the licenses of each. Every image has those texts in /licenses.
+
+AethyrWatch is an independent community project. Blizzard Entertainment and the OpenWatch Team do not sponsor or endorse it.

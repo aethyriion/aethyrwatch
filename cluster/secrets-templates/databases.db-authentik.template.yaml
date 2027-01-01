@@ -1,0 +1,8 @@
+# The password of the database role authentik. authentik-env has the same one.
+apiVersion: v1
+kind: Secret
+metadata: { name: db-authentik, namespace: databases }
+type: kubernetes.io/basic-auth
+stringData:
+  username: authentik # public
+  password: <gen:db-authentik>

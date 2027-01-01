@@ -1,0 +1,169 @@
+#!/usr/bin/env -S python3 -I
+"""Checks the public page. Run it before every deploy; it must pass, or nothing goes out.
+
+check            everything, as for production: also refuses draft labels, values that are not filled in, and a Discord
+                 invite that does not lead to our own server (it asks Discord; without an answer it refuses too), and source
+                 code that a stranger cannot open
+check --preview  only lists the labels and values, and asks nobody
+"""
+import json
+import re
+import sys
+import urllib.error
+import urllib.request
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import urlsplit
+
+HERE = Path(__file__).resolve().parent
+PUBLIC = HERE / "public"
+TOKENS = HERE.parent / "brand/tokens.css"
+SITE = "https://aethyrwatch.gg"
+UNFINISHED = re.compile(r"to[ -]fill[ -]in|placeholder|\bdraft\b|not approved|lorem ipsum|\btodo\b|\.invalid\b|example\.(com|org|net)", re.I)
+LOADS = {"script": "src", "img": "src", "iframe": "src", "source": "src", "video": "src", "audio": "src", "embed": "src", "object": "data"}
+
+
+INVITE_API = "https://discord.com/api/v10/invites/"
+SERVER_NAME = "AethyrWatch"
+
+
+def invite_problem(url):
+    """What is wrong with the contact, or None. An invite that nobody holds, or that lapsed, can end up with somebody else."""
+    found = re.fullmatch(r"https://discord\.gg/([A-Za-z0-9-]{2,64})", url or "")
+    if not found:
+        return f"the contact is not a Discord invite: {url}"
+    request = urllib.request.Request(INVITE_API + found[1], headers={"User-Agent": "site-check/1.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as answer:
+            invite = json.load(answer)
+    except urllib.error.HTTPError as error:
+        return f"{url} leads nowhere" if error.code == 404 else f"Discord did not say where {url} leads (status {error.code})"
+    except (OSError, ValueError) as error:
+        return f"Discord did not say where {url} leads ({error})"
+    guild = invite.get("guild") if isinstance(invite, dict) else None
+    name = guild.get("name") if isinstance(guild, dict) else None
+    return None if name == SERVER_NAME else f"{url} leads to a server named {name!r}, not {SERVER_NAME!r}"
+
+
+def source_problem(url):
+    """What is wrong with the link to the source code, or None. The licence wants it open to everyone, without signing in."""
+    if not re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+", url or ""):
+        return f"the source link is not a GitHub repository: {url}"
+    request = urllib.request.Request(url, headers={"User-Agent": "site-check/1.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=10) as answer:
+            landed = answer.geturl()
+    except urllib.error.HTTPError as error:
+        return f"strangers cannot open the source code at {url} (status {error.code})"
+    except OSError as error:
+        return f"no answer from {url} ({error})"
+    return None if landed.rstrip("/") == url else f"{url} leads to {landed}"
+
+
+class Page(HTMLParser):
+    """Collects what a person sees or a browser uses. Comments are left out."""
+
+    def __init__(self):
+        super().__init__()
+        self.ids, self.loads, self.links, self.metas, self.inline, self.seen = set(), [], [], {}, [], []
+        self.contact = self.source = None
+        self.raw = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        self.raw = tag if tag in ("script", "style") else None
+        self.ids.add(attrs.get("id"))
+        self.seen += [v for name, v in attrs.items() if v and name != "class"]
+        self.inline += [f"<{tag} {name}>" for name in attrs if name == "style" or name.startswith("on")]
+        if tag in LOADS and attrs.get(LOADS[tag]):
+            self.loads.append(attrs[LOADS[tag]])
+        if tag == "link":
+            self.loads.append(attrs.get("href", ""))
+        if tag == "a":
+            self.links.append(attrs.get("href", ""))
+            if attrs.get("id") == "contact":
+                self.contact = attrs.get("href")
+            if attrs.get("id") == "source-link":
+                self.source = attrs.get("href")
+        if tag == "meta":
+            self.metas[attrs.get("name") or attrs.get("property")] = attrs.get("content", "")
+
+    def handle_data(self, data):
+        if self.raw and data.strip():
+            self.inline.append(f"<{self.raw}> with content")
+        self.seen.append(data)
+
+    def handle_endtag(self, tag):
+        self.raw = None
+
+
+def main():
+    if sys.argv[1:] not in ([], ["--preview"]):
+        sys.exit(__doc__)
+    errors, unfinished = [], []
+
+    def need_file(where, url):
+        if urlsplit(url).scheme or url.startswith("//"):
+            errors.append(f"{where}: loads from another host: {url}")
+        elif not (PUBLIC / url.lstrip("/")).is_file():
+            errors.append(f"{where}: no such file: {url}")
+
+    headers = (PUBLIC / "_headers").read_text()
+    policy = re.search(r"^/\*\n(?:  .*\n)*?  Content-Security-Policy: (.*)$", headers, re.M)
+    policy = {p.split()[0]: p.split()[1:] for p in policy[1].split(";") if p.split()} if policy else {}
+    if policy.get("default-src") != ["'none'"] or any("unsafe" in v or "*" in v for values in policy.values() for v in values):
+        errors.append("_headers: the content security policy is missing or weak")
+
+    for path in sorted(PUBLIC.glob("*.html")):
+        page = Page()
+        page.feed(path.read_text())
+        for item in page.inline:
+            errors.append(f"{path.name}: inline style or script, which the policy blocks: {item}")
+        for url in page.loads:
+            need_file(path.name, url)
+        for url in page.links:
+            if url.startswith("#") and url[1:] not in page.ids:
+                errors.append(f"{path.name}: link to a missing part: {url}")
+        if "noindex" not in page.metas.get("robots", ""):
+            errors.append(f"{path.name}: must say noindex")
+        for text in page.seen:
+            if UNFINISHED.search(text):
+                unfinished.append(f"{path.name}: {' '.join(text.split())}")
+        if path.name == "index.html":
+            if not sys.argv[1:]:
+                for problem in (invite_problem(page.contact), source_problem(page.source)):
+                    if problem:
+                        unfinished.append(f"{path.name}: {problem}")
+            status = urlsplit(page.metas.get("status-url", ""))
+            if policy.get("connect-src") != [f"{status.scheme}://{status.netloc}"] or status.scheme != "https":
+                errors.append("the origin of status-url (index.html) and connect-src (_headers) must be the same https address")
+            need_file(path.name, page.metas.get("og:image", "").removeprefix(SITE))
+            if "Not affiliated with Blizzard Entertainment or the OpenWatch Team." not in " ".join(page.seen):
+                errors.append("index.html: the disclaimer is missing")
+
+    css = (PUBLIC / "styles.css").read_text()
+    for url in re.findall(r"url\(\"?([^\")]+)", css):
+        need_file("styles.css", url)
+    if "@import" in css:
+        errors.append("styles.css: @import")
+    token = re.compile(r"(--aw-[\w-]+):\s*([^;]+);")
+    if TOKENS.is_file():
+        brand = dict(token.findall(TOKENS.read_text()))
+        for name, value in token.findall(css):
+            if brand.get(name) != value:
+                errors.append(f"styles.css: {name} is not the value in brand/tokens.css")
+    for path in PUBLIC.glob("*.js"):
+        if re.search(r"https?://", path.read_text()):
+            errors.append(f"{path.name}: has an address; addresses belong in index.html")
+
+    for line in errors:
+        print("ERROR", line, file=sys.stderr)
+    for line in unfinished:
+        print("NOT FINISHED", line, file=sys.stderr)
+    if errors or (unfinished and not sys.argv[1:]):
+        sys.exit("The page must not go to production.")
+    print("check: fine for a preview; Discord and GitHub were not asked" if sys.argv[1:] else "check: fine")
+
+
+if __name__ == "__main__":
+    main()

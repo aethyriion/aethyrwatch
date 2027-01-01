@@ -1,0 +1,3 @@
+# server/ has its own rules, and is upstream's.
+server/** linguist-vendored
+scripts/* text eol=lf

@@ -1,0 +1,41 @@
+[Unit]
+Description=AethyrWatch agent
+Wants=network-online.target aethyrwatch-setup.service
+After=network-online.target docker.service aethyrwatch-setup.service
+StartLimitIntervalSec=0
+
+[Service]
+# Setup may still be trying again; the agent then waits here.
+ExecStartPre=/usr/bin/test -s /srv/aethyrwatch/agent/image.env
+ExecStart=/usr/local/bin/aethyrwatch-agent --config /etc/aethyrwatch/agent.json
+Restart=always
+RestartSec=5
+# It is root because the docker socket is root anyway. The rest is closed to it as far as that goes.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=-/srv/aethyrwatch -/var/lib/aethyrwatch
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER
+Environment=HOME=/run/aethyrwatch DOCKER_CONFIG=/run/aethyrwatch
+RuntimeDirectory=aethyrwatch
+MemoryMax=512M
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

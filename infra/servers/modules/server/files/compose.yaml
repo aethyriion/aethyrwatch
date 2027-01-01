@@ -1,0 +1,35 @@
+# The agent starts this with the image it keeps on the volume, in /srv/aethyrwatch/agent/image.env.
+name: aethyrwatch
+services:
+  openwatch:
+    image: $${OPENWATCH_IMAGE:?the agent sets it}
+    container_name: openwatch
+    user: "65532:65532" # whatever the image says
+    network_mode: host
+    restart: unless-stopped
+    stop_grace_period: 45s # the server takes up to 30 s to end its matches
+    environment: # SOURCE_URL is in the image: the source of exactly that build
+      BIND: 0.0.0.0
+      PACK: /game-data/pack
+      OPENWATCH_CLIENT_PROFILE: /game-data/client_profile.json
+      MAX_RAM: "${max_ram}"
+      # Every move and shot of every player, about 40 MB a match, which the server never deletes. Suspicious aim is found without it.
+      OW174_INPUT_RECORD: "${record_inputs ? "on" : "off"}"
+    volumes:
+      - type: bind
+        source: /srv/aethyrwatch/config
+        target: /config
+        bind: { create_host_path: false } # no volume, no server: never start with an empty account list
+      - type: bind
+        source: "/var/lib/aethyrwatch/packs/$${OPENWATCH_PACK:?the agent sets it}"
+        target: /game-data
+        read_only: true
+        bind: { create_host_path: false }
+    read_only: true
+    tmpfs: ["/tmp:size=256m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: ${max_ram + 2}g
+    memswap_limit: ${max_ram + 2}g
+    pids_limit: 4096
+    ulimits: { nofile: 65536 }

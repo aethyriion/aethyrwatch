@@ -1,0 +1,107 @@
+# Publishes the server's image from main: ghcr.io/<owner>/aethyrwatch-server. The panel looks at the tag "current" and shows
+# "Update ready"; nothing is installed until an admin clicks it (agent/PROTOCOL.md).
+name: images
+on:
+  push:
+    branches: [main]
+    paths: [server/**, image/**, release/**, .github/workflows/images.yml]
+
+permissions: {}
+
+concurrency: # one after the other, so that an older commit never takes the tag back
+  group: images
+  cancel-in-progress: false
+
+jobs:
+  server:
+    name: OpenWatch server
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # to push the image
+    outputs:
+      image: ${{ steps.facts.outputs.name }}@${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/guard --all && scripts/release check
+      - name: What the image is
+        id: facts
+        run: |
+          {
+            echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/aethyrwatch-server"
+            echo "version=$(jq -r .version release/import.json)"
+            echo "tree=$(jq -r .tree release/import.json)"
+            echo "label=$(scripts/release label)"
+          } >>"$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: build
+        with:
+          context: server
+          file: image/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false # one manifest and no index: the panel and the agent read the label from it
+          no-cache: true
+          tags: ${{ steps.facts.outputs.name }}:${{ steps.facts.outputs.version }}-${{ github.sha }}
+          build-args: |
+            OW_COMMIT=${{ steps.facts.outputs.tree }}
+            OW_RELEASE=${{ steps.facts.outputs.version }}
+            SOURCE_URL=${{ github.server_url }}/${{ github.repository }}/tree/${{ github.sha }}/server
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=LicenseRef-OpenWatch-Snapshot-1.0
+            gg.aethyrwatch.release=${{ steps.facts.outputs.label }}
+
+  # The agents install only what this signs. It is a job of its own, so that nothing of the build is near the key. The signature is
+  # a plain Ed25519 one, and no public log hears of it. agent/internal/host/signature.go reads it.
+  sign:
+    name: Signature, and the tag the panel looks at
+    needs: server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # When the repository is public: environment: images. See infra/bootstrap/README.md, "Going public".
+    permissions:
+      packages: write # to push the signature and to move the tag
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Sign
+        id: sign
+        run: |
+          umask 077
+          printf 'aethyrwatch image v1\n%s\n' "$IMAGE" >"$RUNNER_TEMP/signed"
+          printf '%s\n' "$KEY" >"$RUNNER_TEMP/key"
+          openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/key" -in "$RUNNER_TEMP/signed" -out "$RUNNER_TEMP/signature"
+          rm "$RUNNER_TEMP/key"
+          echo "signature=$(base64 --wrap=0 "$RUNNER_TEMP/signature")" >>"$GITHUB_OUTPUT"
+        env:
+          IMAGE: ${{ needs.server.outputs.image }}
+          KEY: ${{ secrets.IMAGE_SIGNING_KEY }}
+      - name: Publish the signature, then offer the image
+        run: |
+          name=${IMAGE%@*}
+          printf 'FROM scratch\nLABEL gg.aethyrwatch.signature="%s"\n' "$SIGNATURE" |
+            docker buildx build --provenance=false --platform linux/amd64 --push --tag "$name:sig-${IMAGE#*@sha256:}" --label "org.opencontainers.image.source=$SOURCE" -
+          # The same manifest under one more name: its digest stays what was signed.
+          docker buildx imagetools create --prefer-index=false --tag "$name:current" "$IMAGE"
+          test "$(docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$name:current")" = "${IMAGE#*@}"
+          echo "\`$IMAGE\`" >>"$GITHUB_STEP_SUMMARY"
+        env:
+          IMAGE: ${{ needs.server.outputs.image }}
+          SIGNATURE: ${{ steps.sign.outputs.signature }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}

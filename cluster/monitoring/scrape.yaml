@@ -1,0 +1,34 @@
+global: { scrape_interval: 30s }
+scrape_configs:
+  # The game servers, through the panel: they have no route to here (agent/PROTOCOL.md, "Metrics").
+  - job_name: panel
+    honor_labels: true
+    static_configs: [{ targets: ["panel.panel.svc.cluster.local:9090"] }]
+  - job_name: otf
+    static_configs: [{ targets: ["otf.otf.svc.cluster.local:8080"] }]
+  - job_name: postgres
+    kubernetes_sd_configs: [{ role: pod, namespaces: { names: [databases] } }]
+    relabel_configs:
+      - { source_labels: [__meta_kubernetes_pod_container_port_name], regex: metrics, action: keep }
+      - { source_labels: [__meta_kubernetes_pod_label_cnpg_io_cluster], regex: pg, action: keep }
+  - job_name: cloudflared
+    kubernetes_sd_configs: [{ role: pod, namespaces: { names: [cloudflared] } }]
+  - job_name: victoria-metrics
+    static_configs: [{ targets: ["localhost:8428"] }]
+  # Memory, CPU and volumes of every pod, from the kubelet itself: through the API server it would take a right that can also run
+  # commands in pods. The kubelet signs its own certificate, so it cannot be checked; the way there does not leave the node.
+  - job_name: kubelet
+    scheme: https
+    bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+    tls_config: { insecure_skip_verify: true }
+    kubernetes_sd_configs: [{ role: node }]
+    metric_relabel_configs:
+      - { source_labels: [__name__], regex: "kubelet_volume_stats_(available|capacity)_bytes|kubelet_running_pods", action: keep }
+  - job_name: cadvisor
+    metrics_path: /metrics/cadvisor
+    scheme: https
+    bearer_token_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+    tls_config: { insecure_skip_verify: true }
+    kubernetes_sd_configs: [{ role: node }]
+    metric_relabel_configs:
+      - { source_labels: [__name__], regex: "container_(cpu_usage_seconds_total|memory_working_set_bytes|oom_events_total|spec_memory_limit_bytes)|machine_memory_bytes", action: keep }

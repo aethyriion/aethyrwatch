@@ -1,0 +1,6 @@
+# admins may do everything; moderators moderate players in the panel and see nothing else. People are added in Authentik.
+version: 1
+metadata: { name: aethyrwatch-groups }
+entries:
+  - { model: authentik_core.group, identifiers: { name: admins } }
+  - { model: authentik_core.group, identifiers: { name: moderators } }

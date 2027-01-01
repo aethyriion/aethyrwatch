@@ -1,0 +1,94 @@
+# Who can reach a game server, and what a machine is given. Nothing real is asked: scripts/validate runs it.
+mock_provider "vultr" {}
+mock_provider "cloudflare" {}
+
+variables {
+  name             = "chicago"
+  region           = "ord"
+  plan             = "vx1-c-8c-16g"
+  host             = "chi"
+  state_size       = 20
+  max_ram          = 12
+  generation       = 1
+  matches_per_core = 1.5
+  record_inputs    = false
+  domain           = "example.org"
+  zone_id          = "0123456789abcdef0123456789abcdef"
+  panel_token      = "0123456789abcdef0123456789abcdef"
+  backup_recipient = "age1example"
+  r2_host          = "r2.example.org"
+  pack_access_key  = "key"
+  pack_secret_key  = "secret"
+  image_keys       = ["AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="]
+  registry_login   = { username = "", token = "" }
+  allowed_cidrs    = []
+  release = {
+    image         = "ghcr.io/example/aethyrwatch-server@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    agent_version = "0.1.0"
+    agent_sha256  = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+}
+
+run "closed" {
+  module { source = "./modules/server" }
+  command = plan
+  assert {
+    condition     = length(vultr_firewall_rule.game) == 0 && vultr_firewall_rule.closed.subnet == "192.0.2.1" && vultr_firewall_rule.closed.subnet_size == 32
+    error_message = "With no address allowed, the group must have its one rule that fits nobody, and no other."
+  }
+  assert {
+    condition     = !contains(keys(local.files), "/etc/aethyrwatch/docker/config.json") && local.agent_image == "ghcr.io/example/aethyrwatch-agent"
+    error_message = "A machine got a sign-in to the registry that does not exist."
+  }
+}
+
+run "testers" {
+  module { source = "./modules/server" }
+  command = plan
+  variables {
+    allowed_cidrs  = ["203.0.113.7/32", "198.51.100.0/24"]
+    registry_login = { username = "reader", token = "token" }
+  }
+  assert {
+    condition     = length(vultr_firewall_rule.game) == 14 && alltrue([for r in vultr_firewall_rule.game : r.subnet_size >= 24])
+    error_message = "Each of the 7 ports must be open to the 2 sources alone."
+  }
+  assert {
+    condition     = nonsensitive(jsondecode(local.files["/etc/aethyrwatch/docker/config.json"].content).auths["ghcr.io"].auth) == base64encode("reader:token")
+    error_message = "The sign-in to the registry is wrong."
+  }
+}
+
+run "public" {
+  module { source = "./modules/server" }
+  command = plan
+  variables {
+    allowed_cidrs = ["0.0.0.0/0"]
+  }
+  assert {
+    condition     = length(vultr_firewall_rule.game) == 7 && alltrue([for r in vultr_firewall_rule.game : r.subnet == "0.0.0.0" && r.subnet_size == 0])
+    error_message = "All 7 ports must be open to everybody."
+  }
+}
+
+# The root, with the values OTF gives it.
+run "the_root" {
+  command = plan
+  variables {
+    panel_tokens     = { chicago = "0123456789abcdef0123456789abcdef" }
+    r2_host          = "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"
+    backup_recipient = "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+    tester_cidrs     = ["203.0.113.7/32"]
+  }
+}
+
+run "wrong_addresses" {
+  command = plan
+  variables {
+    panel_tokens     = { chicago = "0123456789abcdef0123456789abcdef" }
+    r2_host          = "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"
+    backup_recipient = "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+    tester_cidrs     = ["0.0.0.0/0"]
+  }
+  expect_failures = [var.tester_cidrs]
+}

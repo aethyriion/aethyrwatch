@@ -1,0 +1,73 @@
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: authentik
+spec:
+  dependsOn: [{ name: databases }]
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  path: ./cluster/authentik
+  sourceRef: { kind: GitRepository, name: flux-system }
+  prune: true
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: otf
+spec:
+  dependsOn: [{ name: databases }]
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  path: ./cluster/otf
+  sourceRef: { kind: GitRepository, name: flux-system }
+  prune: true
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: panel
+spec:
+  dependsOn: [{ name: databases }]
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  path: ./cluster/panel
+  sourceRef: { kind: GitRepository, name: flux-system }
+  prune: true
+  wait: true
+  postBuild: # R2_HOST
+    substituteFrom: [{ kind: ConfigMap, name: settings }]
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: monitoring
+spec:
+  dependsOn: [{ name: secrets }]
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  path: ./cluster/monitoring
+  sourceRef: { kind: GitRepository, name: flux-system }
+  prune: true
+  wait: true
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: cloudflared
+spec:
+  dependsOn: [{ name: secrets }]
+  interval: 1h
+  retryInterval: 2m
+  timeout: 15m
+  path: ./cluster/cloudflared
+  sourceRef: { kind: GitRepository, name: flux-system }
+  prune: true
+  wait: true
+  postBuild: # TUNNEL_ID
+    substituteFrom: [{ kind: ConfigMap, name: settings }]

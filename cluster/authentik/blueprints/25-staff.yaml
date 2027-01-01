@@ -1,0 +1,87 @@
+# How staff come and go. People in admins add and remove others without being superusers: they may make users, change those that an
+# admin made, and put people into our two groups. They cannot touch akadmin, a group that makes superusers, a role or a flow, and
+# nobody can raise themselves. A new person never gets a password from anybody: they get a link that works once, and choose
+# their second factor and their password themselves. cluster/README.md, "Sign-in".
+version: 1
+metadata: { name: aethyrwatch-staff }
+entries:
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs: { identifiers: { name: aethyrwatch-groups }, required: true }
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs: { identifiers: { name: aethyrwatch-mfa }, required: true }
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs: { identifiers: { name: Default - Brand }, required: true }
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs: { identifiers: { name: Default - Password change flow }, required: true }
+
+  - model: authentik_rbac.role
+    id: manage
+    identifiers: { name: aethyrwatch-manage-staff }
+    attrs:
+      permissions:
+        - authentik_rbac.access_admin_interface
+        - authentik_core.view_user
+        - authentik_core.view_group
+        - authentik_core.add_user
+        # To see that a person has set up a second factor. The pages show its name and never its secret.
+        - authentik_stages_authenticator_totp.view_totpdevice
+        - authentik_stages_authenticator_webauthn.view_webauthndevice
+  # What the role gets on each user that one of its people makes, and on no other user.
+  - model: authentik_rbac.initialpermissions
+    identifiers: { name: aethyrwatch-manage-staff }
+    attrs:
+      role: !KeyOf manage
+      permissions:
+        - !Find [auth.permission, [codename, change_user], [content_type__app_label, authentik_core]]
+        - !Find [auth.permission, [codename, delete_user], [content_type__app_label, authentik_core]]
+        - !Find [auth.permission, [codename, reset_user_password], [content_type__app_label, authentik_core]]
+  - model: authentik_core.group
+    identifiers: { name: admins }
+    attrs: { roles: [!KeyOf manage] }
+    permissions:
+      - { permission: authentik_core.add_user_to_group, role: !KeyOf manage }
+      - { permission: authentik_core.remove_user_from_group, role: !KeyOf manage }
+  - model: authentik_core.group
+    identifiers: { name: moderators }
+    permissions:
+      - { permission: authentik_core.add_user_to_group, role: !KeyOf manage }
+      - { permission: authentik_core.remove_user_from_group, role: !KeyOf manage }
+
+  # The link: "Create recovery link" on a user's page. The sign-in page does not offer this flow.
+  - model: authentik_flows.flow
+    id: welcome
+    identifiers: { slug: aethyrwatch-welcome }
+    attrs:
+      name: Set up a staff account
+      title: Set up your account
+      designation: recovery
+      authentication: none
+      layout: stacked
+      denied_action: message
+  # A link that was used has lost its person, and so has the flow's address without a link: both end here.
+  - model: authentik_stages_deny.denystage
+    id: no-link
+    identifiers: { name: aethyrwatch-welcome-no-link }
+    attrs: { deny_message: This link was used already or is too old. Ask an admin for a new one. }
+  - model: authentik_policies_expression.expressionpolicy
+    id: is-no-link
+    identifiers: { name: aethyrwatch-welcome-no-link }
+    attrs: { expression: 'return not request.context.get("is_restored", False)' }
+  - model: authentik_flows.flowstagebinding
+    id: no-link-binding
+    identifiers: { order: 0, target: !KeyOf welcome, stage: !KeyOf no-link }
+    attrs: { evaluate_on_plan: false, re_evaluate_policies: true }
+  - model: authentik_policies.policybinding
+    identifiers: { order: 0, target: !KeyOf no-link-binding, policy: !KeyOf is-no-link }
+  # Then the second factor: who has one must show it, and who has none sets it up. So a link alone never takes over an account.
+  - model: authentik_flows.flowstagebinding
+    identifiers: { order: 10, target: !KeyOf welcome, stage: !Find [authentik_stages_authenticator_validate.authenticatorvalidatestage, [name, default-authentication-mfa-validation]] }
+  - model: authentik_flows.flowstagebinding
+    identifiers: { order: 20, target: !KeyOf welcome, stage: !Find [authentik_stages_prompt.promptstage, [name, default-password-change-prompt]] }
+  - model: authentik_flows.flowstagebinding
+    identifiers: { order: 30, target: !KeyOf welcome, stage: !Find [authentik_stages_user_write.userwritestage, [name, default-password-change-write]] }
+  - model: authentik_flows.flowstagebinding
+    identifiers: { order: 40, target: !KeyOf welcome, stage: !Find [authentik_stages_user_login.userloginstage, [name, default-authentication-login]] }
+  - model: authentik_brands.brand
+    identifiers: { domain: authentik-default }
+    attrs: { flow_recovery: !KeyOf welcome }

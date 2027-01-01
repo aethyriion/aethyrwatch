@@ -1,0 +1,58 @@
+#!/usr/bin/env -S python3 -I
+"""Lists what Vultr bills and nothing uses. Usage: scripts/vultr-orphans. It only reads: deleting is for a person.
+
+Run it after a server was replaced or removed. Deleting a VX1 instance never deletes its boot disk; infra/servers does that as a
+step of its own, and this shows whether it worked. VULTR_API_KEY holds a key that may read instances and block storage.
+"""
+import json
+import os
+import sys
+import urllib.parse
+import urllib.request
+
+URL = "https://api.vultr.com/v2"
+
+
+def every(what):
+    found, cursor = [], ""
+    while True:
+        query = urllib.parse.urlencode({"per_page": 100, **({"cursor": cursor} if cursor else {})})
+        request = urllib.request.Request(f"{URL}/{what}?{query}", headers={"Authorization": f"Bearer {os.environ['VULTR_API_KEY']}", "User-Agent": "aethyrwatch-scripts"})
+        with urllib.request.urlopen(request, timeout=30) as answer:
+            page = json.load(answer)
+        found += page[what]
+        cursor = page["meta"]["links"]["next"]
+        if not cursor:
+            return found
+
+
+def judge(blocks, instances):
+    """(block, verdict) of each block that hangs on no instance there is."""
+    there = {i["id"] for i in instances}
+    out = []
+    for b in blocks:
+        if b.get("attached_to_instance") in there:
+            continue
+        if b["label"].endswith("-state"):
+            verdict = "KEEP: a game server's accounts. Never delete it unless that server is gone for good and its backup was tried"
+        elif b["label"].startswith("pvc-"):
+            verdict = "KEEP: a volume of the cluster. Compare with: kubectl get pv"
+        elif b.get("bootable") or "Bootable Storage Disk" in b["label"] or b["label"].endswith("-boot"):
+            verdict = "orphaned boot disk: delete it, unless a plan is running in OTF right now"
+        else:
+            verdict = "unknown: look at it before you do anything"
+        out.append((b, verdict))
+    return out
+
+
+def main():
+    if not os.environ.get("VULTR_API_KEY"):
+        sys.exit("VULTR_API_KEY is not set")
+    loose = judge(every("blocks"), every("instances"))
+    for b, verdict in loose:
+        print(f"{b['id']}  {b['label'] or '(no label)'}  {b['region']}  {b['size_gb']} GB  ${b['cost']}/mo\n    {verdict}")
+    print(f"{len(loose)} volumes hang on no instance.")
+
+
+if __name__ == "__main__":
+    main()

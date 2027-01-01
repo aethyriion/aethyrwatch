@@ -1,0 +1,70 @@
+#!/usr/bin/env -S python3 -I
+"""What an image of this commit is and needs. Usage: release check | release pack | release label
+
+check: server/ is exactly the recorded import, and has all the agent relies on
+pack:  the published data pack (release/pack.json) fits server/
+label: the JSON for the image label gg.aethyrwatch.release, which the agent and the panel read (agent/PROTOCOL.md)
+"""
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+sys.dont_write_bytecode = True
+import facts  # noqa: E402
+
+
+def git(*args, **kw):
+    return subprocess.run(["git", "-C", str(ROOT), *args], check=True, stdout=subprocess.PIPE, text=True, **kw).stdout.strip()
+
+
+def check(record, now):
+    bad = []
+    if (tree := git("rev-parse", "HEAD:server")) != record["tree"]:
+        bad.append(f"server/ is tree {tree}, not the import's {record['tree']}. It is upstream's: change it only with scripts/import-openwatch")
+    # The bytes on the disk, which is what an image is built from: each file as it is in the commit, or as a checkout writes it
+    # where upstream's .gitattributes asks for other line endings.
+    blobs = [(line.split("\t", 1)[1], line.split()[2]) for line in git("ls-tree", "-r", "-z", "HEAD", "server").split("\0") if line]
+    there = [(name, blob) for name, blob in blobs if (ROOT / name).is_file()]
+    hashes = git("hash-object", "--no-filters", "--stdin-paths", input="".join(f"{name}\n" for name, _ in there)).split()
+    differ = [name for (name, blob), now_ in zip(there, hashes, strict=True) if blob != now_
+              and subprocess.run(["git", "-C", str(ROOT), "cat-file", "--filters", f"HEAD:{name}"], check=True, stdout=subprocess.PIPE).stdout != (ROOT / name).read_bytes()]
+    differ += sorted({name for name, _ in blobs} - {name for name, _ in there}) + git("ls-files", "--others", "--exclude-standard", "--", "server").splitlines()
+    if differ:
+        bad.append(f"{len(differ)} files in server/ are not as committed: {', '.join(differ[:10])}")
+    bad += [f"the admin act {name!r} is not in the server: change agent/internal/policy" for name, v in now["acts"].items() if v == "gone"]
+    bad += [f"the server does not read the switch {name}" for name, v in now["switches"].items() if v is False]
+    bad += [f"the server has no text {text!r}, which the agent looks for" for text, v in now["texts"].items() if v is False]
+    return bad
+
+
+def main():
+    record = json.loads((ROOT / "release/import.json").read_text())
+    pack = json.loads((ROOT / "release/pack.json").read_text())
+    now = facts.read(ROOT / "server")
+    command = sys.argv[1:]
+    if command == ["check"]:
+        bad = check(record, now)
+        if bad:
+            sys.exit("\n".join(bad))
+        print(f"server/ is OpenWatch {record['version']}, unmodified")
+    elif command == ["pack"]:
+        if why := facts.pack_misfit(now["pack"], pack):
+            sys.exit(f"The data pack does not fit OpenWatch {record['version']}: {why}.\n"
+                     "On your PC with the game, on this branch: scripts/pack-publish --game <path of the game's .exe>")
+        print(f"the data pack {pack['sha256'][:12]} fits OpenWatch {record['version']}")
+    elif command == ["label"]:
+        problem = facts.pack_misfit(now["pack"], pack)
+        print(json.dumps({
+            "schema": 1, "version": record["version"], "from": record["from"]["version"],
+            "commit": record["tree"],  # what was imported, by the hash of its tree; the sign-in port shows the same
+            "changes": [c for c in record["changes"] if c["result"] != "same"],
+            "sign_in": now["sign_in"], "pack": {"sha256": None if problem else pack["sha256"], "ready": not problem, "problem": problem, "needs": now["pack"]},
+        }, separators=(",", ":")))
+    else:
+        sys.exit(__doc__)
+
+
+main()

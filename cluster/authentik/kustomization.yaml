@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: authentik
+components: [../components/default-deny]
+resources: [authentik.yaml, networkpolicy.yaml]
+configMapGenerator:
+  - name: aethyrwatch-blueprints
+    files: [blueprints/10-groups.yaml, blueprints/20-mfa.yaml, blueprints/25-staff.yaml, blueprints/30-oidc.yaml, ../../authentik-theme/blueprints/40-theme.yaml]
+    options: { disableNameSuffixHash: true } # Authentik applies them again when they change
+  # The files that the theme's CSS names. Kustomize wants --load-restrictor LoadRestrictionsNone for them; Flux allows them anyway.
+  - name: aethyrwatch-theme
+    files:
+      - ../../authentik-theme/assets/backdrop-phone.svg
+      - ../../authentik-theme/assets/backdrop.svg
+      - ../../authentik-theme/assets/cascadia-mono.woff2
+      - ../../authentik-theme/assets/favicon.svg
+      - ../../authentik-theme/assets/lockup.svg
+      - ../../authentik-theme/assets/manrope.woff2
+      - ../../authentik-theme/assets/unbounded-600.woff2
+    options: { disableNameSuffixHash: true }

@@ -1,0 +1,11 @@
+# What a NEW machine starts with. Copy to release.auto.tfvars, fill in and commit: these are public facts. A running server takes
+# new versions from the panel and ignores this.
+release = {
+  image         = "ghcr.io/aethyriion/aethyrwatch-server@sha256:<digest: the summary of the images workflow>"
+  agent_version = "0.1.0" # the tag agent-v0.1.0
+  agent_sha256  = "<the summary of the agent-release workflow>"
+}
+
+# Who may sign the images of the game server: the key of the images workflow, and a spare whose private half is kept offline.
+# A running machine keeps the keys it was made with.
+image_keys = ["<public key>", "<public key of the spare>"]

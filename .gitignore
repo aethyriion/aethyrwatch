@@ -1,0 +1,26 @@
+# Game data, programs and secrets never belong here: scripts/guard refuses them too.
+/packs/
+client_profile*.json
+*.exe
+*.dll
+*.tar
+*.zip
+.env
+kubeconfig*
+*.agekey
+*.pat
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+!release.auto.tfvars
+backend.hcl
+
+# Build results and caches
+/agent/aethyrwatch-agent
+__pycache__/
+node_modules/
+.DS_Store

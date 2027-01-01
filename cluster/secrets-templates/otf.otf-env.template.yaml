@@ -1,0 +1,11 @@
+# OTF keeps the variables of its workspace, the Vultr and Cloudflare keys too, in its database as plain text. So the database's
+# copies are encrypted, and their bucket has a key of its own.
+apiVersion: v1
+kind: Secret
+metadata: { name: otf-env, namespace: otf }
+stringData:
+  OTF_SECRET: <hex:otf-secret> # 16 bytes. It signs OTF's sessions and links. The workspace's variables are NOT encrypted with it
+  OTF_SITE_TOKEN: <gen:otf-site-token> # the site admin's API token, for scripts/otf-workspace and for emergencies
+  PGPASSWORD: <gen:db-otf>
+  OTF_OIDC_CLIENT_SECRET: <gen:oidc-otf>
+  OTF_SITE_ADMINS: <input:otf-admins|Authentik user names that may use OTF, with commas between them>

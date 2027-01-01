@@ -1,0 +1,46 @@
+#!/usr/bin/env -S python3 -I
+"""Refuses game data, private keys and secrets. Usage: guard --staged (the pre-commit hook) | guard --all (every tracked file, CI).
+
+Install the hook once per clone: git config core.hooksPath scripts/hooks
+"""
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+import guard  # noqa: E402
+
+
+def git(*args, **kw):
+    return subprocess.run(["git", "-C", str(ROOT), *args], check=True, stdout=subprocess.PIPE, **kw).stdout
+
+
+def main():
+    if sys.argv[1:] == ["--staged"]:
+        names = git("diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z")
+    elif sys.argv[1:] == ["--all"]:
+        names = git("ls-files", "-z")
+    else:
+        sys.exit(__doc__)
+    names = [n.decode(errors="surrogateescape") for n in names.split(b"\0") if n]
+    # The content of the index, not of the working tree: that is what a commit takes.
+    wanted = "".join(f":{n}\n" for n in names).encode(errors="surrogateescape")
+    raw, at, bad = git("cat-file", "--batch", input=wanted), 0, 0
+    for name in names:
+        end = raw.index(b"\n", at)
+        head = raw[at:end].split()
+        if head[-1] == b"missing":
+            sys.exit(f"{name}: git cannot read it")
+        size = int(head[2])
+        content, at = raw[end + 1:end + 1 + size], end + 2 + size
+        for problem in guard.problems(name, content):
+            print(f"REFUSED {name}: {problem}", file=sys.stderr)
+            bad += 1
+    if bad:
+        sys.exit(1)
+    print(f"guard: {len(names)} files, nothing refused")
+
+
+main()

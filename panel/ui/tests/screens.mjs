@@ -1,0 +1,396 @@
+// Opens every screen of the development panel in a headless browser, at a desktop's and a phone's size. It uses the main flows,
+// takes a picture of each screen, and fails on a script error, on a refusal of the content policy and on common faults of access.
+//
+//   ./dev.sh                                         in one terminal
+//   node ui/tests/screens.mjs /tmp/panel-screens     in another; CHROMIUM names the browser
+import { mkdirSync } from 'node:fs';
+import { chromium } from 'playwright-core';
+
+const panel = 'http://127.0.0.1:8080';
+const out = process.argv[2] ?? '/tmp/panel-screens';
+mkdirSync(out, { recursive: true });
+const problems = [];
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? 'chromium', headless: true });
+const wait = (ms) => new Promise((done) => setTimeout(done, ms));
+
+async function scene(name) {
+	const res = await fetch(`http://127.0.0.1:8081/scene/${name}`, { method: 'POST' });
+	if (!res.ok) throw new Error(`scene ${name}: ${await res.text()}`);
+	await wait(2500);
+}
+
+async function signIn(who, width, height) {
+	const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce', permissions: ['clipboard-write'] });
+	const page = await context.newPage();
+	const where = `${who} ${width}`;
+	page.on('console', (m) => m.type() === 'error' && !/WebSocket connection|401|409|400/.test(m.text()) && !m.location().url.includes(':8081') && problems.push(`${where}: ${m.text()}`));
+	page.on('pageerror', (e) => problems.push(`${where}: ${e}`));
+	await page.goto(panel);
+	await page.getByRole('link', { name: who }).click();
+	await page.getByRole('heading', { level: 1 }).waitFor();
+	return page;
+}
+
+// audit looks for what a person with a keyboard, a screen reader or weak sight would trip over.
+function audit() {
+	const found = [];
+	const seen = (el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && !el.closest('.sr, .skip, [aria-hidden=true]');
+	const top = document.querySelector('dialog[open]') ?? document.body;
+	const rgb = (text) => {
+		const n = text.match(/[\d.]+/g).map(Number);
+		return [n[0], n[1], n[2], n[3] ?? 1];
+	};
+	const over = (a, b) => [0, 1, 2].map((i) => a[i] * a[3] + b[i] * (1 - a[3]));
+	const light = (c) => {
+		const [r, g, b] = c.map((v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+		return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+	};
+	for (const el of top.querySelectorAll('*')) {
+		if (!seen(el)) continue;
+		const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+		if (own) {
+			const layers = [];
+			for (let e = el; e; e = e.parentElement) layers.unshift(rgb(getComputedStyle(e).backgroundColor));
+			// The brightest that the glow behind the page gets.
+			let back = [36, 18, 34];
+			for (const l of layers) back = over(l, back);
+			const front = over(rgb(getComputedStyle(el).color), back);
+			const [a, b] = [light(front), light(back)].sort((x, y) => y - x);
+			const ratio = (a + 0.05) / (b + 0.05);
+			if (ratio < 4.5 && !el.closest(':disabled')) found.push(`contrast ${ratio.toFixed(2)}: ${el.textContent.trim().slice(0, 40)}`);
+		}
+		if (el.matches('button, a[href], input, textarea')) {
+			const box = el.getBoundingClientRect();
+			if (box.height < 24 && !el.closest('p, nav[aria-label="Where this page is"]')) found.push(`only ${box.height.toFixed(0)} px high: ${el.textContent.trim().slice(0, 40)}`);
+			const name = el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || el.textContent.trim() || el.querySelector('img')?.alt || el.labels?.length;
+			if (!name) found.push(`no name: ${el.outerHTML.slice(0, 80)}`);
+		}
+	}
+	if (document.documentElement.scrollWidth > innerWidth) found.push(`the page is ${document.documentElement.scrollWidth} px wide`);
+	const ids = [...document.querySelectorAll('[id]')].map((e) => e.id);
+	if (new Set(ids).size !== ids.length) found.push('an id is used twice');
+	return found;
+}
+
+async function shot(page, name, full = false) {
+	await page.evaluate(() => document.fonts.ready);
+	await wait(150);
+	for (const p of await page.evaluate(audit)) problems.push(`${name}: ${p}`);
+	await page.screenshot({ path: `${out}/${name}.png`, fullPage: full });
+}
+
+async function go(page, path) {
+	// A link inside the app, so that the live connection stays.
+	await page.goto(panel + path);
+	await page.getByRole('heading', { level: 1 }).waitFor();
+	await wait(700);
+}
+
+const button = (page, name, exact = true) => page.getByRole('button', { name, exact });
+const expect = async (page, text) => {
+	try {
+		await page.getByText(text).first().waitFor({ timeout: 25_000 });
+	} catch {
+		problems.push(`did not see "${text}" on ${page.url()}`);
+		await page.screenshot({ path: `${out}/missing-${problems.length}.png` });
+	}
+};
+
+const desk = await signIn('mira', 1440, 900);
+const hand = await signIn('mira', 390, 844);
+const mod = await signIn('ivo', 1440, 900);
+const modHand = await signIn('ivo', 390, 844);
+
+try {
+	// The guest is in neither group.
+	const guest = await (await browser.newContext()).newPage();
+	await guest.goto(panel);
+	await guest.getByRole('link', { name: 'guest' }).click();
+	await expect(guest, 'This account cannot use the panel');
+	await guest.screenshot({ path: `${out}/refused.png` });
+
+	// Everything that only looks.
+	await wait(2500);
+	await shot(desk, 'd01-servers');
+	await shot(hand, 'p01-servers', true);
+	for (const [path, name] of [['/servers/chicago', '03-detail'], ['/players', '05-players'], ['/matches', '07-matches'], ['/accounts', '09-accounts'], ['/settings', '10-settings'], ['/audit', '11-audit']]) {
+		await go(desk, path);
+		await shot(desk, `d${name}`, true);
+		await go(hand, path);
+		await shot(hand, `p${name}`, true);
+	}
+	await go(hand, '/more');
+	await shot(hand, 'p12-more');
+
+	// The moderator, who has none of the admins' pages.
+	await shot(mod, 'd14-moderator');
+	await shot(modHand, 'p14-moderator', true);
+	for (const path of ['/settings', '/audit']) {
+		await go(mod, path);
+		await expect(mod, 'Only an admin can see');
+	}
+	await go(mod, '/servers/chicago');
+	await shot(mod, 'd14-moderator-detail');
+
+	// Kick with the keyboard alone: the focus stays in the dialog and comes back.
+	await go(mod, '/players');
+	await button(mod, 'Kick kesk#1100').focus();
+	await mod.keyboard.press('Enter');
+	await expect(mod, 'They are signed out now and leave Match');
+	await shot(mod, 'd06-kick');
+	await mod.keyboard.press('Escape');
+	if (!(await button(mod, 'Kick kesk#1100').evaluate((e) => e === document.activeElement))) problems.push('the focus did not come back after a dialog');
+	await button(mod, 'Kick kesk#1100').click();
+	await button(mod, 'Kick kesk').click();
+	await expect(mod, 'kesk was kicked');
+	await shot(mod, 'd06-kicked');
+
+	await button(mod, 'Silence orrin#1137').click();
+	await button(mod, 'Other').click();
+	await mod.getByLabel('Time').fill('soon');
+	await button(mod, 'Silence orrin').click();
+	await expect(mod, 'The time must look like');
+	await shot(mod, 'd06-silence-error');
+	await button(mod, '7 days').click();
+	await button(mod, 'Silence orrin').click();
+	await expect(mod, 'orrin is silenced');
+
+	await go(desk, '/players');
+	await button(desk, 'Ban orrin#1137').click();
+	await desk.getByLabel('Reason').fill('Aim assistance, three reports');
+	await shot(desk, 'd06-ban');
+	await button(desk, 'Ban orrin').click();
+	await expect(desk, 'orrin is banned');
+	await go(hand, '/players');
+	await hand.getByRole('button', { name: /^Actions for tamsin/ }).click();
+	await shot(hand, 'p05b-actions');
+	await button(hand, 'Suspend').click();
+	await shot(hand, 'p06-suspend');
+	await button(hand, 'Cancel').click();
+
+	// End a match.
+	await go(desk, '/matches');
+	await button(desk, 'End match Match 3').click();
+	await shot(desk, 'd08-end');
+	await button(desk, 'End Match 3').click();
+	await expect(desk, 'Match 3 was ended');
+	await go(hand, '/matches');
+	await button(hand, 'End Match 1').click();
+	await shot(hand, 'p08-end');
+	await button(hand, 'Cancel').click();
+
+	// Accounts.
+	await go(desk, '/accounts');
+	await button(desk, 'Suspended 2', false).click();
+	await button(desk, 'Manage dorn').click();
+	await shot(desk, 'd09-drawer');
+	await button(desk, 'Lift suspension').click();
+	await button(desk, 'Lift suspension').last().click();
+	await expect(desk, 'The suspension is lifted');
+	await desk.keyboard.press('Escape');
+	await button(desk, 'Create account').click();
+	await desk.getByLabel('Name').fill('newplayer');
+	await desk.getByLabel('Password').fill('correct horse battery');
+	await shot(desk, 'd09-create');
+	await button(desk, 'Create account').last().click();
+	await expect(desk, 'newplayer is created');
+	// Two accounts whose names differ only in capitals.
+	await desk.getByRole('button', { name: /^All/ }).click();
+	await desk.getByLabel('Find an account').fill('WREN');
+	await expect(desk, 'Same player as wren');
+	await expect(desk, 'Same player as Wren');
+	await shot(desk, 'd09-alike');
+	await button(desk, 'Manage Wren').click();
+	await shot(desk, 'd09-alike-drawer');
+	await button(desk, 'Delete account').click();
+	await expect(desk, 'Only the sign-in Wren, with exactly these capitals, is deleted');
+	await shot(desk, 'd09-alike-delete');
+	await button(desk, 'Delete Wren').click();
+	await expect(desk, 'Wren is deleted');
+	await button(desk, 'Manage wren').click();
+	await button(desk, 'Delete account').click();
+	await expect(desk, 'This cannot be undone, except by restoring a backup');
+	await shot(desk, 'd09-delete');
+	await desk.keyboard.press('Escape');
+	await desk.keyboard.press('Escape');
+	await go(hand, '/accounts');
+	await button(hand, 'Manage bracken').click();
+	await shot(hand, 'p09-drawer');
+	await hand.keyboard.press('Escape');
+
+	// Settings.
+	await go(desk, '/settings');
+	let reads = 0;
+	desk.on('request', (r) => r.url().endsWith('/settings') && r.resourceType() === 'fetch' && reads++);
+	await button(desk, 'Reveal').click();
+	await wait(500);
+	await fetch('http://127.0.0.1:8081/scene/launcher', { method: 'POST' }); // something else changes: the code stays
+	await button(mod, 'Kick tamsin#1174').click();
+	await button(mod, 'Kick tamsin').click();
+	await wait(3000);
+	if ((await desk.getByLabel('Invite code').inputValue()) !== 'magenta-otter-42') problems.push('the invite code was not shown');
+	if (reads > 2) problems.push(`the settings were read ${reads} times in a few seconds`);
+	await shot(desk, 'd10-revealed');
+	await desk.getByLabel('Sign-in limit').fill('20');
+	await button(desk, 'Save limit').click();
+	await expect(desk, 'nobody new gets in until fewer than 20 are left');
+	await shot(desk, 'd10-limit');
+	await button(desk, 'Cancel').click();
+	await button(desk, 'Event A').click();
+	await button(desk, 'Turn on').click();
+	await expect(desk, 'Event A is on');
+	await desk.getByRole('textbox', { name: 'Announcement' }).fill('Ranked is back on. Tell us in Discord if something feels off.');
+	await button(desk, 'Send to', false).click();
+	await button(desk, 'Send').click();
+	await expect(desk, 'The announcement is sent');
+	await desk.getByRole('button', { name: /not sent/ }).click();
+	await shot(desk, 'd10-words');
+	await button(desk, 'Cancel').click();
+	await button(desk, 'Add a server').click();
+	await desk.getByLabel('Name in OTF').fill('tokyo');
+	await desk.getByLabel('Name that people see').fill('Tokyo');
+	await button(desk, 'Make token').click();
+	await expect(desk, 'It is shown this once');
+	await button(desk, 'I have it').click();
+	await expect(desk, 'tokyo, never connected');
+
+	// The audit log has all of it, and is whole.
+	await go(desk, '/audit');
+	await expect(desk, 'Showed the invite code');
+	await button(desk, 'Check for tampering').click();
+	await expect(desk, 'Nothing was changed');
+	await shot(desk, 'd11-checked');
+	if ((await desk.content()).includes('magenta-otter')) problems.push('the invite code is in the audit log');
+
+	// The update's summary, in its three forms.
+	await go(desk, '/servers/chicago');
+	await go(hand, '/servers/chicago');
+	for (const [name, file] of [['launcher', '15b-launcher'], ['blocked', '15c-blocked'], ['fresh', '15-summary']]) {
+		await scene(name);
+		await desk.request.post(`${panel}/api/images/look`, { headers: { Origin: panel, 'X-CSRF-Token': (await (await desk.request.get(`${panel}/api/me`)).json()).csrf }, data: {} });
+		await wait(1500);
+		await button(desk, 'Update').click();
+		await shot(desk, `d${file}`);
+		await button(hand, 'Update to', false).click();
+		await shot(hand, `p${file}`);
+		if (name === 'launcher') {
+			if (await button(desk, 'Continue').isEnabled()) problems.push('an update that needs a new launcher can go on without the tick');
+			await desk.getByRole('checkbox').check();
+			if (!(await button(desk, 'Continue').isEnabled())) problems.push('the tick does not allow the update');
+			await shot(desk, `d${file}-ticked`);
+		}
+		await desk.keyboard.press('Escape');
+		await hand.keyboard.press('Escape');
+	}
+
+	// Restart: the dialog, and its second way.
+	await button(desk, 'Restart').click();
+	await shot(desk, 'd16-restart');
+	await button(desk, 'Restart now…').click();
+	await shot(desk, 'd16-restart-now');
+	await button(desk, 'Cancel').click();
+	await button(desk, 'Back up').click();
+	await expect(desk, 'Backup stored');
+
+	// An update that waits, and is cancelled.
+	await scene('stuck');
+	await button(desk, 'Update').click();
+	await button(desk, 'Continue').click();
+	await shot(desk, 'd12-confirm');
+	await button(desk, 'Update').last().click();
+	await expect(desk, 'An update is running');
+	await go(desk, '/servers/chicago/update');
+	await go(hand, '/servers/chicago/update');
+	await expect(desk, /(\d) of \1 matches left/);
+	await shot(desk, 'd12-update');
+	await shot(hand, 'p12-update', true);
+	await go(mod, '/');
+	await shot(mod, 'd12-moderator');
+	await button(desk, 'Cancel update').click();
+	await button(desk, 'Cancel the update').click();
+	await expect(desk, 'The update was cancelled');
+	await expect(desk, 'Cancelled. The matches go on.');
+	await shot(desk, 'd12-cancelled');
+
+	// One that does not hold, and one that does.
+	await scene('fresh');
+	await scene('unwell');
+	for (const [file, text] of [['13-rolled', 'The update did not hold'], ['13-done', 'The update is finished']]) {
+		await go(desk, '/servers/chicago');
+		await button(desk, 'Update').click();
+		await button(desk, 'Continue').click();
+		await button(desk, 'Update').last().click();
+		await expect(desk, 'An update is running');
+		await go(desk, '/servers/chicago/update');
+		await desk.getByText(text).first().waitFor({ timeout: 90_000 });
+		await shot(desk, `d${file}`);
+		if (file === '13-rolled') {
+			await go(hand, '/servers/chicago/update');
+			await shot(hand, 'p13-rolled', true);
+			await button(desk, 'Open the server log').click();
+			await expect(desk, 'the data pack cannot be read');
+			await shot(desk, 'd13-log');
+		}
+	}
+	await go(desk, '/servers/chicago');
+	await shot(desk, 'd03-updated');
+
+	// The rarer states.
+	await scene('fresh');
+	await scene('no-invite');
+	await go(desk, '/settings');
+	await expect(desk, 'No invite code is set');
+	await shot(desk, 'd17-no-invite', true);
+	await scene('private');
+	await go(desk, '/');
+	await expect(desk, 'The panel cannot look for new versions');
+	await shot(desk, 'd01-private');
+	await scene('old-backup');
+	await go(desk, '/servers/chicago');
+	await expect(desk, 'The last stored backup is 38 hours old');
+	await shot(desk, 'd17-old-backup');
+	await scene('newer');
+	await expect(desk, 'This agent is newer than the panel');
+	await shot(desk, 'd17-newer');
+	await scene('busy');
+	await wait(2000);
+	await shot(desk, 'd03b-200');
+	await scene('offline');
+	await go(hand, '/servers/chicago');
+	await shot(desk, 'd04-offline');
+	await shot(hand, 'p04-offline', true);
+	await go(desk, '/players');
+	await shot(desk, 'd04-players');
+
+	await scene('fresh');
+	await scene('three');
+	await wait(3000);
+	await go(desk, '/');
+	await go(hand, '/');
+	await shot(desk, 'd02-three');
+	await shot(hand, 'p02-three', true);
+	await go(desk, '/players');
+	await shot(desk, 'd02-players');
+
+	// Sizes between the two.
+	await go(desk, '/');
+	for (const width of [820, 1000, 1200, 1920]) {
+		await desk.setViewportSize({ width, height: 900 });
+		for (const path of ['/', '/servers/chicago', '/players', '/settings']) {
+			await go(desk, path);
+			await shot(desk, `w${width}${path.replace(/\//g, '-')}`);
+		}
+	}
+	await desk.setViewportSize({ width: 1440, height: 900 });
+	await button(desk, 'Sign out').click();
+	await expect(desk, 'Signed out');
+	await desk.goto(panel);
+	await expect(desk, 'Development sign-in');
+} catch (e) {
+	problems.push(String(e.stack));
+	for (const [n, p] of Object.entries({ desk, hand, mod })) await p.screenshot({ path: `${out}/stopped-${n}.png` });
+}
+await browser.close();
+for (const p of new Set(problems)) console.log(p);
+console.log(problems.length ? `${new Set(problems).size} problems` : 'no problem found');
+process.exit(problems.length ? 1 : 0);

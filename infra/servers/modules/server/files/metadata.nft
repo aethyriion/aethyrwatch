@@ -1,0 +1,16 @@
+#!/usr/sbin/nft -f
+# The machine's user data holds the panel token and the data pack's key, and the same service gives out identity tokens. Only
+# cloud-init needs it, early in each boot. This comes after that and before docker, and then nobody may ask, root included: the
+# game server is on the host's network, and no user it could run as must make a difference.
+table inet aethyrwatch
+delete table inet aethyrwatch
+table inet aethyrwatch {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    ip daddr 169.254.169.254 reject
+  }
+  chain forward {
+    type filter hook forward priority filter; policy accept;
+    ip daddr 169.254.169.254 reject
+  }
+}

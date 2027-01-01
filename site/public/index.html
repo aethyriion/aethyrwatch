@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AethyrWatch, an invite-only game server</title>
+<meta name="description" content="An invite-only game server, run by its community, free to play, and built on OpenWatch.">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0a0e14">
+
+<!-- The one setting for the live status. The same origin must be in connect-src in _headers; ../check compares them. -->
+<meta name="status-url" content="https://panel.aethyrwatch.gg/api/public/status/chicago">
+
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="AethyrWatch">
+<meta property="og:title" content="AethyrWatch, an invite-only game server">
+<meta property="og:description" content="Run by its community, free to play, and built on OpenWatch.">
+<meta property="og:url" content="https://aethyrwatch.gg/">
+<meta property="og:image" content="https://aethyrwatch.gg/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The AethyrWatch mark: a letter A inside a tilted magenta orbit.">
+<meta name="twitter:card" content="summary_large_image">
+
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preload" href="/fonts/unbounded-600.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/cascadia-mono.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/styles.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the content</a>
+<div class="backdrop" aria-hidden="true"></div>
+
+<header class="top wrap">
+  <a class="logo" href="/"><img src="/art/lockup.svg" width="209" height="34" alt="AethyrWatch"></a>
+  <nav class="links" aria-label="Page">
+    <a href="#join">Join</a>
+    <a href="#rules">Rules</a>
+    <a href="#privacy">Privacy</a>
+    <a href="#source">Source</a>
+  </nav>
+  <details class="menu">
+    <summary>Menu</summary>
+    <nav aria-label="Page">
+      <a href="#join">Join</a>
+      <a href="#rules">Rules</a>
+      <a href="#privacy">Privacy</a>
+      <a href="#source">Source</a>
+    </nav>
+  </details>
+</header>
+
+<main id="main" tabindex="-1">
+  <section class="hero wrap" aria-labelledby="title">
+    <h1 id="title">An invite-only <br class="wide">game server</h1>
+    <p class="lead">Run by its community, free to play, and built on OpenWatch.</p>
+    <p class="address" id="address">chi.aethyrwatch.gg</p>
+    <div class="buttons">
+      <button class="button primary" type="button" data-copy="address">Copy server address</button>
+      <a class="button" href="#join">How to join</a>
+    </div>
+    <p class="small">You need an invite code and your own copy of the game.</p>
+  </section>
+
+  <!-- Without an answer from the status address, this stays as it is: no numbers. -->
+  <section class="status" aria-label="Server status">
+    <div class="wrap" id="status" data-state="unknown">
+      <div class="server">
+        <h2 data-status="name">Chicago</h2>
+        <p class="badge"><span data-status="badge">Status unknown</span></p>
+      </div>
+      <dl>
+        <div><dt>Players</dt><dd data-status="players">–</dd></div>
+        <div><dt>Matches</dt><dd data-status="matches">–</dd></div>
+        <div><dt>Version</dt><dd data-status="version">–</dd></div>
+        <div><dt>Updated</dt><dd data-status="updated">–</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  <section class="part wrap" id="join" aria-labelledby="join-title">
+    <div class="heading">
+      <h2 id="join-title">How to join</h2>
+      <p>Five steps, once.</p>
+    </div>
+    <ol class="steps">
+      <li>
+        <h3>Open your OpenWatch launcher</h3>
+        <p>Have your invite code ready. New accounts need one.</p>
+      </li>
+      <li>
+        <h3>Add the server</h3>
+        <p>On the <b>Play</b> tab, select <b>Add server</b>, or <b>Add</b> if you already have servers. Paste this address into <b>Address</b>, then select <b>Add</b>.</p>
+        <div class="copy-field">
+          <span id="address-2">chi.aethyrwatch.gg</span>
+          <button type="button" data-copy="address-2" aria-label="Copy the server address">Copy</button>
+        </div>
+      </li>
+      <li>
+        <h3>Create your account</h3>
+        <p>Select <b>Create account</b>. Fill in <b>Account</b> (3 to 12 letters and digits, a letter first), <b>Password</b>, <b>Confirm password</b> and <b>Invite code</b>. Use a password you use nowhere else. Then sign in.</p>
+      </li>
+      <li>
+        <h3>Choose your own copy of the game</h3>
+        <p>Select <b>Set up game</b>. Next to <b>Game executable</b>, select <b>Browse…</b> and find your copy. Then select <b>Save settings</b>. AethyrWatch does not hand out game files.</p>
+      </li>
+      <li>
+        <h3>Play</h3>
+        <p>Go back to the <b>Play</b> tab and select <b>Play</b>. The launcher shows what it checks and asks you to agree first.</p>
+      </li>
+    </ol>
+  </section>
+
+  <section class="part wrap" id="rules" aria-labelledby="rules-title">
+    <div class="heading">
+      <h2 id="rules-title">Rules</h2>
+      <p>Short on purpose.</p>
+      <p class="badge draft"><span>Draft, not approved</span></p>
+    </div>
+    <dl class="table">
+      <div><dt>Play fair</dt><dd>No cheats, scripts or modified game files.</dd></div>
+      <div><dt>Be decent</dt><dd>No slurs, threats or harassment, in chat, voice or names.</dd></div>
+      <div><dt>One person, one account</dt><dd>Do not share it.</dd></div>
+      <div><dt>Nothing is for sale</dt><dd>No paid perks, no paid ranks, no trading accounts.</dd></div>
+      <div><dt>Staff can act</dt><dd>They can silence, suspend or ban. If you think they got it wrong, ask an admin.</dd></div>
+    </dl>
+  </section>
+
+  <section class="part wrap" id="privacy" aria-labelledby="privacy-title">
+    <div class="heading">
+      <h2 id="privacy-title">Privacy</h2>
+      <p>What the server knows about you.</p>
+      <p class="badge draft"><span>Draft, not approved</span></p>
+    </div>
+    <dl class="table">
+      <div><dt>Who runs this</dt><dd>AethyrWatch. To ask, to see what we hold about you, or to have a check looked at again, use the <a href="#contact">contact below</a>.</dd></div>
+      <div><dt>What we keep</dt><dd>Your account name, a password check value (never the password itself), your profile, progress, settings and friends list, and any ban: until your account is deleted. The addresses you sign in from: 7 days. A blocked address: until we unblock it.</dd></div>
+      <div><dt>Your matches</dt><dd>Replays of your last 10 matches. Replays that you pin: up to 365 days. Kill cams of players who left early: up to 14 days. Aim figures, to help spot cheating: one line for each match in the server log, and totals until 60 days after you last played. When space runs out, the oldest go sooner. We do not record your every move and shot.</dd></div>
+      <div><dt>Chat and voice</dt><dd>Voice is never stored. For chat, the server log notes when you wrote, in which channel, how long the message was and, for a whisper, to whom. It also notes chat commands and whom you mute. It never holds the text of your messages.</dd></div>
+      <div><dt>Reports</dt><dd>If you report a player: who reported whom, the reason and a short note from the game, which may quote chat: up to 30 days. Technical reports that your game sends, such as crashes, connection tests and commands: until newer ones need the space.</dd></div>
+      <div><dt>Game checks</dt><dd>The launcher and the game check their own program files, and the game checks its own memory and the modules (DLLs) loaded in it. Your files are never uploaded. We keep the results for up to 30 days. We do not check your other programs or windows.</dd></div>
+      <div><dt>Your consent</dt><dd>Before you play, the launcher lists the active checks and asks you to agree. You can take that back in its Settings. A confirmed hit ends your session, but never bans you by itself.</dd></div>
+      <div><dt>Why</dt><dd>To run the game, stop cheating and keep banned players out.</dd></div>
+      <div><dt>Who else is involved</dt><dd>The server runs at Vultr. Cloudflare serves this page and stores the backups. Discord runs the server where you can reach us.</dd></div>
+      <div><dt>Backups</dt><dd>Made every day, encrypted before they leave the server, and stored with Cloudflare for 90 days. They hold accounts, profiles, settings, bans, blocked addresses and the log of what staff did, but no replays and no game logs.</dd></div>
+      <div><dt>Leaving</dt><dd>Ask us to delete your account, at the contact below. Your account, progress and friends list are erased from the server. Backups made before that can hold them for up to 90 days. Your name stays in the log of what staff did, on any reward code you used, and in old game logs, replays and reports until those expire.</dd></div>
+    </dl>
+  </section>
+
+  <section class="part wrap" id="source" aria-labelledby="source-title">
+    <div class="heading">
+      <h2 id="source-title">Source code</h2>
+      <p>OpenWatch, plus two programs of our own.</p>
+    </div>
+    <div>
+      <p>AethyrWatch runs OpenWatch unmodified. Beside it run our own agent and control panel. The exact source of all three is public, no account needed.</p>
+
+      <!-- ================= Settings: the source link here, and the operator and the contact in the footer below =================
+           The contact is an invite to our own Discord server. ../check asks Discord, before every real deploy, whether that
+           invite leads to a server named AethyrWatch: an invite that is free, or lapses, can go to somebody else.
+           Optional, on this link: data-version-href="<the same address>/tree/{version}". With it, and with a live status, the
+           button reads "Source of <version>" and goes there. Add it only when the version that the panel reports is a tag or
+           a commit of that repository; otherwise the link is broken. -->
+      <a class="button" id="source-link" href="https://github.com/aethyriion/aethyrwatch">Source code</a>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p class="operator">Run by AethyrWatch. Contact: <a id="contact" href="https://discord.gg/aethyrwatch">discord.gg/aethyrwatch</a>.</p>
+  <!-- ================= End of the settings ================= -->
+  <p class="disclaimer">Not affiliated with Blizzard Entertainment or the OpenWatch Team.</p>
+  <p class="small">OpenWatch, Copyright (C) 2026 OpenWatch Team, OpenWatch Snapshot License v1.0, source-available, non-commercial. Game names and artwork belong to their owners.</p>
+</footer>
+<p class="hidden" id="says" role="status"></p>
+</body>
+</html>

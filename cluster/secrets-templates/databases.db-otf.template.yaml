@@ -1,0 +1,8 @@
+# The password of the database role otf. otf-env has the same one.
+apiVersion: v1
+kind: Secret
+metadata: { name: db-otf, namespace: databases }
+type: kubernetes.io/basic-auth
+stringData:
+  username: otf # public
+  password: <gen:db-otf>

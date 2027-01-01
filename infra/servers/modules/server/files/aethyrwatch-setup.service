@@ -1,0 +1,18 @@
+[Unit]
+Description=Prepare the AethyrWatch game server
+Requires=aethyrwatch-metadata.service docker.service
+After=aethyrwatch-metadata.service docker.service network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/aethyrwatch/setup.env
+ExecStart=/usr/local/sbin/aethyrwatch-setup
+Restart=on-failure
+RestartSec=30
+TimeoutStartSec=1h
+
+[Install]
+WantedBy=multi-user.target

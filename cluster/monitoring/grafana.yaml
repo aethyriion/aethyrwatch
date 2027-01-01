@@ -1,0 +1,68 @@
+# Dashboards and alerts are files here, so Grafana keeps nothing that matters: its own database may go with the pod.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: grafana, labels: { app: grafana } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: grafana } }
+  template:
+    metadata: { labels: { app: grafana } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 472
+        runAsGroup: 472
+        fsGroup: 472
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: grafana
+          image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          ports: [{ name: http, containerPort: 3000 }]
+          env:
+            - { name: GF_SERVER_ROOT_URL, value: "https://grafana.aethyrwatch.gg" }
+            - { name: GF_ANALYTICS_REPORTING_ENABLED, value: "false" }
+            - { name: GF_ANALYTICS_CHECK_FOR_UPDATES, value: "false" }
+            - { name: GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES, value: "false" }
+            - { name: GF_PLUGINS_PREINSTALL_DISABLED, value: "true" }
+            - { name: GF_METRICS_ENABLED, value: "false" } # it would answer the internet
+            - { name: GF_USERS_ALLOW_SIGN_UP, value: "false" }
+            - { name: GF_SECURITY_COOKIE_SECURE, value: "true" }
+            - { name: GF_AUTH_BASIC_ENABLED, value: "false" }
+            - { name: GF_AUTH_DISABLE_LOGIN_FORM, value: "true" } # Authentik alone, with its second factor
+            - { name: GF_AUTH_GENERIC_OAUTH_ENABLED, value: "true" }
+            - { name: GF_AUTH_GENERIC_OAUTH_NAME, value: Authentik }
+            - { name: GF_AUTH_GENERIC_OAUTH_AUTO_LOGIN, value: "true" }
+            - { name: GF_AUTH_GENERIC_OAUTH_CLIENT_ID, value: grafana }
+            - { name: GF_AUTH_GENERIC_OAUTH_SCOPES, value: "openid profile email" }
+            - { name: GF_AUTH_GENERIC_OAUTH_USE_PKCE, value: "true" }
+            - { name: GF_AUTH_GENERIC_OAUTH_AUTH_URL, value: "https://auth.aethyrwatch.gg/application/o/authorize/" }
+            - { name: GF_AUTH_GENERIC_OAUTH_TOKEN_URL, value: "https://auth.aethyrwatch.gg/application/o/token/" }
+            - { name: GF_AUTH_GENERIC_OAUTH_API_URL, value: "https://auth.aethyrwatch.gg/application/o/userinfo/" }
+            - { name: GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_PATH, value: "contains(groups[*], 'admins') && 'Admin'" }
+            - { name: GF_AUTH_GENERIC_OAUTH_ROLE_ATTRIBUTE_STRICT, value: "true" }
+          envFrom: [{ secretRef: { name: grafana-env } }]
+          readinessProbe: { httpGet: { path: /api/health, port: http } }
+          livenessProbe: { httpGet: { path: /api/health, port: http }, initialDelaySeconds: 60, failureThreshold: 5 }
+          resources: { requests: { cpu: 20m, memory: 160Mi }, limits: { memory: 384Mi } }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/grafana }
+            - { name: data, mountPath: /tmp, subPath: tmp }
+            - { name: provisioning, mountPath: /etc/grafana/provisioning/datasources/datasources.yaml, subPath: datasources.yaml }
+            - { name: provisioning, mountPath: /etc/grafana/provisioning/dashboards/dashboards.yaml, subPath: dashboards.yaml }
+            - { name: provisioning, mountPath: /etc/grafana/provisioning/alerting/alerts.yaml, subPath: alerts.yaml }
+            - { name: dashboards, mountPath: /dashboards }
+      volumes:
+        - { name: data, emptyDir: { sizeLimit: 1Gi } }
+        - { name: provisioning, configMap: { name: grafana-provisioning } }
+        - { name: dashboards, configMap: { name: grafana-dashboards } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: grafana }
+spec:
+  selector: { app: grafana }
+  ports: [{ name: http, port: 3000, targetPort: http }]

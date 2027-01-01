@@ -1,0 +1,69 @@
+# The agent
+
+A small program beside each game server. It connects out to the panel, listens on no port, and does only what `PROTOCOL.md` lists: there is no shell and no free text that reaches one. It runs as root, because it steers Docker and reads files of the server's user; systemd takes away the rest (`infra/servers/modules/server/files/aethyrwatch-agent.service`).
+
+| Package | What it does |
+|---|---|
+| `internal/panel` | the connection, and the check of each request against the role |
+| `internal/policy` | the list of OpenWatch admin acts that may pass, per role |
+| `internal/redact` | takes the sign-up code and the relay switches out of everything but the admin-only read |
+| `internal/openwatch` | the server's admin surface and sign-in port |
+| `internal/operation` | update, restart, first start: a journal on the volume, so that a crash in the middle is finished or undone at the next start |
+| `internal/backup` | encrypted backups (age), the plain copy for a rollback, the upload |
+| `internal/host` | Docker, the image's label and signature, the data pack |
+| `internal/upkeep` | deletes old match files; gives the server its first settings |
+| `internal/status` | what the panel sees every few seconds |
+
+## Test
+
+`go vet ./... && go test -race ./...`. The tests use a stand-in for the server's admin surface and for Docker, and kill the agent in the middle of updates.
+
+## Release
+
+Tag `agent-v1.2.3` on `main`. The workflow builds the binary and publishes it in the image `aethyrwatch-agent`, from which a new machine takes it. It is an image only so that one reader's credential is enough while the repository is private. The run's summary shows the image's digest and the binary's SHA-256: put both into `infra/servers/release.auto.tfvars`. **Running machines keep their agent**: a new one arrives with a new machine (`generation` in `infra/servers/main.tf`). So the panel must go on speaking the protocol of the agents out there.
+
+## Which images it accepts
+
+`image_keys` in its configuration has one or two Ed25519 public keys. Before an update it looks for a signature of exactly this image by one of them, and without one nothing happens: no pull, no block of sign-ins (`internal/host/signature.go`; `agent/PROTOCOL.md`, "Images"). The image that a machine already has needs no new check, so a rollback works without the registry.
+
+The keyless way (Sigstore) is not used. It would write the repository's and the workflow's names to a public log while both are private, and checking it needs a large library and a trust root that changes, in a program that runs as root. What the key does not stop: somebody who can push to `main`, and an older image of ours that the panel chooses.
+
+To change a key: the spare one is already accepted, so sign with that, and put a new spare into `image_keys` for new machines.
+
+## Deleted accounts
+
+The server's `account.delete` erases the password verifier with the ban and the admin right, ends the sessions, unblocks the addresses that the ban blocked, and takes the name out of the others' friends, requests, avoids and recent players. The profile it only renames, to `profiles/<name>.json.removed-<time>`. The agent erases that file (`internal/backup/deleted.go`): right after a deletion in the panel, and every 5 minutes and at each start for those made in the game or on the command line. No copy ever holds such a file. So an account deleted by mistake can only come back from a backup.
+
+While an update or a restart runs, the agent refuses to delete accounts: a rollback would bring them back. **One deleted in the game** in the few minutes between the start of a new version and its rollback does come back; delete it again.
+
+What stays:
+
+| What | How long |
+|---|---|
+| Encrypted backups from before the deletion, with everything | on the machine: the newest 7, so about a week; in R2: 90 days at most |
+| The name in `local/audit.log` and in the panel's audit log: who deleted it, and what staff did to the account before | for good: both logs are chains that no entry can be taken out of. Copies of the panel's database: 14 days more |
+| The name in `local/reward_codes.json`, if the account redeemed a code | as long as the code exists |
+| The account's number, a checksum of the name, in the profiles of players who ignored or endorsed it | until they change it, or are deleted |
+| The name in logs, replays of the other players, match figures and reports | as in the table in `infra/servers/README.md` |
+| A second profile with another spelling (`mira` beside `Mira`), which the server makes when an admin types a name that way in the game | until somebody deletes that spelling too: look for it in the account list |
+
+## Restore
+
+On the game server, in Vultr's web console. A backup from the bucket must be decrypted first, on your own PC: the machine does not have the key. `rollback.tar` in `/srv/aethyrwatch/agent` is a plain copy from just before an update, and is there only while one runs, or after its rollback failed.
+
+```sh
+systemctl stop aethyrwatch-agent && docker stop openwatch
+cd /srv/aethyrwatch && mv config config.old && install -d -m 0700 -o 65532 -g 65532 config
+tar -xzf /root/backup.tar.gz -C config --numeric-owner      # rollback.tar: without the z
+chown -R 65532:65532 config
+systemctl start aethyrwatch-agent                            # it starts the server
+```
+
+Look at the player list in the panel. Then delete again what was deleted since the backup, because the backup brings it back: `grep '"act":"account.delete"' config.old/local/audit.log`. Last, delete `config.old` and the decrypted file: they hold everybody's data.
+
+## When a rollback failed
+
+The panel shows `rollback_failed`. The server is off, or runs on a state that nobody checked, and the agent starts nothing by itself. The copy from before the update, `rollback.tar`, stays until a version runs well.
+
+- **Update again in the panel**, to a fixed version or to the old one. The agent puts the copy back first. When the server answers, it gives the sign-in limit back and deletes the copy.
+- **By hand**, when that fails too: read `journalctl -u aethyrwatch-agent` and `docker logs openwatch`, and free the disk if it is full. Restore `rollback.tar` as above, but correct the digest in `/srv/aethyrwatch/agent/image.env` first, because it may name the new version, and start the server with `docker compose --file /etc/aethyrwatch/compose.yaml --env-file /srv/aethyrwatch/agent/image.env up --detach`. Once it answers, the agent counts it as repaired and gives the limit back.

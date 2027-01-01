@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Secret
+metadata: { name: authentik-env, namespace: authentik }
+stringData:
+  AUTHENTIK_SECRET_KEY: <gen:authentik-key> # never change it: it signs the sessions
+  AUTHENTIK_POSTGRESQL__PASSWORD: <gen:db-authentik>
+  # The user akadmin, for the first sign-in and for when nobody else can get in. Used once, at the first start.
+  AUTHENTIK_BOOTSTRAP_PASSWORD: <gen:akadmin>
+  AUTHENTIK_BOOTSTRAP_EMAIL: <input:admin-email|An address for the user akadmin>
+  PANEL_OIDC_SECRET: <gen:oidc-panel>
+  OTF_OIDC_SECRET: <gen:oidc-otf>
+  GRAFANA_OIDC_SECRET: <gen:oidc-grafana>

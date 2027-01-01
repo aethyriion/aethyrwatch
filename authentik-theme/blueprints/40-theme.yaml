@@ -1,0 +1,501 @@
+# The look of Authentik, and the parts of its flows that the design needs. Made by authentik-theme/build from
+# 40-theme.template.yaml and theme.css: change those, not the copy with the CSS in it.
+version: 1
+metadata: { name: aethyrwatch-theme }
+entries:
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs: { identifiers: { name: Default - Brand }, required: true }
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs: { identifiers: { name: Default - Authentication flow }, required: true }
+
+  - model: authentik_brands.brand
+    identifiers: { domain: authentik-default }
+    attrs:
+      branding_title: AethyrWatch
+      branding_logo: /static/dist/assets/aethyrwatch/lockup.svg
+      branding_favicon: /static/dist/assets/aethyrwatch/favicon.svg
+      branding_default_flow_background: /static/dist/assets/aethyrwatch/backdrop.svg
+      attributes: { settings: { theme: { base: dark } } }
+      branding_custom_css: |
+        /* AethyrWatch, for every page of Authentik. The design is in Figma, page "Sign-in" (see brand/README.md).
+           Authentik puts this sheet in the page and in the shadow root of every component, so rules for one component start with
+           :host(...). It escapes angle brackets and ampersands: ./build refuses a sheet that has one. */
+
+        @font-face { font-family: "Unbounded"; font-weight: 600; font-display: swap; src: url("/static/dist/assets/aethyrwatch/unbounded-600.woff2") format("woff2"); }
+        @font-face { font-family: "Manrope"; font-weight: 500 700; font-display: swap; src: url("/static/dist/assets/aethyrwatch/manrope.woff2") format("woff2"); }
+        @font-face { font-family: "Cascadia Mono"; font-weight: 400 600; font-display: swap; src: url("/static/dist/assets/aethyrwatch/cascadia-mono.woff2") format("woff2"); }
+
+        /* ---- Tokens: a copy of the ones used here from brand/tokens.css; ./build compares the values ---- */
+        :root {
+          color-scheme: dark;
+          --aw-font-display: "Unbounded", system-ui, sans-serif;
+          --aw-font-data: "Cascadia Mono", ui-monospace, monospace;
+          --aw-font-reading: "Manrope", system-ui, sans-serif;
+          --aw-bg: #0a0e14;
+          --aw-card: #0f1520;
+          --aw-raise: #1a2233;
+          --aw-line: #2c3a52;
+          --aw-fg: #c9d4e3;
+          --aw-bright: #eef3fa;
+          --aw-dim: #8591a6;
+          --aw-magenta: #ff3ea5;
+          --aw-magenta-hover: #ff62b5;
+          --aw-ink: #0a0e14;
+          --aw-ok: #3dfc9a;
+          --aw-warn: #ff9e3d;
+          --aw-err: #ff5f6d;
+          --aw-glass: rgb(10 14 20 / 0.8);
+          --aw-glass-solid: #10151e;
+          --aw-hair: rgb(201 212 227 / 0.18);
+          --aw-field: rgb(201 212 227 / 0.07);
+          --aw-hover: rgb(201 212 227 / 0.12);
+          --aw-err-tint: rgb(255 95 109 / 0.14);
+          --aw-radius-field: 10px;
+          --aw-radius-control: 12px;
+          --aw-radius-card: 20px;
+          --aw-blur: blur(18px);
+          --aw-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+          --aw-press: 90ms;
+          --aw-fast: 160ms;
+          --aw-move: 360ms;
+        }
+
+        /* PatternFly's and Authentik's own variables, in every root: the user and the admin pages take their colours from here */
+        :root, :host {
+          --pf-global--FontFamily--sans-serif: var(--aw-font-reading) !important;
+          --pf-global--FontFamily--heading--sans-serif: var(--aw-font-reading) !important;
+          --pf-global--FontFamily--redhat-updated--sans-serif: var(--aw-font-reading) !important;
+          --pf-global--FontFamily--redhat-updated--heading--sans-serif: var(--aw-font-reading) !important;
+          --pf-global--FontFamily--monospace: var(--aw-font-data) !important;
+          --ak-font-family-sans-serif: var(--aw-font-reading) !important;
+          --ak-font-family-heading: var(--aw-font-reading) !important;
+
+          --pf-global--BackgroundColor--100: var(--aw-card) !important;
+          --pf-global--BackgroundColor--150: var(--aw-raise) !important;
+          --pf-global--BackgroundColor--200: var(--aw-bg) !important;
+          --pf-global--BackgroundColor--300: var(--aw-raise) !important;
+          --pf-global--BackgroundColor--400: var(--aw-raise) !important;
+          --pf-global--BackgroundColor--light-100: var(--aw-card) !important;
+          --pf-global--BackgroundColor--light-200: var(--aw-bg) !important;
+          --pf-global--BackgroundColor--light-300: var(--aw-raise) !important;
+          --pf-global--BackgroundColor--dark-100: var(--aw-card) !important;
+          --pf-global--BackgroundColor--dark-200: var(--aw-raise) !important;
+          --pf-global--BackgroundColor--dark-300: var(--aw-bg) !important;
+          --pf-global--BackgroundColor--dark-400: var(--aw-raise) !important;
+
+          --pf-global--Color--100: var(--aw-bright) !important;
+          --pf-global--Color--200: var(--aw-fg) !important;
+          --pf-global--Color--300: var(--aw-fg) !important;
+          --pf-global--Color--400: var(--aw-dim) !important;
+          --pf-global--Color--light-100: var(--aw-bright) !important;
+          --pf-global--Color--light-200: var(--aw-fg) !important;
+          --pf-global--Color--light-300: var(--aw-fg) !important;
+          --pf-global--Color--dark-100: var(--aw-bright) !important;
+          --pf-global--Color--dark-200: var(--aw-fg) !important;
+
+          --pf-global--BorderColor--100: var(--aw-line) !important;
+          --pf-global--BorderColor--200: var(--aw-line) !important;
+          --pf-global--BorderColor--300: var(--aw-line) !important;
+          --pf-global--BorderColor--400: var(--aw-line) !important;
+
+          --pf-global--primary-color--100: var(--aw-magenta) !important;
+          --pf-global--primary-color--200: var(--aw-magenta-hover) !important;
+          --pf-global--primary-color--light-100: var(--aw-magenta) !important;
+          --pf-global--primary-color--dark-100: var(--aw-magenta) !important;
+          --pf-global--active-color--100: var(--aw-magenta) !important;
+          --pf-global--link--Color: var(--aw-magenta) !important;
+          --pf-global--link--Color--hover: var(--aw-magenta-hover) !important;
+          --pf-global--link--Color--light: var(--aw-magenta) !important;
+          --pf-global--link--Color--light--hover: var(--aw-magenta-hover) !important;
+          --pf-global--link--Color--dark: var(--aw-magenta) !important;
+          --pf-global--link--Color--dark--hover: var(--aw-magenta-hover) !important;
+          --pf-global--danger-color--100: var(--aw-err) !important;
+          --pf-global--success-color--100: var(--aw-ok) !important;
+          --pf-global--warning-color--100: var(--aw-warn) !important;
+
+          --ak-accent: var(--aw-magenta) !important;
+          --ak-global--background-color: var(--aw-bg) !important;
+          --ak-global--BackgroundContrastFilter: none !important;
+        }
+        .pf-c-button.pf-m-primary {
+          --pf-c-button--m-primary--BackgroundColor: var(--aw-magenta);
+          --pf-c-button--m-primary--hover--BackgroundColor: var(--aw-magenta-hover);
+          --pf-c-button--m-primary--focus--BackgroundColor: var(--aw-magenta-hover);
+          --pf-c-button--m-primary--active--BackgroundColor: var(--aw-magenta);
+          --pf-c-button--m-primary--Color: var(--aw-ink);
+          --pf-c-button--m-primary--hover--Color: var(--aw-ink);
+          --pf-c-button--m-primary--focus--Color: var(--aw-ink);
+          --pf-c-button--m-primary--active--Color: var(--aw-ink);
+        }
+
+        /* ---- The page behind the card ---- */
+        html { background-color: var(--aw-bg); }
+        body { background-color: transparent !important; color: var(--aw-fg); -webkit-font-smoothing: antialiased; }
+        body:has(.pf-c-login)::before, body:has(ak-flow-executor)::before {
+          background: var(--aw-bg) url("/static/dist/assets/aethyrwatch/backdrop.svg") calc(50% + 210px) calc(50% + 20px) / 1860px 1240px no-repeat;
+        }
+        .pf-c-login[data-layout]::before, .pf-c-login[data-layout]::after { display: none; }
+
+        /* ---- The card, its place, and the line at the bottom ---- */
+        .pf-c-login[data-layout] {
+          display: flex;
+          flex-direction: column;
+          align-items: flex-start;
+          justify-content: flex-start;
+          gap: 16px;
+          min-height: 100vh;
+          min-height: 100dvh;
+          padding: 28px max(24px, calc(50% - 600px)) 33px;
+        }
+        .pf-c-login[data-layout] .pf-c-login__header { position: absolute; inset: 0 0 auto auto; margin: 0; padding: 0; }
+        [part="locale-select"] { display: none !important; } /* Authentik follows the browser's language by itself */
+        .pf-c-login[data-layout] .pf-c-login__main {
+          align-self: auto;
+          flex: none;
+          justify-content: flex-start;
+          width: 400px;
+          max-width: 100%;
+          min-height: 0;
+          margin-block: auto;
+          padding: 30px;
+          border: 1px solid var(--aw-hair);
+          border-radius: var(--aw-radius-card);
+          background: var(--aw-glass-solid);
+          box-shadow: none !important;
+          color: var(--aw-fg);
+        }
+        @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+          .pf-c-login[data-layout] .pf-c-login__main { background: var(--aw-glass); -webkit-backdrop-filter: var(--aw-blur); backdrop-filter: var(--aw-blur); }
+        }
+        .pf-c-login__main .pf-c-login__main-header.pf-c-brand { justify-content: flex-start; margin: 0 0 20px; padding: 0; }
+        .pf-c-login__main .pf-c-login__main-header.pf-c-brand .branding-logo { width: 209px; max-width: 100%; height: 34px; }
+
+        .pf-c-login[data-layout] .pf-c-login__footer { align-self: auto; flex-wrap: wrap; justify-content: flex-start; gap: 0 20px; min-height: 0; margin: 0; padding: 0; overflow: visible; color: var(--aw-fg); filter: none; }
+        [name="flow-links"] [part="list"] { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 0 20px; max-width: none; margin: 0; padding: 0; }
+        [name="flow-links"] li { flex: none; max-width: 100%; margin: 0; text-align: left; font: 500 13px/19px var(--aw-font-reading); color: var(--aw-fg); }
+        [name="flow-links"] a { color: inherit; text-decoration: none; }
+        [name="flow-links"] a[href]:hover { text-decoration: underline; }
+        [name="flow-links"] li:last-child { display: none; } /* "Powered by authentik" */
+        .pf-c-login__footer::before { content: "Not affiliated with Blizzard Entertainment or the OpenWatch Team."; font: 500 13px/19px var(--aw-font-reading); }
+
+        .pf-c-login__main [part="challenge"] { padding: 0 !important; }
+
+        /* ---- Title and body. A stage can name its own title in --aw-title, see "Words" ---- */
+        :host(ak-flow-card) .pf-c-login__main-header, .pf-c-login__main .pf-c-login__main-header:not(.pf-c-brand) { margin: 0 0 20px; padding: 0; }
+        :host(ak-flow-card) .pf-c-title, .pf-c-login__main .pf-c-login__main-header .pf-c-title {
+          display: block;
+          margin: 0;
+          font: 600 var(--aw-title-own-size, 24px)/var(--aw-title-own-size, 29px) var(--aw-font-display);
+          letter-spacing: -0.02em;
+          text-align: left;
+          color: var(--aw-bright);
+        }
+        :host(ak-flow-card) .pf-c-title::after { content: var(--aw-title, none); display: block; font-size: 24px; line-height: 29px; }
+        :host(ak-flow-card) .pf-c-login__main-body, :host(ak-flow-card) .pf-c-login__main-footer, .pf-c-login__main .pf-c-login__main-body { padding: 0; }
+        :host(ak-flow-card) .pf-c-login__main-footer { margin-top: 20px; }
+
+        /* ---- Forms of the stages ---- */
+        :host([part="challenge"]) .pf-c-form, :host(ak-stage-authenticator-validate-code) .pf-c-form, :host(ak-stage-authenticator-validate-webauthn) .pf-c-form, :host(ak-stage-authenticator-validate-duo) .pf-c-form {
+          --aw-in-flow: 1;
+          --pf-c-form--GridGap: 20px;
+          display: flex;
+          flex-direction: column;
+          align-items: stretch;
+          gap: 20px;
+          font: 500 15px/23px var(--aw-font-reading);
+          color: var(--aw-fg);
+        }
+        .pf-c-login__main { --aw-field-font: 14px; }
+        :host([part="challenge"]) .pf-c-form p:not(.pf-c-form__helper-text) { margin: 0; font: 500 15px/23px var(--aw-font-reading); color: var(--aw-fg); }
+        :host([part="challenge"]) .pf-c-form__group, :host([part="challenge"]) .pf-c-form__group-control, :host(ak-stage-authenticator-validate-code) .pf-c-form__group {
+          display: flex;
+          flex-direction: column;
+          align-items: stretch;
+          gap: 8px;
+          min-width: 0;
+          margin: 0;
+          padding: 0;
+          border: 0;
+        }
+        :host([part="challenge"]) .pf-m-action, :host(ak-stage-authenticator-validate-code) .pf-m-action, :host(ak-stage-authenticator-validate-webauthn) .pf-m-action { gap: 20px; }
+        :host([part="challenge"]) .pf-c-form__label, :host(ak-stage-authenticator-validate-code) .pf-c-form__label { padding: 0; font: 400 13px/19px var(--aw-font-data); color: var(--aw-fg); }
+        :host([part="challenge"]) .pf-c-form__label-text, :host(ak-stage-authenticator-validate-code) .pf-c-form__label-text { font: inherit; color: var(--aw-fg) !important; }
+        :host([part="challenge"]) .pf-c-form__label-required, :host(ak-stage-authenticator-validate-code) .pf-c-form__label-required { display: none; }
+
+        :host([part="challenge"]) .pf-c-form-control:not([type="checkbox"]), :host(ak-stage-authenticator-validate-code) .pf-c-form-control {
+          height: 46px;
+          padding: 0 15px !important;
+          border: 1px solid var(--aw-hair) !important;
+          border-radius: var(--aw-radius-field);
+          outline: 0;
+          background-color: var(--aw-field);
+          box-shadow: none;
+          color: var(--aw-bright);
+          caret-color: var(--aw-magenta);
+          font: 400 var(--aw-field-font, 14px)/20px var(--aw-font-data);
+          letter-spacing: normal;
+        }
+        :host([part="challenge"]) .pf-c-form-control::placeholder, :host(ak-stage-authenticator-validate-code) .pf-c-form-control::placeholder { color: var(--aw-dim); font-family: var(--aw-font-data); font-style: normal; opacity: 1; }
+        :host([part="challenge"]) .pf-c-form-control:focus, :host(ak-stage-authenticator-validate-code) .pf-c-form-control:focus { border-color: var(--aw-magenta) !important; box-shadow: inset 0 0 0 1px var(--aw-magenta); }
+        :host([part="challenge"]) .pf-c-form-control[aria-invalid="true"], :host([part="challenge"]) .pf-c-form__group:has(.pf-m-error) .pf-c-form-control,
+        :host(ak-stage-authenticator-validate-code) .pf-c-form__group:has(.pf-m-error) .pf-c-form-control {
+          border-color: var(--aw-err) !important;
+          background-color: var(--aw-err-tint);
+          background-image: none;
+          box-shadow: inset 0 0 0 1px var(--aw-err);
+        }
+        /* Every field here is required, so the star says nothing */
+        :host([part="challenge"]) .pf-c-form__label-text::after, :host(ak-stage-authenticator-validate-code) .pf-c-form__label-text::after { content: none !important; }
+        /* Name and password are checked together, so that message belongs to no field: Authentik shows a box, this makes it a line */
+        :host(ak-stage-identification) .pf-c-form:has(.pf-c-alert.pf-m-danger) input[name="password"] { border-color: var(--aw-err) !important; background-color: var(--aw-err-tint); box-shadow: inset 0 0 0 1px var(--aw-err); }
+        :host([part="challenge"]) .pf-c-alert.pf-m-danger { display: block; margin: -12px 0 0; padding: 0; border: 0; background: none; box-shadow: none; }
+        :host([part="challenge"]) .pf-c-alert.pf-m-danger .pf-c-alert__icon { display: none; }
+        :host([part="challenge"]) .pf-c-alert.pf-m-danger .pf-c-alert__title { margin: 0; padding: 0; font: 400 12px/17px var(--aw-font-data); color: var(--aw-err); }
+        /* The browser's own colours for a saved password */
+        :host([part="challenge"]) .pf-c-form-control:-webkit-autofill { -webkit-text-fill-color: var(--aw-bright); -webkit-box-shadow: inset 0 0 0 60px var(--aw-raise); }
+
+        :host([part="challenge"]) .pf-c-form__helper-text, :host(ak-stage-authenticator-validate-code) .pf-c-form__helper-text { margin: 0; font: 400 12px/17px var(--aw-font-data); color: var(--aw-fg); }
+        :host([part="challenge"]) .pf-c-form__helper-text.pf-m-error, :host(ak-stage-authenticator-validate-code) .pf-c-form__helper-text.pf-m-error { color: var(--aw-err); }
+        :host([part="challenge"]) .pf-c-form__helper-text-icon, :host(ak-stage-authenticator-validate-code) .pf-c-form__helper-text-icon { display: none; }
+
+        /* ---- Buttons and links ---- */
+        :host([part="challenge"]) .pf-c-button.pf-m-primary, :host([part="challenge"]) .pf-c-button.pf-m-secondary,
+        :host(ak-stage-authenticator-validate-code) .pf-c-button, :host(ak-stage-authenticator-validate-webauthn) .pf-c-button, :host(ak-stage-authenticator-validate-duo) .pf-c-button {
+          --pf-c-button--after--BorderWidth: 0;
+          --pf-c-button--after--BorderColor: transparent;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          width: 100%;
+          min-height: 42px;
+          margin: 0;
+          padding: 0 20px;
+          border: 0;
+          border-radius: var(--aw-radius-control);
+          background-color: var(--aw-hover);
+          color: var(--aw-bright);
+          font: 400 14px/20px var(--aw-font-data);
+          text-decoration: none;
+        }
+        :host([part="challenge"]) .pf-c-button.pf-m-secondary:hover, :host(ak-stage-authenticator-validate-code) .pf-c-button:hover { background-color: rgb(201 212 227 / 0.2); }
+        :host([part="challenge"]) .pf-c-button.pf-m-primary, :host(ak-stage-authenticator-validate-code) .pf-c-button.pf-m-primary, :host(ak-stage-authenticator-validate-webauthn) .pf-c-button.pf-m-primary, :host(ak-stage-authenticator-validate-duo) .pf-c-button.pf-m-primary { background-color: var(--aw-magenta); color: var(--aw-ink); font-weight: 600; }
+        :host([part="challenge"]) .pf-c-button.pf-m-primary:hover, :host(ak-stage-authenticator-validate-code) .pf-c-button.pf-m-primary:hover, :host(ak-stage-authenticator-validate-webauthn) .pf-c-button.pf-m-primary:hover, :host(ak-stage-authenticator-validate-duo) .pf-c-button.pf-m-primary:hover { background-color: var(--aw-magenta-hover); }
+        :host([part="challenge"]) :focus-visible:not(.pf-c-form-control), :host(ak-stage-authenticator-validate-code) .pf-c-button:focus-visible, :host(ak-stage-authenticator-validate-webauthn) .pf-c-button:focus-visible, :host(ak-stage-authenticator-validate-duo) .pf-c-button:focus-visible {
+          outline: 2px solid var(--aw-bright);
+          outline-offset: 2px;
+        }
+        :host([part="challenge"]) a:not(.pf-c-button), :host(ak-stage-authenticator-validate-code) a, :host(ak-stage-authenticator-validate-webauthn) a, .pf-c-login__main a:not(.pf-c-button) { font: 400 13px/19px var(--aw-font-data); color: var(--aw-magenta); text-decoration: none; border-radius: 4px; }
+        :host([part="challenge"]) a:not(.pf-c-button):hover, .pf-c-login__main a:not(.pf-c-button):hover { color: var(--aw-magenta-hover); text-decoration: underline; text-underline-offset: 3px; }
+
+        /* "Use another device", back to the list */
+        :host(ak-stage-authenticator-validate-code) .pf-c-button.pf-m-secondary, :host(ak-stage-authenticator-validate-webauthn) .pf-c-button.pf-m-secondary {
+          align-self: flex-start;
+          width: auto;
+          min-height: 19px;
+          padding: 0;
+          border-radius: 4px;
+          background: none;
+          color: var(--aw-magenta);
+          font: 400 13px/19px var(--aw-font-data);
+        }
+        :host(ak-stage-authenticator-validate-code) .pf-c-button.pf-m-secondary:hover, :host(ak-stage-authenticator-validate-webauthn) .pf-c-button.pf-m-secondary:hover { background: none; color: var(--aw-magenta-hover); text-decoration: underline; text-underline-offset: 3px; }
+
+        /* ---- Who is signing in ---- */
+        ak-form-static { display: block; flex: none; margin: 0; }
+        :host(ak-form-static) { display: var(--aw-who, flex) !important; align-items: center; gap: 12px; min-height: 50px; padding: 0 14px 0 8px; border: 1px solid var(--aw-hair); border-radius: var(--aw-radius-control); background: var(--aw-field); }
+        :host(ak-form-static:not([username])) { display: none !important; }
+        :host(ak-form-static) .primary-content { display: flex; align-items: center; flex: 1; gap: 12px; min-width: 0; }
+        :host(ak-form-static) .pf-c-avatar { content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' width='32' height='32'%3E%3Crect width='32' height='32' fill='%231A2233'/%3E%3Ccircle cx='16' cy='12.5' r='4.5' fill='%23EEF3FA'/%3E%3Cpath d='M7.5 25a8.5 6.5 0 0 1 17 0z' fill='%23EEF3FA'/%3E%3C/svg%3E"); width: 32px; height: 32px; border-radius: 16px; } /* Authentik paints initials in any colour */
+        :host(ak-form-static) .username { font: 400 14px/20px var(--aw-font-data); color: var(--aw-bright); overflow-wrap: anywhere; }
+        :host(ak-form-static) .links { flex: none; }
+
+        /* ---- The lists of devices and of ways to set one up ---- */
+        :host(ak-stage-authenticator-validate) .authenticator-button {
+          display: flex;
+          align-items: center;
+          gap: 14px;
+          width: 100%;
+          margin: 0;
+          padding: 12px 15px;
+          border: 1px solid var(--aw-hair);
+          border-radius: var(--aw-radius-control);
+          background: var(--aw-field);
+          color: var(--aw-bright);
+          text-align: left;
+          white-space: normal;
+        }
+        :host(ak-stage-authenticator-validate) .authenticator-button:hover { background: var(--aw-hover); }
+        :host(ak-stage-authenticator-validate) .authenticator-button .fas { flex: none; width: 24px; margin: 0; padding: 0; font-size: 18px; text-align: center; color: var(--aw-fg); }
+        :host(ak-stage-authenticator-validate) .authenticator-button .pf-c-title { margin: 0; font: 600 14px/20px var(--aw-font-data); color: var(--aw-bright); }
+        :host(ak-stage-authenticator-validate) .authenticator-button p { font: 500 13px/19px var(--aw-font-reading); color: var(--aw-fg); }
+        :host(ak-stage-authenticator-validate) fieldset { gap: 12px; min-width: 0; margin: 0; padding: 0 !important; border: 0; }
+        :host(ak-stage-authenticator-validate) legend.pf-c-title { margin: 0 0 12px !important; padding: 0 !important; font: 500 15px/23px var(--aw-font-reading); color: var(--aw-fg); }
+
+        :host(ak-stage-authenticator-static) .token-list { padding-left: 20px; }
+
+        /* ---- Set up an authenticator app ---- */
+        :host(ak-stage-authenticator-totp) .qr-container { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 16px; }
+        :host(ak-stage-authenticator-totp) qr-code { display: block; flex: none; width: 132px; height: 132px; border-radius: 8px; overflow: hidden; background: #fff; line-height: 0; }
+        :host(ak-stage-authenticator-totp) qr-code::part(svg) { display: block; width: 132px; height: 132px; } /* has its own margin */
+        :host(ak-stage-authenticator-totp) .qr-buttons { flex-direction: column; align-items: flex-start; gap: 10px; margin: 0; }
+        :host(ak-stage-authenticator-totp) .qr-container .qr-buttons .pf-c-button { width: auto; min-height: 32px; padding: 0 12px; border-radius: 8px; font: 400 13px/19px var(--aw-font-data); }
+        :host(ak-stage-authenticator-totp) .qr-buttons .pf-c-button__progress { display: none; }
+        :host(ak-stage-authenticator-totp) .pf-c-form p:not(.pf-c-form__helper-text) { font: 500 13px/19px var(--aw-font-reading); }
+
+        /* ---- Consent, access denied, signed out ---- */
+        :host(ak-stage-consent) .pf-c-title { margin: 0 !important; font: 500 15px/23px var(--aw-font-reading); color: var(--aw-fg); }
+        :host(ak-stage-consent) .pf-c-list { margin: 0; padding-left: 20px; font: 500 15px/23px var(--aw-font-reading); color: var(--aw-fg); }
+        .pf-c-empty-state { --pf-c-empty-state--PaddingTop: 0; --pf-c-empty-state--PaddingBottom: 0; }
+        :host(ak-stage-session-end) { --aw-who: none; } /* no "Not you?" for a person who just left */
+        /* "Log back into ..." comes first, as the main button; the overview only when there is no such link */
+        :host(ak-stage-session-end) .pf-c-form:has(#logout + a) .pf-m-primary { display: none; }
+        :host(ak-stage-session-end) #logout { order: 2; }
+        :host(ak-stage-session-end) #logout + a { order: 1; background-color: var(--aw-magenta); color: var(--aw-ink); font-weight: 600; }
+        :host(ak-stage-session-end) #logout + a:hover { background-color: var(--aw-magenta-hover); }
+
+        /* ---- Refusals and errors: Authentik's plain pages, without components ---- */
+        .pf-c-login__main .pf-c-form { gap: 20px; font: 500 15px/23px var(--aw-font-reading); color: var(--aw-fg); }
+        .pf-c-login__main .ak-c-form-static { display: flex; align-items: center; justify-content: space-between; min-height: 50px; padding: 0 14px 0 8px; border: 1px solid var(--aw-hair); border-radius: var(--aw-radius-control); background: var(--aw-field); font: 400 14px/20px var(--aw-font-data); color: var(--aw-bright); }
+        .pf-c-login__main .ak-c-form-static .primary-content { display: flex; align-items: center; gap: 12px; }
+        .pf-c-login__main .ak-c-form-static .pf-c-avatar { width: 32px; height: 32px; margin: 0; border-radius: 16px; content: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' width='32' height='32'%3E%3Crect width='32' height='32' fill='%231A2233'/%3E%3Ccircle cx='16' cy='12.5' r='4.5' fill='%23EEF3FA'/%3E%3Cpath d='M7.5 25a8.5 6.5 0 0 1 17 0z' fill='%23EEF3FA'/%3E%3C/svg%3E"); }
+        .pf-c-login__main .pf-c-form .pf-c-title { display: flex; align-items: center; gap: 12px; margin: 0; font: 500 15px/23px var(--aw-font-reading); letter-spacing: 0; color: var(--aw-fg); }
+        .pf-c-login__main .pf-c-form p { margin: 0; }
+        .pf-c-login__main .pf-c-button.pf-m-primary { display: flex; align-items: center; justify-content: center; min-height: 42px; padding: 0 20px; border-radius: var(--aw-radius-control); background-color: var(--aw-magenta); color: var(--aw-ink); font: 600 14px/20px var(--aw-font-data); }
+        .pf-c-login__main .pf-c-button.pf-m-primary:hover { background-color: var(--aw-magenta-hover); }
+        .pf-c-login__main .pf-c-button:focus-visible { outline: 2px solid var(--aw-bright); outline-offset: 2px; }
+
+        /* ---- "Copied", and other notices in the corner ---- */
+        .pf-c-alert-group.pf-m-toast { min-width: 0; max-width: min(400px, calc(100vw - 32px)); }
+        .pf-c-alert-group.pf-m-toast .pf-c-alert { max-width: 100%; border: 1px solid var(--aw-hair); border-radius: var(--aw-radius-control); background: var(--aw-raise); box-shadow: none; }
+        .pf-c-alert-group.pf-m-toast .pf-c-alert p { overflow-wrap: anywhere; }
+
+        /* ---- While it loads ---- */
+        .ak-c-flow-overlay { --ak-c-flow-overlay--BackgroundColor: var(--aw-glass-solid); border-radius: var(--aw-radius-card); }
+
+        /* ---- Words. Authentik's own texts stay for other languages, and for everything that is not listed here. The replaced text is
+                still in the page at size 0, so a screen reader reads both. ---- */
+        :host(ak-stage-identification:lang(en)) .pf-c-form::after { content: "Staff only. Players sign in from the launcher."; font: 500 13px/19px var(--aw-font-reading); color: var(--aw-fg); }
+        :host(ak-stage-identification:lang(en)) .pf-c-button.pf-m-primary[type="submit"] { font-size: 0; }
+        :host(ak-stage-identification:lang(en)) .pf-c-button.pf-m-primary[type="submit"]::before { content: "Sign in"; position: static; border: 0; font-size: 14px; }
+
+        :host(ak-stage-authenticator-validate:lang(en)) ak-flow-card { --aw-title-own-size: 0px; --aw-title: "Enter your code"; }
+        :host(ak-stage-authenticator-validate:lang(en)) ak-flow-card:has([name="device-challenges"]) { --aw-title: "Choose a device"; }
+        :host(ak-stage-authenticator-validate:lang(en)) ak-flow-card:has(ak-stage-authenticator-validate-webauthn) { --aw-title: "Use your passkey"; }
+        :host(ak-stage-authenticator-validate:lang(en)) ak-flow-card:has([name="stages"]) { --aw-title: "Secure your account"; }
+        :host(ak-stage-authenticator-webauthn:lang(en)) ak-flow-card { --aw-title-own-size: 0px; --aw-title: "Set up a passkey"; }
+        :host(ak-stage-authenticator-totp:lang(en)) ak-flow-card { --aw-title-own-size: 0px; --aw-title: "Set up sign-in codes"; }
+
+        :host(ak-stage-authenticator-validate-code:lang(en)) .pf-c-form__group:has([inputmode="numeric"]) .pf-c-form__label-text { display: block; font-size: 0; line-height: 0; }
+        :host(ak-stage-authenticator-validate-code:lang(en)) .pf-c-form__group:has([inputmode="numeric"]) .pf-c-form__label-text::before { content: "Code from your authenticator app"; display: block; font-size: 13px; line-height: 19px; }
+        :host(ak-stage-authenticator-validate-code:lang(en)) .pf-c-form__group:has([inputmode="numeric"]) #validation-code-help { display: none; }
+        :host(ak-stage-authenticator-validate-code:lang(en)) .pf-c-button.pf-m-secondary, :host(ak-stage-authenticator-validate-webauthn:lang(en)) .pf-c-button.pf-m-secondary { font-size: 0; }
+        :host(ak-stage-authenticator-validate-code:lang(en)) .pf-c-button.pf-m-secondary::before, :host(ak-stage-authenticator-validate-webauthn:lang(en)) .pf-c-button.pf-m-secondary::before { content: "Use another device"; position: static; border: 0; font-size: 13px; }
+
+        :host(ak-stage-authenticator-totp:lang(en)) .pf-c-form p:not(.pf-c-form__helper-text) { order: 1; font-size: 0; line-height: 0; }
+        :host(ak-stage-authenticator-totp:lang(en)) .pf-c-form p:not(.pf-c-form__helper-text)::before { content: "Scan this with your authenticator app, then type the code it shows. Staff cannot skip this step."; display: block; font-size: 13px; line-height: 19px; }
+        :host(ak-stage-authenticator-totp:lang(en)) .pf-c-form__group { order: 2; }
+        :host(ak-stage-authenticator-totp:lang(en)) .qr-buttons::before { content: "Can't scan it?"; font: 400 13px/19px var(--aw-font-data); color: var(--aw-fg); }
+        :host(ak-stage-authenticator-totp:lang(en)) .qr-buttons .pf-c-button:first-of-type { display: none; }
+        :host(ak-stage-authenticator-totp:lang(en)) .qr-container .qr-buttons .pf-c-button { font-size: 0; }
+        :host(ak-stage-authenticator-totp:lang(en)) .qr-buttons .pf-c-button::before { content: "Copy key"; position: static; border: 0; font-size: 13px; }
+        :host(ak-stage-authenticator-totp:lang(en)) .pf-c-form__label-text { display: block; font-size: 0; line-height: 0; }
+        :host(ak-stage-authenticator-totp:lang(en)) .pf-c-form__label-text::before { content: "Code"; display: block; font-size: 13px; line-height: 19px; }
+
+        :host(ak-stage-session-end:lang(en)) .pf-c-form p:not(.pf-c-form__helper-text) { font-size: 0; line-height: 0; }
+        :host(ak-stage-session-end:lang(en)) .pf-c-form p:not(.pf-c-form__helper-text)::before { content: "You left this tool. You may still be signed in to other AethyrWatch tools."; display: block; font-size: 15px; line-height: 23px; }
+        :host(ak-stage-session-end:lang(en)) #logout, :host(ak-stage-session-end:lang(en)) #logout + a { font-size: 0; }
+        :host(ak-stage-session-end:lang(en)) #logout::before { content: "Sign out of everything"; position: static; border: 0; font-size: 14px; }
+        :host(ak-stage-session-end:lang(en)) #logout + a::before { content: "Sign in again"; position: static; border: 0; font-size: 14px; }
+
+        /* The page before OTF: this flow is for OTF alone (blueprints/40-theme.yaml). Its text says what OTF's scopes give it: openid
+           and profile, so the name and the groups. Change the text when the scopes change. Any other consent page lists the scopes. */
+        html:lang(en) ak-flow-executor[slug="aethyrwatch-otf-consent"] {
+          --aw-consent-own: none;
+          --aw-consent: "OTF plans and applies the server infrastructure. It will see your name and staff groups.";
+          --aw-consent-note: "OTF keeps its own look after this page.";
+        }
+        :host(ak-stage-consent) .pf-c-form__group:not(.pf-m-action)::before { content: var(--aw-consent, none); }
+        :host(ak-stage-consent) .pf-c-form__group .pf-c-title, :host(ak-stage-consent) .pf-c-form__group p, :host(ak-stage-consent) .pf-c-list { display: var(--aw-consent-own, block); }
+        :host(ak-stage-consent) .pf-c-form::after { content: var(--aw-consent-note, none); font: 500 13px/19px var(--aw-font-reading); }
+
+        /* ---- Tablets and phones: the mark on top, the card below it ---- */
+        @media (max-width: 1099px) {
+          body:has(.pf-c-login)::before, body:has(ak-flow-executor)::before { background-image: url("/static/dist/assets/aethyrwatch/backdrop-phone.svg"); background-position: calc(50% + 10px) -110px; background-size: 560px 520px; }
+          .pf-c-login[data-layout] { align-items: center; padding: 300px 24px 33px; }
+          .pf-c-login[data-layout] .pf-c-login__main { margin-block: 0 auto; }
+          .pf-c-login__main { --aw-field-font: 16px; } /* below 16 px, an iPhone zooms in on a field */
+        }
+        @media (max-width: 599px) {
+          .pf-c-alert-group.pf-m-toast { top: 16px !important; right: 16px !important; bottom: auto !important; left: 16px !important; max-width: none; } /* not over the button */
+          .pf-c-login[data-layout] { align-items: stretch; gap: 14px; padding: 24px 16px 10px; }
+          .pf-c-login[data-layout] .pf-c-login__main { width: 100%; margin-block: auto 0; padding: 22px; }
+          .pf-c-login[data-layout] .pf-c-login__footer { padding-inline: 4px; }
+          :host(ak-flow-card) .pf-c-title, .pf-c-login__main .pf-c-login__main-header .pf-c-title { font-size: var(--aw-title-own-size, 20px); line-height: var(--aw-title-own-size, 26px); }
+          :host(ak-flow-card) .pf-c-title::after { font-size: 20px; line-height: 26px; }
+        }
+
+        /* ---- Motion ---- */
+        @media (prefers-reduced-motion: no-preference) {
+          .pf-c-login[data-layout] .pf-c-login__main { animation: aw-rise var(--aw-move) var(--aw-ease-out) both; }
+          :host([part="challenge"]) .pf-c-button { transition: background-color var(--aw-fast), transform var(--aw-press); }
+          :host([part="challenge"]) .pf-c-button:active { transform: scale(0.98); }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+        }
+        @keyframes aw-rise { from { opacity: 0; transform: translateY(12px); } }
+
+  # Our own sign-in and signed-out flows. Authentik applies its default blueprints again after an upgrade, in no fixed order,
+  # and they would put their titles and fields back if we changed the default flows.
+  # Name and password are on one card: the first stage checks both. The MFA stage is Authentik's own, set by 20-mfa.yaml.
+  - model: authentik_flows.flow
+    id: sign-in
+    identifiers: { slug: aethyrwatch-sign-in }
+    attrs:
+      name: Sign in
+      title: Sign in to the panel
+      designation: authentication
+      authentication: none
+      layout: stacked
+  - model: authentik_stages_identification.identificationstage
+    id: sign-in-who
+    identifiers: { name: aethyrwatch-sign-in }
+    attrs:
+      user_fields: [username]
+      password_stage: !Find [authentik_stages_password.passwordstage, [name, default-authentication-password]]
+  - model: authentik_flows.flowstagebinding
+    identifiers: { order: 10, target: !KeyOf sign-in, stage: !KeyOf sign-in-who }
+  - model: authentik_flows.flowstagebinding
+    identifiers: { order: 20, target: !KeyOf sign-in, stage: !Find [authentik_stages_authenticator_validate.authenticatorvalidatestage, [name, default-authentication-mfa-validation]] }
+  - model: authentik_flows.flowstagebinding
+    identifiers: { order: 30, target: !KeyOf sign-in, stage: !Find [authentik_stages_user_login.userloginstage, [name, default-authentication-login]] }
+  - model: authentik_brands.brand
+    identifiers: { domain: authentik-default }
+    attrs: { flow_authentication: !KeyOf sign-in }
+
+  # Signed out of one tool. It shows once a provider has this flow as its invalidation_flow.
+  - model: authentik_flows.flow
+    identifiers: { slug: aethyrwatch-signed-out }
+    attrs:
+      name: Signed out
+      title: You are signed out
+      designation: invalidation
+      authentication: none
+      layout: stacked
+
+  # The page before OTF. It shows once OTF's provider has this flow as its authorization_flow.
+  - model: authentik_flows.flow
+    id: otf-consent
+    identifiers: { slug: aethyrwatch-otf-consent }
+    attrs:
+      name: Before OTF
+      title: Continue to %(app)s
+      designation: authorization
+      authentication: require_authenticated
+      layout: stacked
+  - model: authentik_stages_consent.consentstage
+    id: otf-consent-stage
+    identifiers: { name: aethyrwatch-otf-consent }
+    attrs: { mode: always_require }
+  - model: authentik_flows.flowstagebinding
+    identifiers: { order: 0, target: !KeyOf otf-consent, stage: !KeyOf otf-consent-stage }

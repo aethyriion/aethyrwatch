@@ -1,0 +1,14 @@
+# Every way into the cluster. There is no ingress controller and no open port: cloudflared dials out to Cloudflare, and sends each
+# name to one service. A name needs a DNS record too (hosts in infra/bootstrap/cloud/cloudflare.tf), and its service a policy that lets cloudflared in.
+tunnel: ${TUNNEL_ID}
+credentials-file: /etc/cloudflared/secret/credentials.json
+metrics: 0.0.0.0:2000
+no-autoupdate: true
+ingress:
+  - { hostname: auth.aethyrwatch.gg, service: "http://authentik-server.authentik.svc.cluster.local:80" }
+  - { hostname: panel.aethyrwatch.gg, service: "http://panel.panel.svc.cluster.local:8080" }
+  # OTF serves its metrics and profiles to anyone who asks.
+  - { hostname: otf.aethyrwatch.gg, path: "^/+(metrics|debug)(/|$)", service: "http_status:404" }
+  - { hostname: otf.aethyrwatch.gg, service: "http://otf.otf.svc.cluster.local:8080" }
+  - { hostname: grafana.aethyrwatch.gg, service: "http://grafana.monitoring.svc.cluster.local:3000" }
+  - { service: "http_status:404" }

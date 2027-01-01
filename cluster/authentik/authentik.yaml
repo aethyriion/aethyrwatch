@@ -1,0 +1,49 @@
+# The staff's sign-in. Players never come here: their accounts are the game server's.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata: { name: authentik }
+spec: { interval: 24h, url: https://charts.goauthentik.io }
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: authentik }
+spec:
+  interval: 1h
+  timeout: 15m
+  chart:
+    spec:
+      chart: authentik
+      version: 2026.11.1
+      sourceRef: { kind: HelmRepository, name: authentik }
+  values:
+    global:
+      image: { digest: sha256:14657b22a2a406c7f33bf4884c6bef5ae69ac328fd9e8df183adccd9b28f1c9d }
+      envFrom: [{ secretRef: { name: authentik-env } }]
+      env:
+        - { name: AUTHENTIK_WEB__BASE_URL, value: "https://auth.aethyrwatch.gg" }
+        - { name: AUTHENTIK_WEB__WORKERS, value: "1" }
+        - { name: AUTHENTIK_WORKER__PROCESSES, value: "1" }
+        - { name: AUTHENTIK_WORKER__THREADS, value: "2" }
+        - { name: AUTHENTIK_OUTPOSTS__DISCOVER, value: "false" }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+    authentik:
+      error_reporting: { enabled: false }
+      disable_update_check: true # updates come through this repository
+      postgresql: { host: pg-rw.databases.svc.cluster.local, name: authentik, user: authentik }
+    blueprints: { configMaps: [aethyrwatch-blueprints] }
+    serviceAccount: { create: false } # it manages no outposts in the cluster
+    server:
+      volumes: [{ name: theme, configMap: { name: aethyrwatch-theme } }] # authentik-theme/
+      volumeMounts: [{ name: theme, mountPath: /web/dist/assets/aethyrwatch, readOnly: true }]
+      containerSecurityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+      resources: { requests: { cpu: 100m, memory: 640Mi }, limits: { memory: 1Gi } }
+    worker:
+      containerSecurityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+      resources: { requests: { cpu: 50m, memory: 448Mi }, limits: { memory: 896Mi } }
+      livenessProbe: { periodSeconds: 60, timeoutSeconds: 15 } # each check starts a whole Python
+      readinessProbe: { periodSeconds: 60, timeoutSeconds: 15 }

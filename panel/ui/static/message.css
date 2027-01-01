@@ -1,0 +1,8 @@
+/* For the few pages that the Go program writes itself: a sign-in that failed or was refused. */
+:root { color-scheme: dark; }
+body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0a0e14; color: #c9d4e3; font: 500 15px/1.5 system-ui, sans-serif; }
+main { max-width: 26rem; margin: 20px; padding: 24px; border: 1px solid rgb(201 212 227 / 0.18); border-radius: 20px; background: #10151e; }
+h1 { margin: 0 0 12px; color: #eef3fa; font-size: 20px; }
+p { margin: 0 0 20px; }
+a { display: inline-block; padding: 10px 20px; border: 2px solid #ff3ea5; border-radius: 12px; color: #eef3fa; text-decoration: none; }
+a:focus-visible { outline: 2px solid #eef3fa; outline-offset: 2px; }

@@ -1,0 +1,8 @@
+# Only while the images are private: the cluster fetches the panel's image with it. A classic GitHub token of the reader account with
+# read:packages and nothing else. Delete this file and the one made from it when the images are public.
+apiVersion: v1
+kind: Secret
+metadata: { name: ghcr, namespace: panel }
+type: kubernetes.io/dockerconfigjson
+stringData:
+  .dockerconfigjson: '{"auths":{"ghcr.io":{"username":"<input:registry-username|GitHub name of the reader account>","password":"<input:cluster-token|Its token for the cluster: read:packages>"}}}'

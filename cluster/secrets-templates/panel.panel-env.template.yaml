@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Secret
+metadata: { name: panel-env, namespace: panel }
+stringData:
+  DATABASE_URL: "postgres://panel:<gen:db-panel>@pg-rw.databases.svc.cluster.local:5432/panel?sslmode=require"
+  AUDIT_KEY: <gen:panel-audit> # never change it: it proves that the audit log is whole
+  OIDC_CLIENT_SECRET: <gen:oidc-panel>
+  BACKUP_ACCESS_KEY_ID: <input:backups-key-id|R2 backups token: Access Key ID>
+  BACKUP_SECRET_ACCESS_KEY: <input:backups-key|R2 backups token: Secret Access Key>

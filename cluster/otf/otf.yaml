@@ -1,0 +1,59 @@
+# OTF plans and applies infra/servers (https://otf.aethyrwatch.gg). It holds the state and the keys that can create and delete
+# game servers, and runs Terraform in this pod. README.md says why no pull request can start a run here.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: otfd, labels: { app: otfd } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: otfd } }
+  template:
+    metadata: { labels: { app: otfd } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 4096
+        runAsGroup: 4096
+        fsGroup: 4096
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: otfd
+          image: leg100/otfd:0.6.3@sha256:b7cb40db96b1240d19c531a14bf71542595942ba3d499465dadd921af309cad6
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          ports: [{ name: http, containerPort: 8080 }]
+          env:
+            - { name: OTF_ADDRESS, value: ":8080" }
+            - { name: OTF_HOSTNAME, value: otf.aethyrwatch.gg }
+            - { name: OTF_DATABASE, value: "postgres://pg-rw.databases.svc.cluster.local:5432/otf?sslmode=require" }
+            - { name: PGUSER, value: otf }
+            - { name: OTF_DEFAULT_ENGINE, value: terraform }
+            - { name: OTF_RESTRICT_ORG_CREATION, value: "true" }
+            - { name: OTF_OIDC_NAME, value: authentik }
+            - { name: OTF_OIDC_ISSUER_URL, value: "https://auth.aethyrwatch.gg/application/o/otf/" }
+            - { name: OTF_OIDC_CLIENT_ID, value: otf }
+            - { name: OTF_OIDC_USERNAME_CLAIM, value: sub }
+            - { name: OTF_OIDC_SCOPES, value: "openid,profile" }
+            - { name: OTF_ENGINE_BINS_DIR, value: /cache/engine-bins }
+            - { name: OTF_CONCURRENCY, value: "1" }
+          envFrom: [{ secretRef: { name: otf-env } }]
+          startupProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 5, failureThreshold: 60 }
+          readinessProbe: { httpGet: { path: /healthz, port: http } }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, failureThreshold: 5 }
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 1Gi } # a plan runs in here: Terraform and two providers took 424 MiB in a test
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: cache, mountPath: /cache }
+      volumes:
+        - { name: tmp, emptyDir: { sizeLimit: 3Gi } }
+        - { name: cache, emptyDir: { sizeLimit: 2Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: otf }
+spec:
+  selector: { app: otfd }
+  ports: [{ name: http, port: 8080, targetPort: http }]

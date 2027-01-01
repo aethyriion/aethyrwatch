@@ -1,0 +1,36 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: postgres }
+spec:
+  podSelector: { matchLabels: { cnpg.io/cluster: pg } }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchExpressions: [{ key: kubernetes.io/metadata.name, operator: In, values: [authentik, otf, panel] }] }
+      ports: [{ port: 5432, protocol: TCP }]
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: cnpg-system } }
+      ports: [{ port: 8000, protocol: TCP }, { port: 5432, protocol: TCP }]
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+      ports: [{ port: 9187, protocol: TCP }]
+    - from: [{ podSelector: { matchLabels: { app: dump } } }]
+      ports: [{ port: 5432, protocol: TCP }]
+  egress: # R2, and the Kubernetes API, which the instance manager reports to
+    - ports: [{ port: 443, protocol: TCP }, { port: 6443, protocol: TCP }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: dump }
+spec:
+  podSelector: { matchLabels: { app: dump } }
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to: [{ podSelector: { matchLabels: { cnpg.io/cluster: pg } } }]
+      ports: [{ port: 5432, protocol: TCP }]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: monitoring } }
+          podSelector: { matchLabels: { app: victoria-metrics } }
+      ports: [{ port: 8428, protocol: TCP }]
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16] } }] # R2
+      ports: [{ port: 443, protocol: TCP }]

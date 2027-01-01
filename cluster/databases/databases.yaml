@@ -1,0 +1,14 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata: { name: authentik }
+spec: { name: authentik, owner: authentik, cluster: { name: pg }, databaseReclaimPolicy: retain }
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata: { name: otf }
+spec: { name: otf, owner: otf, cluster: { name: pg }, databaseReclaimPolicy: retain }
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata: { name: panel }
+spec: { name: panel, owner: panel, cluster: { name: pg }, databaseReclaimPolicy: retain }

@@ -1,0 +1,61 @@
+{
+  "version": "v1.0.8",
+  "tree": "4f7ddf8bbce833db5cb6e69d0c3db705a1bf6d35",
+  "imported": "2026-12-31",
+  "from": {
+    "version": null,
+    "tree": null
+  },
+  "changes": [
+    {
+      "key": "sign_in",
+      "what": "Sign-in protocol (OWS3)",
+      "result": "same"
+    },
+    {
+      "key": "pack",
+      "what": "Data pack format",
+      "result": "same"
+    },
+    {
+      "key": "profile",
+      "what": "Client profile format",
+      "result": "same"
+    },
+    {
+      "key": "build",
+      "what": "Supported game build",
+      "result": "same"
+    },
+    {
+      "key": "acts",
+      "what": "Admin acts the agent uses",
+      "result": "same"
+    },
+    {
+      "key": "ports",
+      "what": "Ports",
+      "result": "same"
+    },
+    {
+      "key": "switches",
+      "what": "Switches we set",
+      "result": "same"
+    },
+    {
+      "key": "texts",
+      "what": "Server texts the agent reads",
+      "result": "same"
+    },
+    {
+      "key": "licence",
+      "what": "LICENSE and NOTICE",
+      "result": "same"
+    },
+    {
+      "key": "dockerfile",
+      "what": "Upstream's Dockerfile",
+      "result": "same"
+    }
+  ]
+}

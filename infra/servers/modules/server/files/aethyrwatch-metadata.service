@@ -1,0 +1,14 @@
+[Unit]
+Description=Close the metadata service once cloud-init has read it
+# The name of cloud-init's network stage changed between its versions; an unknown name does no harm.
+After=cloud-init-local.service cloud-init.service cloud-init-network.service
+Before=docker.service aethyrwatch-setup.service
+DefaultDependencies=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/aethyrwatch/metadata.nft
+
+[Install]
+WantedBy=multi-user.target

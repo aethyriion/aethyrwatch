@@ -1,0 +1,36 @@
+# The write-ahead log goes to R2 all the time and a full copy each night, so a restore can stop at any minute of the last 14 days.
+# How to restore: README.md in cluster/. A stolen key of the bucket could delete these: a lock on them is not possible, because the tool
+# writes some of its files twice. dump.yaml makes the copies that are locked.
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata: { name: r2 }
+spec:
+  retentionPolicy: 14d
+  configuration:
+    destinationPath: s3://aethyrwatch-postgres/
+    endpointURL: https://${R2_HOST}
+    s3Credentials:
+      accessKeyId: { name: r2-postgres, key: ACCESS_KEY_ID }
+      secretAccessKey: { name: r2-postgres, key: ACCESS_SECRET_KEY }
+      region: { name: r2-postgres, key: REGION }
+      sseCustomerKey: { name: r2-postgres, key: ENCRYPTION_KEY } # R2 encrypts with it and forgets it
+    wal: { compression: gzip }
+    data: { compression: gzip }
+  instanceSidecarConfiguration:
+    env: # R2 does not know the newer checksums that boto3 sends by itself
+      - { name: AWS_REQUEST_CHECKSUM_CALCULATION, value: when_required }
+      - { name: AWS_RESPONSE_CHECKSUM_VALIDATION, value: when_required }
+    resources:
+      requests: { cpu: 10m, memory: 64Mi }
+      limits: { memory: 256Mi }
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata: { name: nightly }
+spec:
+  schedule: "0 30 9 * * *" # with seconds, UTC
+  immediate: true
+  backupOwnerReference: self
+  cluster: { name: pg }
+  method: plugin
+  pluginConfiguration: { name: barman-cloud.cloudnative-pg.io }

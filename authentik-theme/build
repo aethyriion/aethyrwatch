@@ -1,0 +1,37 @@
+#!/usr/bin/env -S python3 -I
+"""Puts theme.css into the blueprint that the cluster mounts, blueprints/40-theme.yaml. Usage: build | build --check (CI)."""
+import re
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+OUT = HERE / "blueprints/40-theme.yaml"
+MOUNT = "/static/dist/assets/aethyrwatch/"
+
+
+def main():
+    if sys.argv[1:] not in ([], ["--check"]):
+        sys.exit(__doc__)
+    css, template = (HERE / "theme.css").read_text(), (HERE / "40-theme.template.yaml").read_text()
+    errors = []
+    for number, line in enumerate(css.splitlines(), 1):
+        if re.search("[<>&]", line):
+            errors.append(f"theme.css:{number}: Authentik escapes < > and &, so the rule would break")
+    for url in re.findall(r'url\("(?!data:)([^"]+)"\)', css) + re.findall(r": (/static/\S+)", template):
+        if not url.startswith(MOUNT) or not (HERE / "assets" / url.removeprefix(MOUNT)).is_file():
+            errors.append(f"not in assets/: {url}")
+    token = re.compile(r"^\s*(--aw-[\w-]+):\s*([^;]+);", re.M)
+    brand = dict(token.findall((HERE.parent / "brand/tokens.css").read_text()))
+    root = css[css.index("---- Tokens"):css.index("/* PatternFly's")]
+    errors += [f"theme.css: {name} is not the value in brand/tokens.css" for name, value in token.findall(root) if brand.get(name) != value]
+    if errors:
+        sys.exit("\n".join(errors))
+    text = template.replace("        @CSS@\n", "".join(f"        {line}\n" if line else "\n" for line in css.splitlines()))
+    if not sys.argv[1:]:
+        OUT.write_text(text)
+    elif not OUT.is_file() or OUT.read_text() != text:
+        sys.exit("blueprints/40-theme.yaml is old: run authentik-theme/build")
+    print(f"theme: {len(css)} bytes of CSS, fine")
+
+
+main()

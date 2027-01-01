@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# What CI checks of infra/, cluster/, scripts/ and .github/. It needs no account and changes nothing outside a temporary folder.
+# shellcheck disable=SC2329 # step calls the functions
+set -uo pipefail
+cd "$(dirname "$0")/.." || exit
+failed=0
+step() { # name, command...
+  local name=$1 out
+  shift
+  if out=$("$@" 2>&1); then echo "ok      $name"; else echo "FAILED  $name"; echo "$out"; failed=1; fi
+}
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+terraform_root() {
+  TF_DATA_DIR="$tmp/tf-${1//\//-}" terraform -chdir="$1" init -backend=false -input=false -lockfile=readonly >/dev/null &&
+    TF_DATA_DIR="$tmp/tf-${1//\//-}" VULTR_API_KEY=unused terraform -chdir="$1" validate -no-color
+}
+terraform_test() { TF_DATA_DIR="$tmp/tf-infra-servers" terraform -chdir=infra/servers test -no-color; }
+manifests() {
+  local dir
+  for dir in cluster/*/kustomization.yaml; do
+    dir=${dir%/kustomization.yaml}
+    # Flux allows files from elsewhere in the repository, as for authentik-theme/.
+    kubectl kustomize --load-restrictor LoadRestrictionsNone "$dir" >"$tmp/${dir##*/}.yaml" || return 1
+  done
+  cp cluster/panel/panel.yaml "$tmp/panel-app.yaml" # not in its kustomization until there is an image
+  kubeconform -strict -summary -kubernetes-version 1.36.1 -schema-location default \
+    -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' "$tmp"/*.yaml
+}
+pinned() {
+  ! grep -rnE '^\s*-?\s*image(Name)?: \S' cluster image | grep -vE '@sha256:([0-9a-f]{64}|REPLACE-ME)|image: \{|^cluster/README' &&
+    ! git grep -niE '^FROM |^#\s*syntax\s*=' -- '*Dockerfile*' ':!server' | grep -viE '@sha256:[0-9a-f]{64}|FROM scratch$' &&
+    ! grep -rnE 'tag: ' cluster infra/bootstrap | grep -v '@sha256:' &&
+    ! grep -rnE 'uses: ' .github/workflows | grep -vE '@[0-9a-f]{40} # v'
+}
+private_names() { # nothing of anybody's own network or PC, but for the ranges that network policies leave out
+  ! git grep -nIE '192\.168\.|(^|[^0-9.])10\.[0-9]+\.[0-9]+\.[0-9]+|/home/[a-z]|[a-z0-9-]\.(home|lan)($|[^a-z(])|aethyriion\.dev|linode' -- ':!server' ':!scripts/validate' ':!**/package-lock.json' ':!**/go.sum' |
+    grep -viE 'except: \[10\.0\.0\.0/8, 172\.16\.0\.0/12, 192\.168\.0\.0/16, '
+}
+
+step "no game data, keys or secrets" scripts/guard --all
+step "server/ is the recorded import" scripts/release check
+step "nothing private" private_names
+step "everything is pinned" pinned
+step "terraform fmt" terraform fmt -check -recursive infra
+for root in infra/bootstrap/cloud infra/bootstrap/cluster infra/servers; do step "terraform $root" terraform_root "$root"; done
+step "who can reach a game server" terraform_test
+step "our licence is OpenWatch's" cmp LICENSE server/LICENSE
+step "manifests" manifests
+step "shell scripts" shellcheck scripts/validate infra/servers/modules/server/files/*.sh
+step "python scripts" python3 -I -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' scripts/lib/*.py scripts/{guard,import-openwatch,release,pack-publish,secrets-init,otf-workspace,vultr-orphans}
+step "workflows" actionlint
+step "workflow security" zizmor --offline --pedantic .github/workflows
+exit $failed

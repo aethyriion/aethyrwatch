@@ -1,0 +1,8 @@
+# The password of the database role panel. panel-env has the same one.
+apiVersion: v1
+kind: Secret
+metadata: { name: db-panel, namespace: databases }
+type: kubernetes.io/basic-auth
+stringData:
+  username: panel # public
+  password: <gen:db-panel>

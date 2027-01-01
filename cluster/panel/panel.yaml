@@ -1,0 +1,49 @@
+# The staff's panel: its site and API at panel.aethyrwatch.gg, the agents' connections, and the public status that the site at
+# aethyrwatch.gg reads. Its settings are in panel/internal/config.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: panel, labels: { app: panel } }
+spec:
+  replicas: 1 # one connection per game server, in memory: never two
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: panel } }
+  template:
+    metadata: { labels: { app: panel } }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      imagePullSecrets: [{ name: ghcr }] # while the image is private. It may be missing.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: panel
+          image: ghcr.io/aethyriion/aethyrwatch-panel:main@sha256:REPLACE-ME # .github/workflows/panel-image.yml prints it
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          ports: [{ name: http, containerPort: 8080 }, { name: metrics, containerPort: 9090 }]
+          env:
+            - { name: PANEL_URL, value: "https://panel.aethyrwatch.gg" }
+            - { name: SITE_ORIGIN, value: "https://aethyrwatch.gg" }
+            - { name: OIDC_ISSUER, value: "https://auth.aethyrwatch.gg/application/o/panel/" }
+            - { name: OIDC_CLIENT_ID, value: panel }
+            - { name: IMAGE_REPOSITORY, value: ghcr.io/aethyriion/aethyrwatch-server }
+            - { name: CLIENT_IP_HEADER, value: Cf-Connecting-Ip } # only cloudflared can reach the port, and Cloudflare sets it
+            - { name: BACKUP_ENDPOINT, value: "https://${R2_HOST}" }
+            - { name: BACKUP_BUCKET, value: aethyrwatch-backups }
+          envFrom:
+            - secretRef: { name: panel-env }
+            - secretRef: { name: registry, optional: true } # while the images are private: to look for new versions
+          readinessProbe: { httpGet: { path: /readyz, port: metrics } }
+          livenessProbe: { httpGet: { path: /healthz, port: metrics }, failureThreshold: 5 }
+          resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 128Mi } }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: { sizeLimit: 64Mi } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: panel }
+spec:
+  selector: { app: panel }
+  ports: [{ name: http, port: 8080, targetPort: http }, { name: metrics, port: 9090, targetPort: metrics }]

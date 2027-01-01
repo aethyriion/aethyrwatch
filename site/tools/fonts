@@ -1,0 +1,21 @@
+#!/bin/sh
+# Makes the web fonts from the full ones. Usage: tools/fonts <folder with the .ttf files> <output folder>
+# Sources, from https://github.com/google/fonts (ofl/): unbounded/Unbounded[wght].ttf, manrope/Manrope[wght].ttf,
+# cascadiamono/CascadiaMono[wght].ttf, saved as Unbounded.ttf, Manrope.ttf and CascadiaMono.ttf.
+# Needs fonttools with brotli: nix shell --impure --expr 'with import <nixpkgs> {}; python3.withPackages (p: [p.fonttools p.brotli])'
+set -eu
+in=$1 out=$2
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+# Latin with accents, and the punctuation that the pages use.
+text='U+0020-007E,U+00A0-00FF,U+2013,U+2014,U+2018,U+2019,U+201C,U+201D,U+2022,U+2026'
+
+make() { # source, weights, output name
+	fonttools varLib.instancer -q -o "$tmp/$3.ttf" "$in/$1" "wght=$2"
+	pyftsubset "$tmp/$3.ttf" --unicodes="$text" --layout-features=kern,liga,ccmp,locl,mark \
+		--flavor=woff2 --no-hinting --desubroutinize --output-file="$out/$3.woff2"
+}
+make Unbounded.ttf 600 unbounded-600
+make Manrope.ttf 500:700 manrope
+make CascadiaMono.ttf 400:600 cascadia-mono

@@ -1,0 +1,18 @@
+# The internet reaches it through cloudflared alone. It sends to its database, and to the internet for the hardware key list and
+# for mail, if that is ever set up.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: authentik }
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: cloudflared } }
+      ports: [{ port: 9000, protocol: TCP }]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: databases } }
+      ports: [{ port: 5432, protocol: TCP }]
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16] } }]
+      ports: [{ port: 443, protocol: TCP }, { port: 587, protocol: TCP }]

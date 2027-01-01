@@ -1,0 +1,220 @@
+# Checks of every pull request and of main. Nothing here has a secret or may write anything, so a stranger's pull request can run
+# it: pull_request and never pull_request_target, GitHub's own runners, and no cache that a later job with more rights reads.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # Which parts a change touches, so that the rest need not run: a private repository has few free minutes. A change of this file, or
+  # one that cannot be told apart, runs all.
+  changes:
+    name: What changed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      infrastructure: ${{ steps.parts.outputs.infrastructure }}
+      agent: ${{ steps.parts.outputs.agent }}
+      panel: ${{ steps.parts.outputs.panel }}
+      authentik: ${{ steps.parts.outputs.authentik }}
+      pages: ${{ steps.parts.outputs.pages }}
+      server: ${{ steps.parts.outputs.server }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: scripts/guard --all # whatever changed
+      - id: parts
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          files=$(git diff --name-only "$BASE...HEAD" --) || files=.github/workflows/ci.yml
+          part() { # name, pattern
+            if grep -qE "^(\.github/workflows/ci\.yml$|$2)" <<<"$files"; then echo "$1=true"; else echo "$1=false"; fi | tee --append "$GITHUB_OUTPUT"
+          }
+          part infrastructure '(infra|cluster|scripts|release|image|server|agent/internal/(policy|redact)|authentik-theme|\.github)/|[^/]+$|panel/Dockerfile'
+          part agent 'agent/'
+          part panel '(panel|agent)/'
+          part authentik '(panel/(internal|cmd)|cluster/authentik|authentik-theme/blueprints)/|panel/(go\.|test-authentik)'
+          part pages '(site|authentik-theme|brand)/'
+          part server '(server|image|release)/'
+
+  infrastructure:
+    name: Infrastructure, manifests, scripts, workflows
+    needs: changes
+    if: needs.changes.outputs.infrastructure == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      KUBECONFORM: 0.8.0
+      ACTIONLINT: 1.7.12
+      ZIZMOR: 1.33.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - name: Install the checkers
+        run: |
+          mkdir -p "$HOME/bin" && cd "$HOME/bin" && echo "$HOME/bin" >>"$GITHUB_PATH"
+          get() { curl --fail --silent --show-error --location --proto '=https' --output archive "$1" && echo "$2  archive" | sha256sum --check --quiet && tar -xzf archive "$3" && rm archive; }
+          get "https://github.com/yannh/kubeconform/releases/download/v$KUBECONFORM/kubeconform-linux-amd64.tar.gz" 9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883 kubeconform
+          get "https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT/actionlint_${ACTIONLINT}_linux_amd64.tar.gz" 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 actionlint
+          get "https://github.com/zizmorcore/zizmor/releases/download/v$ZIZMOR/zizmor-x86_64-unknown-linux-gnu.tar.gz" 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43 zizmor
+      - run: scripts/validate
+
+  agent:
+    name: Agent
+    needs: changes
+    if: needs.changes.outputs.agent == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: agent/go.mod
+          cache: false
+      - run: test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
+      - run: go vet ./...
+      - run: go test -race ./...
+
+  panel:
+    name: Panel
+    needs: changes
+    if: needs.changes.outputs.panel == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: panel/go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: npm ci --no-audit --no-fund && npm run check && npm run lint && npm test && npm run build
+        working-directory: panel/ui
+      - run: panel/test.sh
+
+  pages:
+    name: Public page and sign-in theme
+    needs: changes
+    if: needs.changes.outputs.pages == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: site/check --preview
+      - run: authentik-theme/build --check
+
+  server:
+    name: OpenWatch's own tests, without game data
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - run: go vet ./...
+      # SKIP: a check of Windows paths in the launcher, which fails on Linux in upstream's v1.0.8 as well. We do not run a launcher.
+      - run: go test -skip "$SKIP" ./...
+        env:
+          SKIP: ^TestLaunchRequiresPreparedRelayBuildAndEnablesSettingsRedirectByDefault$
+
+  image:
+    name: The server's image builds
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/release pack || echo "::warning::$(scripts/release pack 2>&1 | head -1)"
+      - name: Build, and ask the program which version it is
+        run: |
+          version=$(jq -r .version release/import.json) commit=$(jq -r .tree release/import.json)
+          docker build -f image/Dockerfile --build-arg OW_COMMIT="$commit" --build-arg OW_RELEASE="$version" --build-arg SOURCE_URL=https://example.org/ci -t server:ci server
+          docker run --rm --entrypoint /app/OpenWatchServer server:ci version | tee /dev/stderr | grep -qF "$version $commit"
+
+  authentik:
+    name: The panel's sign-in with a real Authentik
+    needs: changes
+    if: needs.changes.outputs.authentik == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: panel/go.mod
+          cache: false
+      - run: panel/test-authentik.sh
+
+  # The one check that the ruleset of main asks for: it passes when no job failed, and a job that was not needed did not fail.
+  ci:
+    name: ci
+    if: always()
+    needs: [changes, infrastructure, agent, panel, authentik, pages, server, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: jq --exit-status 'all(.[]; .result == "success" or .result == "skipped") and .changes.result == "success"' <<<"$RESULTS"
+        env:
+          RESULTS: ${{ toJSON(needs) }}

@@ -1,0 +1,4 @@
+# Every app's namespace begins with this: nothing in, nothing out but DNS. The app adds what it needs.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources: [networkpolicy.yaml]

@@ -1,0 +1,5 @@
+ui/node_modules
+ui/.svelte-kit
+web/dist/*
+!web/dist/.gitkeep
+bin

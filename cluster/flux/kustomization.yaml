@@ -1,0 +1,9 @@
+# What Flux applies, in order. infra/bootstrap/cluster points it at this folder.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: flux-system
+resources:
+  - infrastructure.yaml
+  - secrets.yaml
+  - databases.yaml
+  - apps.yaml

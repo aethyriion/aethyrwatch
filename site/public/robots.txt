@@ -1,0 +1,11 @@
+# AethyrWatch is invite-only. Please do not index it.
+# (_headers and the pages also say "noindex", for robots that read a page anyway.)
+User-agent: *
+Disallow: /
+
+# These only draw the preview of a link that a person shared.
+User-agent: Discordbot
+User-agent: Twitterbot
+User-agent: facebookexternalhit
+User-agent: Slackbot-LinkExpanding
+Allow: /

@@ -1,0 +1,52 @@
+# Every namespace refuses privileged pods, root and host access.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cert-manager
+  labels: { pod-security.kubernetes.io/enforce: restricted }
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cnpg-system
+  labels: { pod-security.kubernetes.io/enforce: restricted }
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: databases
+  labels: { pod-security.kubernetes.io/enforce: restricted }
+  annotations: { kustomize.toolkit.fluxcd.io/prune: disabled } # its data must survive a mistake here
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: authentik
+  labels: { pod-security.kubernetes.io/enforce: restricted }
+  annotations: { kustomize.toolkit.fluxcd.io/prune: disabled } # its data must survive a mistake here
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: otf
+  labels: { pod-security.kubernetes.io/enforce: restricted }
+  annotations: { kustomize.toolkit.fluxcd.io/prune: disabled } # its data must survive a mistake here
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: panel
+  labels: { pod-security.kubernetes.io/enforce: restricted }
+  annotations: { kustomize.toolkit.fluxcd.io/prune: disabled } # its data must survive a mistake here
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels: { pod-security.kubernetes.io/enforce: restricted }
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cloudflared
+  labels: { pod-security.kubernetes.io/enforce: restricted }

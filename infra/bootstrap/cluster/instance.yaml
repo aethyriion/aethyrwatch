@@ -1,0 +1,34 @@
+instance:
+  distribution:
+    version: 2.10.2
+    registry: ghcr.io/fluxcd
+  components: [source-controller, kustomize-controller, helm-controller] # no notifications: nothing would receive them
+  cluster:
+    type: kubernetes
+    networkPolicy: true
+  sync:
+    kind: GitRepository
+    ref: refs/heads/main
+    path: cluster/flux
+    interval: 2m
+  kustomize:
+    patches:
+      - target: { kind: Deployment, labelSelector: app.kubernetes.io/part-of=flux }
+        patch: |
+          - op: replace
+            path: /spec/template/spec/containers/0/resources
+            value:
+              requests: { cpu: 20m, memory: 64Mi }
+              limits: { cpu: "1", memory: 256Mi }
+      # A commit that fixes a broken one is applied at once, not after the broken one's timeout. Helm must then try again by itself:
+      # without the second switch, a first install that is interrupted counts as failed for good.
+      - target: { kind: Deployment, name: kustomize-controller }
+        patch: |
+          - op: add
+            path: /spec/template/spec/containers/0/args/-
+            value: --feature-gates=CancelHealthCheckOnNewRevision=true
+      - target: { kind: Deployment, name: helm-controller }
+        patch: |
+          - op: add
+            path: /spec/template/spec/containers/0/args/-
+            value: --feature-gates=CancelHealthCheckOnNewRevision=true,DefaultToRetryOnFailure=true

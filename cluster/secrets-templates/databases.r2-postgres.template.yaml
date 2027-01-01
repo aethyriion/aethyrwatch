@@ -1,0 +1,10 @@
+# An R2 token for the bucket aethyrwatch-postgres alone: Object Read & Write. Only the database's own pods have it.
+apiVersion: v1
+kind: Secret
+metadata: { name: r2-postgres, namespace: databases }
+stringData:
+  ACCESS_KEY_ID: <input:postgres-key-id|R2 postgres token: Access Key ID>
+  ACCESS_SECRET_KEY: <input:postgres-key|R2 postgres token: Secret Access Key>
+  REGION: auto # public
+  # Encrypts the copies. R2 does not keep it: without it they are worthless. It is never changed: cluster/README.md, "Database".
+  ENCRYPTION_KEY: <base64:postgres-encryption>

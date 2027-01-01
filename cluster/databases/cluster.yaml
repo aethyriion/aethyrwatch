@@ -1,0 +1,31 @@
+# One PostgreSQL for everything here, on one volume. A dead node means minutes of downtime, not lost data: the volume stays, and
+# R2 has the backups. Game servers do not need any of this to run.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: pg
+  annotations: { kustomize.toolkit.fluxcd.io/prune: disabled }
+spec:
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-standard-trixie@sha256:2c01920338218c98ca3187ab7a7af35e2398dce8cfda934c37defffbb602843c
+  storage: { storageClass: vultr-block-storage, size: 10Gi } # 10 GB is the smallest
+  resources:
+    requests: { cpu: 100m, memory: 512Mi }
+    limits: { memory: 768Mi }
+  postgresql:
+    parameters:
+      shared_buffers: 128MB
+      effective_cache_size: 384MB
+      maintenance_work_mem: 64MB
+      work_mem: 4MB
+      max_connections: "100"
+      log_min_duration_statement: "1000"
+  managed:
+    roles:
+      - { name: authentik, ensure: present, login: true, passwordSecret: { name: db-authentik } }
+      - { name: otf, ensure: present, login: true, passwordSecret: { name: db-otf } }
+      - { name: panel, ensure: present, login: true, passwordSecret: { name: db-panel } }
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters: { barmanObjectName: r2 }

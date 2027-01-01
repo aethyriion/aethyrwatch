@@ -1,0 +1,8 @@
+# Only while the images are private: the panel looks for new server images with it. Another token of the same account and the same
+# one right, read:packages. Delete this file and the one made from it when the images are public.
+apiVersion: v1
+kind: Secret
+metadata: { name: registry, namespace: panel }
+stringData:
+  REGISTRY_USERNAME: <input:registry-username|GitHub name of the reader account>
+  REGISTRY_TOKEN: <input:panel-token|Its token for the panel: read:packages>

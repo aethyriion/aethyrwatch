@@ -1,0 +1,78 @@
+/* AethyrWatch design tokens. Source: the Figma variables and text styles. Fonts are not included here. */
+:root {
+  color-scheme: dark;
+
+  /* Change these three lines to change the type. */
+  --aw-font-display: "Unbounded", system-ui, sans-serif;
+  --aw-font-data: "Cascadia Mono", ui-monospace, monospace;
+  --aw-font-reading: "Manrope", system-ui, sans-serif;
+
+  --aw-bg: #0a0e14;
+  --aw-card: #0f1520;
+  --aw-raise: #1a2233;
+  --aw-line: #2c3a52;
+  --aw-fg: #c9d4e3;
+  --aw-bright: #eef3fa;
+  --aw-dim: #8591a6; /* placeholder and disabled text */
+  --aw-magenta: #ff3ea5;
+  --aw-magenta-hover: #ff62b5;
+  --aw-cyan: #00e5ff; /* only for what is live */
+  --aw-ink: #0a0e14; /* text on magenta, cyan and red fills */
+  --aw-ok: #3dfc9a;
+  --aw-warn: #ff9e3d;
+  --aw-err: #ff5f6d;
+  --aw-err-hover: #ff7d88;
+  --aw-board: #05070b;
+
+  --aw-glass: rgb(10 14 20 / 0.8);
+  --aw-glass-solid: #10151e; /* where blur is not available */
+  --aw-hair: rgb(201 212 227 / 0.18);
+  --aw-field: rgb(201 212 227 / 0.07);
+  --aw-hover: rgb(201 212 227 / 0.12);
+  --aw-tint: rgb(255 62 165 / 0.2);
+  --aw-ok-tint: rgb(61 252 154 / 0.12);
+  --aw-warn-tint: rgb(255 158 61 / 0.14);
+  --aw-err-tint: rgb(255 95 109 / 0.14);
+  --aw-scrim: rgb(5 7 11 / 0.72);
+
+  --aw-space-4: 4px;
+  --aw-space-8: 8px;
+  --aw-space-12: 12px;
+  --aw-space-16: 16px;
+  --aw-space-20: 20px;
+  --aw-space-24: 24px;
+  --aw-space-32: 32px;
+  --aw-space-48: 48px;
+
+  --aw-radius-field: 10px;
+  --aw-radius-control: 12px;
+  --aw-radius-panel: 18px;
+  --aw-radius-card: 20px;
+  --aw-radius-pill: 999px;
+
+  /* weight size/line-height family */
+  --aw-text-hero: 600 64px/1.08 var(--aw-font-display);
+  --aw-text-page: 600 30px/1.2 var(--aw-font-display);
+  --aw-text-page-phone: 600 24px/1.2 var(--aw-font-display);
+  --aw-text-section: 600 20px/1.3 var(--aw-font-display);
+  --aw-text-count: 600 72px/1.05 var(--aw-font-data);
+  --aw-text-value: 600 22px/1.25 var(--aw-font-data);
+  --aw-text-data-title: 600 15px/1.45 var(--aw-font-data);
+  --aw-text-data: 400 14px/1.45 var(--aw-font-data);
+  --aw-text-data-strong: 600 14px/1.45 var(--aw-font-data);
+  --aw-text-label: 400 13px/1.45 var(--aw-font-data);
+  --aw-text-small: 400 12px/1.45 var(--aw-font-data);
+  --aw-text-reading-large: 500 20px/1.5 var(--aw-font-reading);
+  --aw-text-reading: 500 15px/1.5 var(--aw-font-reading);
+  --aw-text-reading-small: 500 13px/1.45 var(--aw-font-reading);
+
+  --aw-blur: blur(18px);
+  --aw-shadow-dialog: 0 24px 60px rgb(0 0 0 / 0.6);
+  --aw-focus: 0 0 0 2px var(--aw-bright);
+
+  --aw-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --aw-press: 90ms;
+  --aw-fast: 160ms;
+  --aw-base: 240ms;
+  --aw-move: 360ms;
+}

@@ -1,0 +1,6 @@
+# PLACEHOLDER: scripts/secrets-init refuses to work until this is a real age public key (infra/bootstrap/README.md, step 1).
+# The private key is in two places only: a password manager, and the cluster's Secret flux-system/sops-age.
+creation_rules:
+  - path_regex: ^cluster/secrets/.*\.sops\.yaml$
+    encrypted_regex: ^(data|stringData)$
+    age: REPLACE-ME-WITH-THE-CLUSTERS-AGE-PUBLIC-KEY

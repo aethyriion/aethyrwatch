@@ -1,0 +1,9 @@
+# What the manifests need to know of the Cloudflare account. Addresses, not secrets.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settings
+  namespace: flux-system
+data:
+  R2_HOST: REPLACE-ME.r2.cloudflarestorage.com # output r2_host of infra/bootstrap/cloud
+  TUNNEL_ID: REPLACE-ME # output tunnel_id

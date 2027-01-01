@@ -1,0 +1,75 @@
+# The look of Authentik, and the parts of its flows that the design needs. Made by authentik-theme/build from
+# 40-theme.template.yaml and theme.css: change those, not the copy with the CSS in it.
+version: 1
+metadata: { name: aethyrwatch-theme }
+entries:
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs: { identifiers: { name: Default - Brand }, required: true }
+  - model: authentik_blueprints.metaapplyblueprint
+    attrs: { identifiers: { name: Default - Authentication flow }, required: true }
+
+  - model: authentik_brands.brand
+    identifiers: { domain: authentik-default }
+    attrs:
+      branding_title: AethyrWatch
+      branding_logo: /static/dist/assets/aethyrwatch/lockup.svg
+      branding_favicon: /static/dist/assets/aethyrwatch/favicon.svg
+      branding_default_flow_background: /static/dist/assets/aethyrwatch/backdrop.svg
+      attributes: { settings: { theme: { base: dark } } }
+      branding_custom_css: |
+        @CSS@
+
+  # Our own sign-in and signed-out flows. Authentik applies its default blueprints again after an upgrade, in no fixed order,
+  # and they would put their titles and fields back if we changed the default flows.
+  # Name and password are on one card: the first stage checks both. The MFA stage is Authentik's own, set by 20-mfa.yaml.
+  - model: authentik_flows.flow
+    id: sign-in
+    identifiers: { slug: aethyrwatch-sign-in }
+    attrs:
+      name: Sign in
+      title: Sign in to the panel
+      designation: authentication
+      authentication: none
+      layout: stacked
+  - model: authentik_stages_identification.identificationstage
+    id: sign-in-who
+    identifiers: { name: aethyrwatch-sign-in }
+    attrs:
+      user_fields: [username]
+      password_stage: !Find [authentik_stages_password.passwordstage, [name, default-authentication-password]]
+  - model: authentik_flows.flowstagebinding
+    identifiers: { order: 10, target: !KeyOf sign-in, stage: !KeyOf sign-in-who }
+  - model: authentik_flows.flowstagebinding
+    identifiers: { order: 20, target: !KeyOf sign-in, stage: !Find [authentik_stages_authenticator_validate.authenticatorvalidatestage, [name, default-authentication-mfa-validation]] }
+  - model: authentik_flows.flowstagebinding
+    identifiers: { order: 30, target: !KeyOf sign-in, stage: !Find [authentik_stages_user_login.userloginstage, [name, default-authentication-login]] }
+  - model: authentik_brands.brand
+    identifiers: { domain: authentik-default }
+    attrs: { flow_authentication: !KeyOf sign-in }
+
+  # Signed out of one tool. It shows once a provider has this flow as its invalidation_flow.
+  - model: authentik_flows.flow
+    identifiers: { slug: aethyrwatch-signed-out }
+    attrs:
+      name: Signed out
+      title: You are signed out
+      designation: invalidation
+      authentication: none
+      layout: stacked
+
+  # The page before OTF. It shows once OTF's provider has this flow as its authorization_flow.
+  - model: authentik_flows.flow
+    id: otf-consent
+    identifiers: { slug: aethyrwatch-otf-consent }
+    attrs:
+      name: Before OTF
+      title: Continue to %(app)s
+      designation: authorization
+      authentication: require_authenticated
+      layout: stacked
+  - model: authentik_stages_consent.consentstage
+    id: otf-consent-stage
+    identifiers: { name: aethyrwatch-otf-consent }
+    attrs: { mode: always_require }
+  - model: authentik_flows.flowstagebinding
+    identifiers: { order: 0, target: !KeyOf otf-consent, stage: !KeyOf otf-consent-stage }

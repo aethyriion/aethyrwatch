@@ -1,0 +1,28 @@
+# Only the Barman plugin needs it, for the certificates between it and the operator. The public ones are Cloudflare's.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata: { name: jetstack, namespace: cert-manager }
+spec: { interval: 24h, url: https://charts.jetstack.io }
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata: { name: cert-manager, namespace: cert-manager }
+spec:
+  interval: 24h
+  chart:
+    spec:
+      chart: cert-manager
+      version: v1.22.0
+      sourceRef: { kind: HelmRepository, name: jetstack }
+  values:
+    crds: { enabled: true }
+    startupapicheck: { enabled: false }
+    prometheus: { enabled: false }
+    image: { digest: sha256:cf1702d844d598bb53e8a4dd4effe4f841b3794859283f82fb8f450dd0e46802 }
+    resources: { requests: { cpu: 10m, memory: 48Mi }, limits: { memory: 128Mi } }
+    webhook:
+      image: { digest: sha256:22153db422d5069ee492b77d62891e4b8b9ab9dd11f18eaee0ff24d4af89ee5b }
+      resources: { requests: { cpu: 5m, memory: 24Mi }, limits: { memory: 64Mi } }
+    cainjector:
+      image: { digest: sha256:bdadc8b553f396f148ad62586b573f8faf47a1e4fc4891114374e1ac387aa7ca }
+      resources: { requests: { cpu: 5m, memory: 48Mi }, limits: { memory: 128Mi } }

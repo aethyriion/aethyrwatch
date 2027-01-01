@@ -1,0 +1,235 @@
+#!/usr/bin/env -S python3 -I
+"""Replaces server/ with the source in an OpenWatch release zip, on a new branch with one commit. It never pushes.
+
+Usage: scripts/import-openwatch ZIP [--base main] [--version v1.2.3]
+
+The zip is data from outside: nothing in it is run, and anything but plain files in one folder is refused. The version comes from
+that folder's name; the option is for a zip without it. The record names the import by its version and the hash of its tree, and says
+nothing of the zip. Your working tree and your current branch stay as they are.
+"""
+import argparse
+import datetime
+import json
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(ROOT / "scripts/lib"))
+import facts  # noqa: E402
+import guard  # noqa: E402
+
+MAX_FILES, MAX_TOTAL = 50_000, 1 << 30
+# git runs no hook, no file system monitor and no signing program for this, and reads no attributes but the repository's own.
+GIT = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.autocrlf=false", "-c", "core.symlinks=false",
+       "-c", "core.attributesFile=/dev/null"]
+
+
+def stop(text):
+    sys.exit(f"import-openwatch: {text}. Nothing was changed.")
+
+
+def git(folder, *args):
+    return subprocess.run([*GIT, "-C", str(folder), *args], check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
+
+
+def checked_names(archive):
+    """The one top folder and the files, after a check of every name. Names are compared as a file system without case would."""
+    tops, files, seen = set(), [], set()
+    entries = archive.infolist()
+    if len(entries) > MAX_FILES or sum(e.file_size for e in entries) > MAX_TOTAL:
+        stop("the zip is far larger than a source tree")
+    for e in entries:
+        name = e.orig_filename
+        if name != e.filename or "\\" in name or re.search(r"[\x00-\x1f\x7f:]", name):
+            stop(f"a file name with a forbidden character: {name!r}")
+        parts = name.rstrip("/").split("/")
+        if name.startswith("/") or any(p in ("", ".", "..") for p in parts):
+            stop(f"a path that leaves the tree: {name!r}")
+        if any(p.rstrip(". ").lower() in (".git", "git~1") for p in parts):
+            stop(f"a path into git's own files: {name!r}")
+        kind = stat.S_IFMT(e.external_attr >> 16)
+        if kind not in (0, stat.S_IFREG, stat.S_IFDIR) or (kind == stat.S_IFDIR) != e.is_dir() and kind:
+            stop(f"not a plain file (a link or a device): {name!r}")
+        if e.flag_bits & 1:
+            stop("the zip is encrypted")
+        tops.add(parts[0])
+        if e.is_dir():
+            continue
+        if len(parts) < 2:
+            stop(f"a file outside the top folder: {name!r}")
+        if name.lower() in seen:
+            stop(f"the same name twice: {name!r}")
+        seen.add(name.lower())
+        files.append(e)
+    if len(tops) != 1 or not files:
+        stop("the zip does not hold one folder with the source in it")
+    return tops.pop(), files
+
+
+def extract(archive, files, target):
+    total = 0
+    for e in files:
+        path = target / e.filename.split("/", 1)[1]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with archive.open(e) as source, open(path, "xb") as out:  # x: never through something that is there already
+            while block := source.read(1 << 20):
+                total += len(block)
+                if total > MAX_TOTAL:
+                    stop("the zip unpacks to far more than it says")
+                out.write(block)
+        path.chmod(0o755 if (e.external_attr >> 16) & 0o111 else 0o644)
+
+
+def add_as_is(work):
+    """Puts server/ into the index byte for byte. `git add` would change line endings, or run a filter, where a .gitattributes says so."""
+    paths = sorted(p for p in (work / "server").rglob("*") if p.is_file())
+    hashes = subprocess.run([*GIT, "-C", str(work), "hash-object", "-w", "--no-filters", "--stdin-paths"], check=True, stdout=subprocess.PIPE, text=True,
+                            input="".join(f"{p}\n" for p in paths)).stdout.split()
+    git(work, "rm", "-r", "--quiet", "--cached", "--ignore-unmatch", "--", "server")
+    lines = "".join(f"{'100755' if p.stat().st_mode & 0o100 else '100644'} {h}\t{p.relative_to(work)}\0" for p, h in zip(paths, hashes, strict=True))
+    subprocess.run([*GIT, "-C", str(work), "update-index", "-z", "--index-info"], check=True, input=lines, text=True)
+
+
+def compare(work, archive, files):
+    """The files that the index does not hold exactly as the zip does. It reads both again, so that it trusts nothing before it."""
+    index = {}
+    for line in git(work, "ls-files", "--stage", "-z", "--", "server").split("\0"):
+        if line:
+            head, name = line.split("\t", 1)
+            index[name] = head.split()[1]
+    want = {f"server/{e.filename.split('/', 1)[1]}": e for e in files}
+    wrong = sorted(index.keys() ^ want.keys())
+    with subprocess.Popen([*GIT, "-C", str(work), "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as cat:
+        for name in sorted(index.keys() & want.keys()):
+            cat.stdin.write(f"{index[name]}\n".encode())
+            cat.stdin.flush()
+            size = int(cat.stdout.readline().split()[2])
+            if cat.stdout.read(size + 1)[:-1] != archive.read(want[name]):
+                wrong.append(name)
+        cat.stdin.close()
+    return wrong
+
+
+# Files that AI assistants take as instructions when they work in a repository.
+INSTRUCTIONS = re.compile(r"(^|/)((claude|agents?|gemini|copilot|conventions)[^/]*\.md|\.cursorrules|\.windsurfrules|\.clinerules|\.mcp\.json|copilot-instructions\.md"
+                          r"|\.(claude|cursor|codex|gemini|windsurf|clinerules|agents|junie|kiro)/.+)$", re.I)
+
+
+def instructions(root, base, server):
+    """Such files in the new source that are new, or not as they were."""
+    found = []
+    for path in sorted(p for p in server.rglob("*") if p.is_file()):
+        name = f"server/{path.relative_to(server)}"
+        if INSTRUCTIONS.search(name):
+            old = subprocess.run([*GIT, "-C", str(root), "cat-file", "blob", f"{base}:{name}"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            if old.returncode or old.stdout != path.read_bytes():
+                found.append(f"{name} ({'new' if old.returncode else 'changed'})")
+    return found
+
+
+def show(old, new, changes, needs_pack):
+    print(f"\nOpenWatch {old} -> {new}\n")
+    mark = {"same": "  same            ", "changed": "! CHANGED         ", "unknown": "? could not tell  "}
+    for c in changes:
+        print(f"{mark[c['result']]}{c['what']}" + (f"\n                    {c['detail']}" if "detail" in c else ""))
+    print()
+    state = {c["key"]: c["result"] for c in changes}
+    if state["sign_in"] != "same":
+        print("! Players may need a new launcher too. Do not merge before the stock launcher of this version is out and tried.")
+    if state["acts"] != "same" or state["texts"] != "same" or state["switches"] != "same":
+        print("! The agent relies on something here. Read those parts of server/ and change agent/ if needed.")
+    if state["ports"] != "same":
+        print("! Ports: infra/servers/modules/server/main.tf opens them, and server/internal/... names them.")
+    if state["dockerfile"] != "same":
+        print("! Compare server/docker/Dockerfile with image/Dockerfile, which is ours.")
+    if state["licence"] != "same":
+        print("! Read the licence before you merge.")
+    if needs_pack:
+        print(f"! BLOCKED until a new data pack is published ({needs_pack}).\n"
+              "  On your PC with the game, on this branch: scripts/pack-publish --game <path of the game's .exe>")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("zip", type=Path)
+    p.add_argument("--base", default="main")
+    p.add_argument("--version")
+    a = p.parse_args()
+
+    if not a.zip.is_file() or not a.zip.stat().st_size:
+        stop("there is no such file, or it is empty")
+    with tempfile.TemporaryDirectory(prefix="openwatch-import-") as tmp, open(a.zip, "rb") as file:
+        tmp = Path(tmp)
+        try:
+            archive = zipfile.ZipFile(file)
+            top, files = checked_names(archive)
+            fresh = tmp / "source"
+            fresh.mkdir()
+            extract(archive, files, fresh)
+        except (zipfile.BadZipFile, NotImplementedError, EOFError, OSError, UnicodeError) as e:
+            stop(f"the zip cannot be read: {e}")
+
+        version = a.version or (re.search(r"-(v\d+\.\d+\.\d+)$", top) or [None, None])[1]
+        if not version or not re.fullmatch(r"v\d+\.\d+\.\d+", version):
+            stop("could not tell the version from the name of the folder in the zip: give --version v1.2.3")
+        for needed in ("go.mod", "LICENSE", "docker/Dockerfile", "cmd/openwatch/main.go"):
+            if not (fresh / needed).is_file():
+                stop(f"this is not the OpenWatch source: {needed} is missing")
+        refused = [f"{path}: {problem}" for path in sorted(fresh.rglob("*")) if path.is_file()
+                   for problem in guard.problems(f"server/{path.relative_to(fresh)}", path.read_bytes())]
+        if refused:
+            stop("the source holds what may not be committed:\n  " + "\n  ".join(refused[:20]) + "\n")
+
+        branch = f"import/openwatch-{version}"
+        if subprocess.run([*GIT, "-C", str(ROOT), "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], stdout=subprocess.DEVNULL).returncode == 0:
+            stop(f"the branch {branch} is there already: delete it first if it is an old try")
+        work = tmp / "work"
+        git(ROOT, "worktree", "add", "--quiet", "--detach", str(work), a.base)
+        made = False
+        try:
+            record_file, pack_file = work / "release/import.json", work / "release/pack.json"
+            old = json.loads(record_file.read_text()) if record_file.is_file() else {}
+            before, after = facts.read(work / "server"), facts.read(fresh)
+            changes = facts.compare(before, after)
+            shutil.rmtree(work / "server")
+            shutil.move(fresh, work / "server")
+            notes = instructions(ROOT, a.base, work / "server")
+            add_as_is(work)
+            taken = compare(work, archive, files)
+            if taken:
+                stop("git holds something else than the zip: " + ", ".join(taken[:10]))
+            tree = git(work, "write-tree", "--prefix=server/")
+            if tree == old.get("tree"):
+                stop(f"server/ is this source already ({old.get('version')})")
+            record = {
+                "version": version, "tree": tree,
+                "imported": datetime.datetime.now(datetime.UTC).date().isoformat(),
+                "from": {"version": old.get("version"), "tree": old.get("tree")}, "changes": changes,
+            }
+            record_file.parent.mkdir(exist_ok=True)
+            record_file.write_text(json.dumps(record, indent=2) + "\n")
+            git(work, "add", "--", "release/import.json")
+            git(work, "commit", "--quiet", "--no-verify", "--no-gpg-sign", "-m", f"chore(server): import OpenWatch {version}, unmodified",
+                "-m", f"Tree of server/: {tree}")
+            git(work, "branch", branch)
+            made = True
+            pack = json.loads(pack_file.read_text()) if pack_file.is_file() else {}
+        finally:
+            git(ROOT, "worktree", "remove", "--force", str(work))
+        if made:
+            show(old.get("version") or "(not recorded)", f"{version} (tree {tree[:12]})", changes,
+                 facts.pack_misfit(after["pack"], pack))
+            if notes:
+                print("! READ THESE before an AI assistant works on this branch. They are instructions to one, from outside:")
+                print("\n".join(f"    {n}" for n in notes))
+            print(f"\nThe branch {branch} has the import as one commit. Nothing was pushed. Next:\n  git push -u origin {branch}   # then open a pull request")
+
+
+main()
