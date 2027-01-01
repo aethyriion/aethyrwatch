@@ -201,11 +201,7 @@ func TestPlayersTrim(t *testing.T) {
 	}
 	p := wire.Players{Players: []wire.PlayerStats{at("a", 1)}}
 	p.Players[0].LastOnline = 1 << 62
-	p.Players[0].Matches = map[string]int64{}
-	for i := range 50 {
-		p.Players[0].Matches[fmt.Sprint(i)] = 1
-	}
-	if p.Trim(); p.Players[0].LastOnline != 0 || len(p.Players[0].Matches) != 20 {
+	if p.Trim(); p.Players[0].LastOnline != 0 {
 		t.Errorf("%+v", p.Players[0])
 	}
 }

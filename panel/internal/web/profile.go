@@ -46,11 +46,11 @@ type balance struct {
 	Credits      int `json:"credits"`
 	CompPoints   int `json:"comp_points"`
 	LeagueTokens int `json:"league_tokens"`
-	Boxes        []struct {
+	Boxes        wire.Handful[struct {
 		Type  int    `json:"type"`
 		Name  string `json:"name"`
 		Count int    `json:"count"`
-	} `json:"boxes"`
+	}] `json:"boxes"`
 }
 
 func (b *balance) boxes(id int) int {
@@ -79,19 +79,20 @@ var errGone = errors.New("the server has no account with that name")
 // has reads what an account has and its event. The act gives all accounts, and there is none for a single one.
 func (read reader) has(name string) (*balance, string, error) {
 	var list wire.Few[struct {
-		Name    string   `json:"name"`
-		Event   string   `json:"event"`
-		Balance *balance `json:"balance"`
+		Name    string          `json:"name"`
+		Event   string          `json:"event"`
+		Balance json.RawMessage `json:"balance"` // read for the one account only
 	}]
 	if err := read.act("accounts", map[string]string{"fields": "balance,event"}, &list); err != nil {
 		return nil, "", err
 	}
 	for _, v := range list {
 		if v.Name == name {
-			if v.Balance == nil {
+			var has *balance
+			if err := json.Unmarshal(v.Balance, &has); err != nil || has == nil {
 				return nil, "", errors.New("the server does not say what this account has")
 			}
-			return v.Balance, v.Event, nil
+			return has, v.Event, nil
 		}
 	}
 	return nil, "", errGone

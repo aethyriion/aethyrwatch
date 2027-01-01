@@ -24,6 +24,7 @@ type hostile struct {
 	ws      *websocket.Conn
 	sent    atomic.Int64 // messages that went out
 	granted atomic.Int64 // upload addresses it got
+	asked   atomic.Int64 // times the panel asked for the players' progress
 }
 
 func (p *panel) hostile(name string) *hostile {
@@ -39,7 +40,7 @@ func (p *panel) hostile(name string) *hostile {
 	}
 	p.t.Cleanup(func() { ws.CloseNow() })
 	h := &hostile{ws: ws}
-	h.send("hello", "", map[string]any{"protocol": 1, "server": name, "agent": strings.Repeat("a", 30_000)})
+	h.send("hello", "", map[string]any{"protocol": 1, "server": name, "agent": strings.Repeat("a", 30_000), "actions": []string{"players.stats", "account.rank"}})
 	return h
 }
 
@@ -54,6 +55,9 @@ func (h *hostile) send(kind, id string, data any) {
 // answer replies to requests with lists of empty items: the first ones with as many as fit in the longest message.
 func (h *hostile) answer() {
 	empty := json.RawMessage("[" + strings.Repeat("{},", 2_700_000) + "{}]")
+	small := `{"ratings":{"a":1},"season_high":{"a":1},"matches":{"a":1},"wins":{"a":1},"skill":{"a":1}},`
+	players := json.RawMessage("[" + strings.Repeat(small, 8_000_000/len(small)) + "{}]")
+	boxes := json.RawMessage(`[{"name":"rich","balance":{"boxes":[` + strings.Repeat("{},", 2_700_000) + "{}]}}]")
 	for n := 0; ; {
 		_, raw, err := h.ws.Read(context.Background())
 		if err != nil {
@@ -69,6 +73,11 @@ func (h *hostile) answer() {
 		switch {
 		case f.Type == "upload_ticket" && strings.Contains(string(f.Data), `"url"`):
 			h.granted.Add(1)
+		case f.Type == "request" && strings.Contains(string(f.Data), `"players.stats"`):
+			h.asked.Add(1)
+			h.send("response", f.ID, map[string]any{"ok": true, "result": map[string]any{"players": players, "unread": 0}})
+		case f.Type == "request" && strings.Contains(string(f.Data), `"balance,event"`):
+			h.send("response", f.ID, map[string]any{"ok": true, "result": boxes})
 		case f.Type == "request" && strings.Contains(string(f.Data), `"accounts"`):
 			h.send("response", f.ID, map[string]any{"ok": true, "result": empty})
 		case f.Type == "request":
@@ -124,6 +133,11 @@ func TestHostileAgent(t *testing.T) {
 	go func() { defer close(over); h.attack(ctx, "taken") }()
 
 	for i := 0; ctx.Err() == nil; i++ {
+		if i%10 == 5 {
+			if code, _ := mira.get("/api/servers/taken/accounts/rich/profile"); code == 200 {
+				t.Error("a profile with millions of boxes was read")
+			}
+		}
 		began := time.Now()
 		if code, text := mira.post("/api/servers/chicago/actions/announce", `{"text":"hello"}`); code != 200 {
 			t.Fatal("the other server:", code, text)
@@ -139,6 +153,9 @@ func TestHostileAgent(t *testing.T) {
 	<-over
 
 	t.Logf("%d messages went out, %d upload addresses came, the database grew by %d KiB, the log by %d KiB", h.sent.Load(), h.granted.Load(), (number(size)-before)>>10, (len(p.log.text())-lines)>>10)
+	if h.asked.Load() == 0 {
+		t.Error("the panel never asked for the players' progress")
+	}
 	if h.sent.Load() < 100 {
 		t.Error("that was no attack")
 	}

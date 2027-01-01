@@ -365,13 +365,13 @@ func (s *Server) accounts(w http.ResponseWriter, r *http.Request, who *store.Ses
 
 func (s *Server) settings(w http.ResponseWriter, r *http.Request, who *store.Session) error {
 	var all struct {
-		Settings []struct{ Name, Value string } `json:"settings"`
+		Settings wire.Few[struct{ Name, Value string }] `json:"settings"`
 	}
-	var events []struct {
+	var events wire.Few[struct {
 		Name      string `json:"name"`
 		Available bool   `json:"available"`
 		Active    bool   `json:"active"`
-	}
+	}]
 	if err := errors.Join(s.ask(r, who, "settings", nil, &all), s.ask(r, who, "events", nil, &events)); err != nil {
 		return err
 	}
@@ -386,11 +386,11 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request, who *store.Ses
 // serverLog gives the end of the server's own log, from which the agent takes every secret.
 func (s *Server) serverLog(w http.ResponseWriter, r *http.Request, who *store.Session) error {
 	var log struct {
-		Lines []struct {
+		Lines wire.Few[struct {
 			Time  string `json:"time"`
 			Level string `json:"level"`
 			Text  string `json:"text"`
-		} `json:"lines"`
+		}] `json:"lines"`
 	}
 	v, err := s.view(r, who.Role)
 	if err != nil {
