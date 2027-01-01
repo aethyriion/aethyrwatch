@@ -24,6 +24,7 @@ type Agent struct {
 	URL, Token, Server string
 	Protocol           int           // of the messages; 0: the panel's
 	Old                bool          // it does not send what was added to the status later, and cannot edit profiles
+	Middle             bool          // one from before 0.4.0: it edits profiles, and knows nothing of the game's rules
 	Unread             int           // profiles that it cannot read
 	Every              time.Duration // between two statuses
 	Pace               time.Duration // how long a step of an operation takes
@@ -37,6 +38,7 @@ type Agent struct {
 	accounts []account
 	settings map[string]string
 	event    string
+	game     *game
 	unwell   bool // the next update does not become healthy
 	lost     bool // and neither does the rollback
 	stuck    bool // no match ends by itself
@@ -108,6 +110,7 @@ func NewAgent(url, token, server string, total, searching, limit int, sizes ...i
 	a.st = wire.Status{Server: wire.Server{Up: true, Image: Image("a41f2c9"), Started: now.Add(-6*24*time.Hour - time.Hour).UTC().Format(time.RFC3339), Release: "v1.0.8", Protocol: 1, Limit: limit},
 		Host:   wire.Host{CPUs: 8, CPUPercent: 61, StealPercent: 0.1, Load1: 4.9, MemoryTotal: 16e9, MemoryAvailable: 6.2e9, ServerMemory: 9e9, DiskTotal: 20e9, DiskFree: 17.2e9},
 		Backup: wire.Backup{Made: &stored, Stored: &stored}, Counters: wire.Counters{Ticks: 1_000_000, TicksSkipped: 120, MatchesRefused: 3}}
+	a.game = newGame()
 	in := make([]int, len(sizes))
 	for i := range total {
 		n := names[i%len(names)]
@@ -222,12 +225,16 @@ func (a *Agent) session(ctx context.Context) error {
 	conn.SetReadLimit(wire.MaxToAgent)
 	a.mu.Lock()
 	a.conn = conn
-	protocol, old := max(a.Protocol, wire.Protocol), a.Old
+	protocol, old, middle := max(a.Protocol, wire.Protocol), a.Old, a.Middle
 	a.mu.Unlock()
 	hello := map[string]any{"protocol": protocol, "server": a.Server, "agent": "fake"}
 	if !old {
 		hello["actions"] = []string{"account.rank", "act", "players.stats"}
 		hello["acts"] = map[string][]string{"admin": {"account.balance", "account.border", "account.give", "account.sr", "account.take", "heroes"}}
+	}
+	if !old && !middle {
+		acts := hello["acts"].(map[string][]string)
+		acts["admin"] = append(acts["admin"], gameActs...)
 	}
 	a.send("hello", "", hello)
 	go func() {
@@ -461,6 +468,9 @@ func (a *Agent) perform(name string, in map[string]string) (any, error) {
 			plays = p.Match
 		}
 	}
+	if res, err, ok := a.game.perform(name, in); ok {
+		return res, err
+	}
 	switch name {
 	case "players":
 		return map[string]any{"players": a.players}, nil
@@ -482,6 +492,8 @@ func (a *Agent) perform(name string, in map[string]string) (any, error) {
 	case "setting.set":
 		a.settings[in["name"]] = in["value"]
 		return map[string]string{"name": in["name"]}, nil
+	case "changes":
+		return a.game.changes(a.settings, a.st.Server.Limit), nil
 	case "events":
 		list := []map[string]any{}
 		for _, e := range []string{"Event A", "Event B", "Event C"} {

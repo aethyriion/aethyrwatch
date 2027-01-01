@@ -113,7 +113,7 @@ try {
 	await wait(2500);
 	await shot(desk, 'd01-servers');
 	await shot(hand, 'p01-servers', true);
-	for (const [path, name] of [['/servers/chicago', '03-detail'], ['/players', '05-players'], ['/matches', '07-matches'], ['/accounts', '09-accounts'], ['/settings', '10-settings'], ['/audit', '11-audit']]) {
+	for (const [path, name] of [['/servers/chicago', '03-detail'], ['/players', '05-players'], ['/matches', '07-matches'], ['/accounts', '09-accounts'], ['/game', '13-game'], ['/settings', '10-settings'], ['/audit', '11-audit']]) {
 		await go(desk, path);
 		await shot(desk, `d${name}`, true);
 		await go(hand, path);
@@ -125,7 +125,7 @@ try {
 	// The moderator, who has none of the admins' pages.
 	await shot(mod, 'd14-moderator');
 	await shot(modHand, 'p14-moderator', true);
-	for (const path of ['/settings', '/audit']) {
+	for (const path of ['/game', '/settings', '/audit']) {
 		await go(mod, path);
 		await expect(mod, 'Only an admin can see');
 	}
@@ -258,6 +258,79 @@ try {
 	await shot(hand, 'p09-profile');
 	await hand.keyboard.press('Escape');
 	await hand.keyboard.press('Escape');
+
+	// The game's rules: two players are enough, one queue has its own number, and one map is played everywhere.
+	await go(desk, '/game');
+	await button(desk, '2').click();
+	await expect(desk, 'all players together, not per team');
+	await shot(desk, 'd13-two');
+	await button(desk, 'Save').last().click();
+	await expect(desk, 'Matches start with 2 players');
+	await expect(desk, '2 players, as the server');
+	await expect(desk, 'This season');
+	await desk.getByLabel('Find a queue').fill('brawl');
+	await expect(desk, 'During Event A');
+	await desk.getByLabel('Find a queue').fill('');
+	await button(desk, 'Change Duel').click();
+	await expect(desk, 'Full teams are 2');
+	await button(desk, 'Map A').click();
+	await wait(800);
+	if ((await button(desk, 'Map A').getAttribute('aria-pressed')) !== 'false') problems.push('a map was not switched off');
+	await shot(desk, 'd13-queue');
+	await desk.getByLabel('Players who start a match').last().fill('1');
+	await button(desk, 'Save').last().click();
+	await wait(800);
+	await button(desk, 'Close').click();
+	await expect(desk, 'Duel has its own number');
+	await button(desk, 'Reset maps of Duel').click();
+	await button(desk, 'Reset the maps').click();
+	await expect(desk, 'The maps are reset');
+	await desk.getByLabel('Map', { exact: true }).selectOption({ label: 'Map H' });
+	await button(desk, 'Force this map').click();
+	await button(desk, 'Force this map').last().click();
+	await expect(desk, 'Every queue plays Map H');
+	await shot(desk, 'd13-changed', true);
+	await go(hand, '/game');
+	await button(hand, 'Change Casual').click();
+	await expect(hand, 'Mode 2');
+	await shot(hand, 'p13-queue');
+	await button(hand, 'Close').click();
+	await shot(hand, 'p13-changed', true);
+	await go(desk, '/game/arcade');
+	await desk.getByLabel('Group for slot 3').selectOption({ label: 'Duel' });
+	await button(desk, 'Put it into slot 3').click();
+	await button(desk, 'Put it there').click();
+	await expect(desk, 'The Arcade is changed');
+	await expect(desk, '3. Duel');
+	await shot(desk, 'd13-arcade', true);
+	await go(hand, '/game/arcade');
+	await shot(hand, 'p13-arcade', true);
+	await go(desk, '/game/season');
+	await button(desk, '30').click();
+	await shot(desk, 'd13-season');
+	await button(desk, 'Play season 30').click();
+	await expect(desk, 'Season 30 runs');
+	await go(hand, '/game/season');
+	await shot(hand, 'p13-season');
+	await go(desk, '/game/rewards');
+	await button(desk, '2 ×').click();
+	await expect(desk, 'XP is 2 times the usual');
+	await desk.getByLabel('Code', { exact: true }).fill('welcome');
+	await desk.getByLabel('Credits').fill('300');
+	await desk.getByRole('spinbutton', { name: 'Loot boxes' }).fill('2');
+	await button(desk, 'Make the code').click();
+	await expect(desk, 'WELCOME is ready');
+	await button(desk, 'End OLD-CODE').click();
+	await button(desk, 'End it').click();
+	await expect(desk, 'OLD-CODE has ended');
+	await shot(desk, 'd13-rewards', true);
+	await go(hand, '/game/rewards');
+	await shot(hand, 'p13-rewards', true);
+	await go(desk, '/game/changes');
+	await expect(desk, 'Arcade slot 3');
+	await shot(desk, 'd13-changes', true);
+	await go(hand, '/game/changes');
+	await shot(hand, 'p13-changes', true);
 
 	// Settings.
 	await go(desk, '/settings');
@@ -451,7 +524,7 @@ try {
 	await go(desk, '/');
 	for (const width of [820, 1000, 1200, 1920]) {
 		await desk.setViewportSize({ width, height: 900 });
-		for (const path of ['/', '/servers/chicago', '/players', '/settings']) {
+		for (const path of ['/', '/servers/chicago', '/players', '/game', '/game/arcade', '/game/rewards', '/settings']) {
 			await go(desk, path);
 			await shot(desk, `w${width}${path.replace(/\//g, '-')}`);
 		}

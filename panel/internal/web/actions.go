@@ -46,6 +46,20 @@ type input struct {
 	SR           int    `json:"sr"`
 	Hero         string `json:"hero"` // a name; none: the items of no hero
 	Kind         string `json:"kind"` // of items
+
+	// The game's rules. A queue, a map and a mode are GUIDs.
+	Card    string `json:"card"`    // none: every queue
+	Map     string `json:"map"`     // or all, or none
+	Mode    string `json:"mode"`    // none: every mode
+	Players *int   `json:"players"` // who start a match; 0: full teams
+	Slot    int    `json:"slot"`    // of the Arcade; 0: every one
+	Season  int    `json:"season"`
+
+	// What players earn.
+	XP         *float64 `json:"xp"`
+	Code       string   `json:"code"`
+	Uses       int      `json:"uses"` // 0: no limit
+	PerAccount int      `json:"per_account"`
 }
 
 // call is what an action asks the agent, and what the audit log says about it.
@@ -159,6 +173,18 @@ var actions = map[string]action{
 	"player-event":   edit(editEvent),
 	"comp-suspend":   edit(suspendRanked),
 	"comp-unsuspend": {wire.Admin, onAccount("account.comp-unsuspend", "Lifted the competitive suspension of %s")},
+
+	"players-to-start": rules(setPlayers),
+	"queue-maps":       rules(switchMaps),
+	"queue-only":       rules(onlyMap),
+	"queue-reset":      rules(resetMaps),
+	"force-map":        rules(forceMap),
+	"arcade-slot":      rules(setSlot),
+	"arcade-reset":     rules(resetSlots),
+	"season":           rules(setSeason),
+	"economy":          rules(setEconomy),
+	"reward-create":    rules(createCode),
+	"reward-revoke":    rules(revokeCode),
 
 	"limit": {wire.Admin, func(in *input, v *hub.View) (*call, error) {
 		if in.Limit < 0 || in.Limit > 100000 {

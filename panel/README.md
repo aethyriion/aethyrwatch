@@ -49,6 +49,8 @@ Port 8080 has the site, the API and the agents. Port 9090 has `/healthz`, `/read
 
 `internal/web` decides, for every request; the agent decides again. Moderators see servers, players, matches and accounts, and kick, silence, suspend, ban and end matches. Everything else is for admins.
 
+The pages under **Game** are for admins: how many players start a match, the maps of each queue, the Arcade, the season, XP, loot boxes and reward codes, and a list of all that differs from a fresh server. They need agent 0.4.0. With an older one the panel says so and sends nothing. The number of players counts everybody in the match, not each team: 2 is one against one, and 0 means full teams.
+
 A sign-in lasts 12 hours at most, or 2 without use, and never longer than Authentik's access token (`access_token_validity` of the provider; with less than `hours=12`, people sign in again that much earlier).
 
 **A change of somebody's groups counts within 5 minutes.** While a session is used, and an open page uses it, the panel asks Authentik's userinfo address at most every 5 minutes who the person is. Another role counts at once and loads the open pages again. Somebody in neither group, a disabled user, and a person whose session in Authentik was ended are signed out, and their live stream closes. To end somebody's sessions at once, end them in Authentik: it tells the panel at `POST /auth/backchannel-logout` (the provider's `logout_uri`).
