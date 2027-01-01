@@ -36,10 +36,6 @@ class Check(unittest.TestCase):
         self.assertIn(old, path.read_text())
         path.write_text(path.read_text().replace(old, new))
 
-    def approve(self):
-        """The page as it will be once the texts are approved."""
-        self.change("index.html", '<p class="badge draft"><span>Draft, not approved</span></p>', "")
-
     def run_check(self, *args, discord=OURS, github=SOURCE):
         """Returns (passed, what it said)."""
         out = io.StringIO()
@@ -67,23 +63,21 @@ class Check(unittest.TestCase):
             self.assertIn(word, said)
 
     def test_approved_page_with_our_server_passes(self):
-        self.approve()
         self.assertEqual(self.run_check(), (True, "check: fine\n"))
         asked = [call.args[0].full_url for call in self.asked.call_args_list]
         self.assertEqual(asked, ["https://discord.com/api/v10/invites/aethyrwatch", SOURCE])
 
     def test_draft_labels(self):
+        self.change("index.html", '<h2 id="rules-title">Rules</h2>', '<h2 id="rules-title">Rules</h2><p>Draft, not approved</p>')
         self.refused("Draft, not approved")
         self.assertTrue(self.run_check("--preview")[0])
         self.asked.assert_not_called()
 
     def test_values_to_fill_in(self):
-        self.approve()
         self.change("index.html", "Run by AethyrWatch.", "Run by [TO FILL IN].")
         self.refused("TO FILL IN")
 
     def test_invite(self):
-        self.approve()
         gone = urllib.error.HTTPError("", 404, "", {}, None)
         busy = urllib.error.HTTPError("", 429, "", {}, None)
         self.refused("leads nowhere", discord=gone)
@@ -97,7 +91,6 @@ class Check(unittest.TestCase):
         self.refused("not a Discord invite")
 
     def test_source_must_be_open_to_strangers(self):
-        self.approve()
         self.refused("strangers cannot open", github=urllib.error.HTTPError("", 404, "", {}, None))
         self.refused("no answer", github=TimeoutError("timed out"))
         self.refused("leads to", github="https://github.com/login?return_to=x")

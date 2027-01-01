@@ -24,7 +24,7 @@ Cloudflare Pages, production branch `main`, no framework:
 
 `site/check` fails while one of these is true. `site/check --preview`, for CI and previews, only lists the first two and asks neither Discord nor GitHub.
 
-1. A "Draft, not approved" label is left. Remove the two labels in `index.html` once the operator approves the rules and the privacy text, not before.
+1. A "Draft, not approved" label is left. Put one on any new or changed text until the operator approves it.
 2. A value marked `TO FILL IN` is left.
 3. The Discord invite does not lead to a server named AethyrWatch. An invite that nobody holds can be taken by somebody else, so it asks Discord every time. Without an answer it fails too: run the deploy again.
 4. A stranger cannot open the source code, because the repository is still private. The licence wants it open before players can connect.
