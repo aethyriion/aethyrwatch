@@ -114,6 +114,8 @@ func (s *Server) routes() []route {
 		{"GET /api/servers/{server}/accounts/{name}/profile", wire.Admin, s.profile},
 		{"GET /api/servers/{server}/matches/{match}", wire.Moderator, s.match},
 		{"GET /api/servers/{server}/matches/{match}/tools", wire.Admin, s.game(s.tools)},
+		{"GET /api/servers/{server}/switches", wire.Admin, s.game(s.switches)},
+		{"GET /api/servers/{server}/game-audit", wire.Admin, s.game(s.gameAudit)},
 		{"GET /api/servers/{server}/suspects", wire.Moderator, s.suspects},
 		{"GET /api/servers/{server}/accounts/{name}/avoids", wire.Moderator, s.avoids},
 		{"GET /api/servers/{server}/accounts/{name}/items/{hero}", wire.Admin, s.game(s.items)},
@@ -313,6 +315,11 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request, who *store.Session,
 			if c.look != nil {
 				if say := c.look(s.reader(ctx, v.Name, who, 5*time.Second)); say != nil {
 					c.done = say
+				}
+			}
+			if c.backup {
+				if _, err := s.Hub.Do(ctx, v.Name, "backup", wire.Actor{Name: who.Name, Role: who.Role}, nil, 10*time.Minute); err != nil {
+					return "", hub.AgentError("nothing was changed, because the backup before it failed: " + err.Error())
 				}
 			}
 			res, err := s.Hub.Do(ctx, v.Name, c.action, wire.Actor{Name: who.Name, Role: who.Role}, c.args, c.wait)

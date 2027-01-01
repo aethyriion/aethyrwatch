@@ -528,6 +528,20 @@ func (a *Agent) perform(name string, in map[string]string) (any, error) {
 	case "log.tail":
 		now := time.Now().UTC().Format(time.RFC3339)
 		return map[string]any{"lines": []map[string]string{{"time": now, "level": "INFO", "text": "the lobby listens"}, {"time": now, "level": "ERROR", "text": "the data pack cannot be read"}}}, nil
+	case "level.all", "sr.all":
+		if made := a.st.Backup.Made; made == nil || time.Since(*made) > 15*time.Minute {
+			return nil, fmt.Errorf("make a backup first")
+		}
+	case "signins.clear":
+		return map[string]any{"cleared": 3, "left": 37, "message": "3 unused sign-ins forgotten"}, nil
+	case "audit.list":
+		at := time.Now().Add(-time.Hour).UTC()
+		entry := func(seq int, actor, act string, args map[string]any) map[string]any {
+			return map[string]any{"seq": seq, "time": at.Add(time.Duration(seq) * time.Second).Format(time.RFC3339Nano), "actor": actor, "act": act, "args": args}
+		}
+		return map[string]any{"total": 1840, "entries": []any{entry(1837, "admin", "setting.set", map[string]any{"name": "OW174_SIGNUP_CODE", "value": "magenta-otter-42"}),
+			entry(1838, "admin", "account.ban-address", map[string]any{"name": "fenwick", "address": "203.0.113.9"}), entry(1839, "chat admin halden", "account.kick", map[string]any{"name": "pike"}),
+			entry(1840, "admin", "match.set", map[string]any{"players": "2"})}}, nil
 	case "audit.verify":
 		return map[string]int{"entries": 1840}, nil
 	case "bodies":

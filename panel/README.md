@@ -47,9 +47,13 @@ Port 8080 has the site, the API and the agents. Port 9090 has `/healthz`, `/read
 
 ## Who may do what
 
-`internal/web` decides, for every request; the agent decides again. Moderators see servers, players, matches and accounts, and kick, silence, suspend, ban and end matches. They also message one player, give them a letter of the game, end who they avoid as teammates, and see why somebody looks like a cheater. Everything else is for admins.
+`internal/web` decides, for every request; the agent decides again. Moderators see servers, players, matches and accounts, and kick, silence, suspend, ban and end matches. They also message one player, give them a letter of the game, end who they avoid as teammates, see why somebody looks like a cheater, and see who plays what in a match. Everything else is for admins.
 
-The pages under **Game** are for admins: how many players start a match, the maps of each queue, the Arcade, the season, XP, loot boxes and reward codes, and a list of all that differs from a fresh server. They need agent 0.4.0. With an older one the panel says so and sends nothing. Single items, hero challenges and starting a map for one player need it too. The number of players counts everybody in the match, not each team: 2 is one against one, and 0 means full teams.
+The pages under **Game** are for admins: how many players start a match, the maps of each queue, the Arcade, the season, XP, loot boxes and reward codes, and a list of all that differs from a fresh server. They need agent 0.4.0. With an older one the panel says so and sends nothing. Single items, hero challenges and starting a map for one player need it too. The match tools too: bots, other heroes, moving and healing players, and the time left. OpenWatch has them for tests, so the page warns before it shows them.
+
+**Game, Advanced** has the switches that are safe to offer, and sets the level or rank of every account. That overwrites the old values: the admin types the server's name, the panel makes a backup first, and the agent refuses without one from the last 15 minutes. The switches that are left out are in `../agent/README.md`, with the reason.
+
+The number of players counts everybody in the match, not each team: 2 is one against one, and 0 means full teams.
 
 A sign-in lasts 12 hours at most, or 2 without use, and never longer than Authentik's access token (`access_token_validity` of the provider; with less than `hours=12`, people sign in again that much earlier).
 

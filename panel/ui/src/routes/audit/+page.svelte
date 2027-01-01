@@ -83,6 +83,7 @@
 		</div>
 	{/if}
 	{#if error}<p class="help error" role="alert">{error}</p>{/if}
+	<p class="small">What game admins did inside the game is in <a href="/audit/game">the game server’s own log</a>.</p>
 	<section class="panel list" aria-label="Entries">
 		{#if phone.current}
 			<ul>

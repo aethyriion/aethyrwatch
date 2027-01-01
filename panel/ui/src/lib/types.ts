@@ -250,3 +250,14 @@ export interface Tools {
 	entities: Entity[] | null;
 	bodies: { guid: string; name: string; role: string; npc: boolean }[] | null;
 }
+
+/** A switch of the game server: internal/web/everybody.go. */
+export interface Toggle {
+	name: string;
+	title: string;
+	text: string;
+	/** It spoils real matches. */
+	test: boolean;
+	choices: { value: string; text: string }[];
+	now: string;
+}

@@ -413,6 +413,35 @@ try {
 		await go(hand, '/game/changes');
 		await shot(hand, 'p13-changes', true);
 
+		// Switches, and a change of every account.
+		await go(desk, '/game/advanced');
+		await desk.getByRole('group', { name: 'Players cannot be hurt' }).getByRole('button', { name: 'On' }).click();
+		await expect(desk, 'spoils real matches');
+		await shot(desk, 'd13-switch');
+		await button(desk, 'Change it').click();
+		await expect(desk, 'A test is on');
+		await desk.getByLabel('Level of everybody').fill('25');
+		await button(desk, 'Set every level').click();
+		await desk.getByLabel('The server’s name').fill('tokyo');
+		await button(desk, 'Back up and change all').click();
+		await expect(desk, /type the server's name/i);
+		await shot(desk, 'd13-everybody');
+		await desk.getByLabel('The server’s name').fill('Chicago');
+		await button(desk, 'Back up and change all').click();
+		await expect(desk, 'Every account is being changed');
+		await shot(desk, 'd13-advanced', true);
+		await go(hand, '/game/advanced');
+		await shot(hand, 'p13-advanced', true);
+		await go(desk, '/servers/chicago');
+		await expect(desk, 'Players cannot be hurt');
+		await shot(desk, 'd03-test-on');
+		await go(desk, '/audit/game');
+		await expect(desk, 'chat admin halden');
+		if ((await desk.content()).includes('otter')) problems.push('the game server’s log shows the invite code');
+		await shot(desk, 'd11-game', true);
+		await go(hand, '/audit/game');
+		await shot(hand, 'p11-game', true);
+
 		// Settings.
 		await go(desk, '/settings');
 		let reads = 0;
