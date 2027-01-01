@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""Refuses game data, private keys and secrets. Usage: guard --staged (the pre-commit hook) | guard --all (every tracked file, CI).
+"""Refuses game data, private keys and secrets, and with --staged an author who is not a GitHub noreply address. Usage: guard --staged (the pre-commit hook) | guard --all (every tracked file, CI).
 
 Install the hook once per clone: git config core.hooksPath scripts/hooks
 """
@@ -19,6 +19,8 @@ def git(*args, **kw):
 
 def main():
     if sys.argv[1:] == ["--staged"]:
+        if wrong := guard.identity(ROOT):
+            sys.exit(f"REFUSED: {wrong}")
         names = git("diff", "--cached", "--name-only", "--diff-filter=ACMRT", "-z")
     elif sys.argv[1:] == ["--all"]:
         names = git("ls-files", "-z")

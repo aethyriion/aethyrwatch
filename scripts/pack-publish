@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 sys.dont_write_bytecode = True
 import facts  # noqa: E402
+import guard  # noqa: E402
 
 
 def run(*command, **options):
@@ -107,6 +108,8 @@ def main():
     a = parser.parse_args()
     if not a.dry_run and not re.fullmatch(r"[0-9a-f]{32}\.r2\.cloudflarestorage\.com", a.r2_host):
         sys.exit("--r2-host is missing or wrong: <account id>.r2.cloudflarestorage.com")
+    if not a.dry_run and (wrong := guard.identity(ROOT)):
+        sys.exit(wrong)
 
     folder = a.made.resolve() if a.made else make(a.game.resolve(), Path.home() / ".cache/aethyrwatch/pack")
     pack = describe(folder)

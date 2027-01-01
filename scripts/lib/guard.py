@@ -1,6 +1,7 @@
 """What must never be committed: game data, private keys, secrets. Used by scripts/guard and scripts/import-openwatch."""
 
 import re
+import subprocess
 
 # From an install or made from one (server/internal/game/datapack), and programs.
 NAMES = re.compile(
@@ -29,6 +30,19 @@ MAX = 5 << 20  # nothing here is bigger; the data pack is
 
 KIND_SECRET = re.compile(rb"^kind:\s*[\"']?Secret\b", re.M)
 MARKER = re.compile(rb"<(gen|hex|base64|input):[^>]+>")
+
+
+NOREPLY = re.compile(r"(\d+\+)?[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?@users\.noreply\.github\.com", re.I)
+
+
+def identity(folder):
+    """What is wrong with the names that git would write into a commit in folder, or None. Commits are public for good."""
+    for who in ("AUTHOR", "COMMITTER"):
+        done = subprocess.run(["git", "-C", str(folder), "var", f"GIT_{who}_IDENT"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        address = re.search(r"<([^<>]*)> \d+ [+-]\d{4}$", done.stdout.strip())
+        if done.returncode or not address or not NOREPLY.fullmatch(address[1]):
+            return (f"git's {who.lower()} address is not a noreply one of GitHub. Set it for this clone: "
+                    "git config user.email <id>+<name>@users.noreply.github.com, and user.name to the GitHub name")
 
 
 def problems(path, content):

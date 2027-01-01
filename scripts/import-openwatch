@@ -165,6 +165,8 @@ def main():
 
     if not a.zip.is_file() or not a.zip.stat().st_size:
         stop("there is no such file, or it is empty")
+    if wrong := guard.identity(ROOT):
+        stop(wrong)
     with tempfile.TemporaryDirectory(prefix="openwatch-import-") as tmp, open(a.zip, "rb") as file:
         tmp = Path(tmp)
         try:
