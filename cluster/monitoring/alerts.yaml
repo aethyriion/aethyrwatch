@@ -201,7 +201,8 @@ groups:
           - refId: A
             relativeTimeRange: { from: 600, to: 0 }
             datasourceUid: vm
-            model: { refId: A, instant: true, expr: 'sum by (namespace, container) (increase(kube_pod_container_status_restarts_total[1h]))' }
+            # Not increase(): that takes a counter it sees for the first time as new, with restarts from long ago.
+            model: { refId: A, instant: true, expr: 'sum by (namespace, container) (increase_prometheus(kube_pod_container_status_restarts_total[1h]))' }
           - refId: C
             datasourceUid: __expr__
             model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [3] } }] }
