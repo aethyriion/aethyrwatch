@@ -13,9 +13,30 @@ concurrency: # one after the other, so that an older commit never takes the tag 
   cancel-in-progress: false
 
 jobs:
+  # Without the key nothing could be installed, so nothing is built either.
+  key:
+    name: There is a key to sign with
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # When the repository is public: environment: images. See infra/bootstrap/README.md, "Going public".
+    permissions: {}
+    steps:
+      - run: |
+          if [ -z "$KEY" ]; then
+            echo "::error title=IMAGE_SIGNING_KEY is not set::Nothing was built or published. Make the key and the secret as infra/bootstrap/README.md says under \"The signing keys\", then run this again."
+            exit 1
+          fi
+          if ! openssl pkey -noout -text <<<"$KEY" 2>/dev/null | grep --quiet '^ED25519 Private-Key'; then
+            echo "::error title=IMAGE_SIGNING_KEY is no Ed25519 private key::Nothing was built or published. The secret must be the whole text of signing.pem."
+            exit 1
+          fi
+        env:
+          KEY: ${{ secrets.IMAGE_SIGNING_KEY }}
+
   server:
     name: OpenWatch server
-    if: github.ref == 'refs/heads/main'
+    needs: key
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -38,6 +59,8 @@ jobs:
             echo "label=$(scripts/release label)"
           } >>"$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -63,35 +86,47 @@ jobs:
             org.opencontainers.image.licenses=LicenseRef-OpenWatch-Snapshot-1.0
             gg.aethyrwatch.release=${{ steps.facts.outputs.label }}
 
-  # The agents install only what this signs. It is a job of its own, so that nothing of the build is near the key. The signature is
-  # a plain Ed25519 one, and no public log hears of it. agent/internal/host/signature.go reads it.
+  # The agents install only what this signs. The key is on this runner alone: no checkout, no action and no container is, and the job
+  # may do nothing in GitHub. It gets the image's digest and gives a signature. That is a plain Ed25519 one, and no public log hears
+  # of it. agent/internal/host/signature.go reads it.
   sign:
-    name: Signature, and the tag the panel looks at
+    name: Signature
     needs: server
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # When the repository is public: environment: images, as above.
+    permissions: {}
+    outputs:
+      signature: ${{ steps.sign.outputs.signature }}
+    steps:
+      - id: sign
+        run: |
+          [[ $IMAGE =~ ^ghcr\.io/[a-z0-9-]+/aethyrwatch-server@sha256:[0-9a-f]{64}$ ]]
+          umask 077
+          cd "$RUNNER_TEMP"
+          printf 'aethyrwatch image v1\n%s\n' "$IMAGE" >signed
+          openssl pkeyutl -sign -rawin -inkey <(printf '%s\n' "$KEY") -in signed -out signature
+          echo "signature=$(base64 --wrap=0 signature)" >>"$GITHUB_OUTPUT"
+        env:
+          IMAGE: ${{ needs.server.outputs.image }}
+          KEY: ${{ secrets.IMAGE_SIGNING_KEY }}
+
+  offer:
+    name: The tag the panel looks at
+    needs: [server, sign]
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # When the repository is public: environment: images. See infra/bootstrap/README.md, "Going public".
     permissions:
       packages: write # to push the signature and to move the tag
     steps:
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Sign
-        id: sign
-        run: |
-          umask 077
-          printf 'aethyrwatch image v1\n%s\n' "$IMAGE" >"$RUNNER_TEMP/signed"
-          printf '%s\n' "$KEY" >"$RUNNER_TEMP/key"
-          openssl pkeyutl -sign -rawin -inkey "$RUNNER_TEMP/key" -in "$RUNNER_TEMP/signed" -out "$RUNNER_TEMP/signature"
-          rm "$RUNNER_TEMP/key"
-          echo "signature=$(base64 --wrap=0 "$RUNNER_TEMP/signature")" >>"$GITHUB_OUTPUT"
-        env:
-          IMAGE: ${{ needs.server.outputs.image }}
-          KEY: ${{ secrets.IMAGE_SIGNING_KEY }}
       - name: Publish the signature, then offer the image
         run: |
           name=${IMAGE%@*}
@@ -103,5 +138,5 @@ jobs:
           echo "\`$IMAGE\`" >>"$GITHUB_STEP_SUMMARY"
         env:
           IMAGE: ${{ needs.server.outputs.image }}
-          SIGNATURE: ${{ steps.sign.outputs.signature }}
+          SIGNATURE: ${{ needs.sign.outputs.signature }}
           SOURCE: ${{ github.server_url }}/${{ github.repository }}

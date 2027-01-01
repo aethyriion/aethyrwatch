@@ -32,7 +32,13 @@ pinned() {
   ! grep -rnE '^\s*-?\s*image(Name)?: \S' cluster image | grep -vE '@sha256:([0-9a-f]{64}|REPLACE-ME)|image: \{|^cluster/README' &&
     ! git grep -niE '^FROM |^#\s*syntax\s*=' -- '*Dockerfile*' ':!server' | grep -viE '@sha256:[0-9a-f]{64}|FROM scratch$' &&
     ! grep -rnE 'tag: ' cluster infra/bootstrap | grep -v '@sha256:' &&
-    ! grep -rnE 'uses: ' .github/workflows | grep -vE '@[0-9a-f]{40} # v'
+    ! grep -rnE 'uses: ' .github/workflows | grep -vE '@[0-9a-f]{40} # v' &&
+    buildkit
+}
+buildkit() { # a privileged container that builds what we publish: each setup of it must name its image by digest
+  awk '/uses: docker\/setup-buildx-action@/ { setups++; at = FILENAME ":" FNR }
+    at && FNR == substr(at, length(FILENAME) + 2) + 2 { if (!/^ +driver-opts: image=moby\/buildkit:v[0-9.]+@sha256:[0-9a-f]{64}$/) { print at ": BuildKit has no digest"; bad = 1 }; at = "" }
+    END { exit bad || at != "" || !setups }' .github/workflows/*.yml
 }
 private_names() { # nothing of anybody's own network or PC, but for the ranges that network policies leave out
   ! git grep -nIE '192\.168\.|(^|[^0-9.])10\.[0-9]+\.[0-9]+\.[0-9]+|/home/[a-z]|[a-z0-9-]\.(home|lan)($|[^a-z(])|aethyriion\.dev|linode' -- ':!server' ':!scripts/validate' ':!**/package-lock.json' ':!**/go.sum' |
