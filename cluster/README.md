@@ -1,8 +1,17 @@
-# The cluster
+# Cluster
 
 One Vultr Kubernetes node with 4 vCPUs and 8 GB runs everything but the game servers. Flux applies this folder from `main`. If the cluster is down, matches go on and players can still sign in; only the panel, updates, metrics and off-site backups wait.
 
-`flux/` names the parts and their order: `infrastructure` (namespaces, operators) → `secrets` → `databases` → `authentik`, `otf`, `panel`; `monitoring` and `cloudflared` need only the secrets.
+[Memory budget](#memory-budget) · [Rules](#rules) · [Secrets](#secrets) · [Sign-in](#sign-in) · [Database](#database) · [Metrics, logs and profiles](#metrics-logs-and-profiles) · [Alerts](#alerts) · [Updates](#updates)
+
+```mermaid
+flowchart LR
+    infrastructure["infrastructure<br>namespaces, operators"] --> secrets
+    secrets --> databases --> authentik & otf & panel
+    secrets --> monitoring & cloudflared
+```
+
+`flux/` names the parts and their order, as above.
 
 ## Memory budget
 

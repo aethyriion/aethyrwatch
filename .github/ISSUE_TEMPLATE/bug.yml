@@ -1,0 +1,35 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for the report. For a **security problem**, please use [a private report](https://github.com/aethyriion/aethyrwatch/security/advisories/new) instead.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part?
+      options: [Agent, Panel, Cluster, Infrastructure, Public page, Sign-in theme, Scripts, Documentation, Not sure]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it ourselves?
+      placeholder: |
+        1. Run `panel/dev.sh`
+        2. …
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Logs, versions, screenshots
+      description: Please remove tokens, addresses and players' names first.

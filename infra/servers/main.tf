@@ -1,7 +1,7 @@
 locals {
   # Who may reach the game's ports. true: everyone. false: only the addresses in OTF's variable tester_cidrs, and with none there,
   # nobody. The licence makes a server public as soon as somebody from outside the owner's household can reach it, and then its source
-  # must be public: this repository. If it ever has to be private again, this becomes false first.
+  # must be public: this repository. A private fork sets false.
   public = true
 
   # One entry is one region. Add one, merge it to main, and approve the plan in OTF.

@@ -1,13 +1,13 @@
-# AethyrWatch
+# Working on AethyrWatch
 
-OpenWatch game servers on Vultr with a panel. `README.md` has the map; each folder's README has its details.
+OpenWatch game servers on Vultr with a panel. `README.md` has the map, `docs/ARCHITECTURE.md` the design, and each folder's README its details. This file has the rules and recipes, for AI coding assistants and for people.
 
 ## Rules
 
 - **`server/` is upstream's, byte for byte.** Never edit it: no branding, no patch. Only `scripts/import-openwatch` replaces it. What we need differently goes into `image/`, `agent/` or a switch.
 - **No custom launcher.** Players have the stock one, so the server must speak its sign-in protocol (OWS3, `server/CONNECT.md`).
 - **No game client files, artwork, audio or maps in git or an image**, and nothing we extract: data pack, `client_profile.json`, `.exe`, `.dll`. (`server/` has identifiers, message layouts and numbers that upstream derived from the game.) No key, no secret that is not encrypted. `scripts/guard` refuses them; do not work around it.
-- **This repository is public, or will be at the launch** (`infra/bootstrap/README.md`, "Going public"). Until then GitHub protects `main` with nothing. The game servers are open to everyone already (`public` in `infra/servers/main.tf`), and the licence wants their source public as soon as strangers can reach them: so nothing may hold the launch up. No personal names, private addresses or local paths. Nothing a stranger's pull request starts may reach a secret, a write token or OTF.
+- **This repository is public, and so is its history.** No personal names, private addresses or local paths. Nothing a stranger's pull request starts may reach a secret, a write token or OTF.
 - `agent/PROTOCOL.md` is the contract between the agent and the panel. Running agents are not updated in place: add to it, do not change it.
 - The agent has no shell and passes only listed admin acts (`agent/internal/policy`). Add an act only when the panel needs it.
 - Pin everything: images `tag@sha256`, actions by commit, charts and providers by version.
@@ -40,7 +40,7 @@ An image whose pack is missing is published too, marked as such: the panel shows
 | Restore the database or a game server's accounts | `cluster/README.md`, `agent/README.md` |
 | Check that OTF ignores pull requests | `scripts/otf-workspace check` |
 | Get into a game server | Vultr's web console. There is no SSH |
-| Move the repository or the images to another GitHub owner | `git grep -n aethyriion -- ':!server'`. The workflows take the owner from GitHub; the rest are the module paths and one line each in `infra/`, `scripts/otf-workspace`, `cluster/panel` and `agent/PROTOCOL.md` |
+| Move the repository or the images to another GitHub owner | `git grep -n aethyriion -- ':!server'`. The workflows take the owner from GitHub; the rest are the module paths, links in the docs, and one line each in `infra/`, `scripts/otf-workspace`, `cluster/panel` and `agent/PROTOCOL.md` |
 
 ## Decisions that look like mistakes
 

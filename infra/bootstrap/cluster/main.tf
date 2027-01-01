@@ -29,7 +29,7 @@ resource "kubernetes_secret_v1" "age" {
   data_wo_revision = var.age_key_revision
 }
 
-# While the repository is private, Flux reads it with a deploy key: read-only, and good for this one repository.
+# A private fork: Flux reads it with a deploy key, read-only and good for that one repository.
 resource "kubernetes_secret_v1" "git" {
   count = var.private ? 1 : 0
 

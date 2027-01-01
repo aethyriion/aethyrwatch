@@ -19,7 +19,6 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    # When the repository is public: environment: images. See infra/bootstrap/README.md, "Going public".
     permissions: {}
     steps:
       - run: |
@@ -94,7 +93,6 @@ jobs:
     needs: server
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    # When the repository is public: environment: images, as above.
     permissions: {}
     outputs:
       signature: ${{ steps.sign.outputs.signature }}

@@ -1,6 +1,10 @@
 # Panel
 
-The staff's website: what each game server does, the players and matches on it, updates, backups, settings and the audit log. A Go program that serves a SvelteKit site from the same file, with PostgreSQL behind it. The agents connect to it; it connects to no game server (`agent/PROTOCOL.md`).
+The staff's website: what each game server does, the players and matches on it, updates, backups, settings and the audit log.
+
+<p align="center"><img src="../docs/images/panel-overview.png" alt="The panel's overview: one server with its players, matches and version" width="760"></p>
+
+A Go program that serves a SvelteKit site from the same file, with PostgreSQL behind it. The agents connect to it; it connects to no game server (`agent/PROTOCOL.md`).
 
 ## Try it
 
@@ -34,7 +38,7 @@ Environment variables. Each can also be a file: `NAME_FILE` holds the path. A se
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | the client in Authentik; the last one is secret |
 | `BACKUP_ENDPOINT`, `BACKUP_BUCKET`, `BACKUP_ACCESS_KEY_ID`, `BACKUP_SECRET_ACCESS_KEY` | where backups go, all four or none; the last one is secret. The key needs to read and write objects |
 | `IMAGE_REPOSITORY` | the game server's image; `ghcr.io/aethyriion/aethyrwatch-server` |
-| `REGISTRY_USERNAME`, `REGISTRY_TOKEN` | both, and only while that image is not public: a GitHub user and a classic token of theirs with nothing but `read:packages`; the token is secret. It goes to ghcr.io's token address alone. A page tells admins when the registry refuses |
+| `REGISTRY_USERNAME`, `REGISTRY_TOKEN` | both, and only for a private image: a GitHub user and a classic token of theirs with nothing but `read:packages`; the token is secret. It goes to ghcr.io's token address alone. A page tells admins when the registry refuses |
 | `CLIENT_IP_HEADER` | the header with the visitor's address. Only when nobody can reach the port except the proxy that sets it |
 | `TIMEZONE` | when "today" begins for "refused matches, today"; `UTC` |
 | `LISTEN`, `METRICS_LISTEN` | `:8080` and `:9090` |
@@ -68,7 +72,6 @@ The server's page says so until it runs a healthy version again, also after anot
 ## The audit log
 
 Besides every change it has each sign-in, each refused one (of people who have an Authentik account and are in neither group; at most 20 at once and one more every 30 minutes), and each look at a server's log. An entry has the person's ID in Authentik beside the name, because a name can change.
-
 
 Each entry is signed together with the one before it (HMAC-SHA-256 with `AUDIT_KEY`), and a trigger refuses changes. "Check for tampering" goes through all of them: it notices an entry that was changed, removed or added by someone with the database but without the key. It cannot notice that the newest entries were cut off while the panel was stopped, so the end is also in the panel's own log at each start.
 

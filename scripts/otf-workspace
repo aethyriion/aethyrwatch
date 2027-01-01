@@ -36,8 +36,8 @@ VARIABLES = [  # name, category, HCL, secret, what it is
     ("telemetry_tokens", "terraform", True, True, 'Tokens for ingest.aethyrwatch.gg, such as { chicago = "..." }'),
     ("pack_access_key", "terraform", False, True, "R2 pack read token: Access Key ID"),
     ("pack_secret_key", "terraform", False, True, "R2 pack read token: Secret Access Key"),
-    ("tester_cidrs", "terraform", True, False, 'who may reach the servers before they are public, such as ["203.0.113.7/32"]'),
-    ("registry_username", "terraform", False, False, "GitHub account that may only read our packages, while they are private"),
+    ("tester_cidrs", "terraform", True, False, 'who may reach the servers while public is false in infra/servers/main.tf, such as ["203.0.113.7/32"]'),
+    ("registry_username", "terraform", False, False, "Only for private packages: a GitHub account that may read them and nothing else"),
     ("registry_token", "terraform", False, True, "its classic token with read:packages alone"),
 ]
 OPTIONAL = {"telemetry_tokens", "tester_cidrs", "registry_username", "registry_token"}  # the first may wait; the others are needed only until the repository is public

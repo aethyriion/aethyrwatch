@@ -22,9 +22,9 @@ variable "repository" {
 }
 
 variable "private" {
-  description = "Is the repository private? Then Flux needs deploy_key. See ../README.md, \"Going public\"."
+  description = "Is the repository private? Then Flux needs deploy_key. See ../README.md, \"Private forks\"."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "deploy_key" {

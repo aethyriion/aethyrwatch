@@ -1,6 +1,6 @@
 # Art list
 
-These are the spots that a human artist fills. Until then, each spot has flat shapes and gradients.
+These spots have flat shapes and gradients for now. If you would like to draw one, please open an issue.
 
 | No. | Name | Size, px | Purpose | Format |
 |---|---|---|---|---|

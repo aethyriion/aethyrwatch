@@ -1,6 +1,6 @@
-# The public page
+# Public page
 
-`aethyrwatch.gg`, on Cloudflare Pages. Plain HTML, CSS and a little JavaScript: what is in `public/` is what is served, there is no build. The design is in Figma, page "Public page".
+`aethyrwatch.gg`, on Cloudflare Pages. Plain HTML, CSS and a little JavaScript: what is in `public/` is what is served, there is no build.
 
 | Path | What it is |
 |---|---|
@@ -27,7 +27,7 @@ Cloudflare Pages, production branch `main`, no framework:
 1. A "Draft, not approved" label is left. Put one on any new or changed text until the operator approves it.
 2. A value marked `TO FILL IN` is left.
 3. The Discord invite does not lead to a server named AethyrWatch. An invite that nobody holds can be taken by somebody else, so it asks Discord every time. Without an answer it fails too: run the deploy again.
-4. A stranger cannot open the source code, because the repository is still private. The licence wants it open before players can connect.
+4. The link to the source code does not open without a sign-in. The licence asks for that.
 
 It also fails, always, on inline styles or scripts, on files from other hosts, on dead links within the site, on a missing disclaimer, on weak headers, and when the colours differ from `brand/tokens.css`.
 

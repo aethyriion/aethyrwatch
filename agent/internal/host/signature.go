@@ -86,7 +86,7 @@ func (d *Docker) trust(ref string) error {
 	return WriteFile(d.Verified, []byte(strings.Join(list[max(0, len(list)-maxVerified):], "\n")+"\n"), 0o600)
 }
 
-// fetch pulls a reference. While our packages are private, the folder Login has the sign-in for them. The registry refuses a
+// fetch pulls a reference. For private packages, the folder Login has a sign-in. The registry refuses a
 // sign-in that has ended even for a public package, so then it tries without one.
 func (d *Docker) fetch(ctx context.Context, limit time.Duration, ref string) error {
 	if _, err := os.Stat(filepath.Join(d.Login, "config.json")); d.Login != "" && err == nil {

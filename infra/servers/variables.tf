@@ -87,7 +87,7 @@ variable "image_keys" {
   }
 }
 
-# While our packages are private. Empty both when they are public; running machines then go on without them.
+# Only for a private fork, whose packages need a sign-in. Empty otherwise.
 variable "registry_username" {
   description = "GitHub account that may only read our packages"
   type        = string
