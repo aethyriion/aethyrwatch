@@ -221,10 +221,10 @@ func (a *Agent) session(ctx context.Context) error {
 	conn.SetReadLimit(wire.MaxToAgent)
 	a.mu.Lock()
 	a.conn = conn
-	protocol := max(a.Protocol, wire.Protocol)
+	protocol, old := max(a.Protocol, wire.Protocol), a.Old
 	a.mu.Unlock()
 	hello := map[string]any{"protocol": protocol, "server": a.Server, "agent": "fake"}
-	if !a.Old {
+	if !old {
 		hello["actions"] = []string{"account.rank", "act"}
 		hello["acts"] = map[string][]string{"admin": {"account.balance", "account.border", "account.give", "account.sr", "account.take", "heroes"}}
 	}

@@ -106,7 +106,7 @@ func TestOldAgentCannotEdit(t *testing.T) {
 	if p.hub.Views(wire.Moderator)[0].Profiles {
 		t.Error("a moderator is offered the editor")
 	}
-	a.Old = true
+	a.Change(func(*wire.Status) { a.Old = true })
 	a.Drop("")
 	p.until("the older agent is there", func() bool { return !p.view("chicago").Profiles && p.view("chicago").State == "live" })
 	before := len(a.Asked(""))
