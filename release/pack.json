@@ -1,1 +1,13 @@
-{ "sha256": null }
+{
+  "sha256": "cbe499f43e3b5675365e2c5667e7631e9afcbfc0dc30176bf6316f6527be5519",
+  "size": 1065461760,
+  "format": 1,
+  "decoder": 130,
+  "inputs": "8681b904",
+  "rig": 8,
+  "collision": 13,
+  "navigation": 2,
+  "profile": 1,
+  "build": 104319,
+  "maps": 94
+}
