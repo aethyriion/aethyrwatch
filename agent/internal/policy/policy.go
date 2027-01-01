@@ -27,7 +27,8 @@ type act struct {
 }
 
 // acts is the whole list. account.create, account.password and account.set are left out on purpose: passwords go through the
-// agent's own account actions. So are the test acts, the add-on acts and switch.set.
+// agent's own account actions. So are the test acts, the add-on acts, switch.set, and level.all and sr.all, where one mistake hits
+// every player.
 var acts = map[string]act{
 	"server.info": {Moderator, nil},
 	"players":     {Moderator, []string{"fields"}},
@@ -52,6 +53,13 @@ var acts = map[string]act{
 	"account.avoids":         {Moderator, []string{"name"}},
 	"account.unavoid":        {Moderator, []string{"name", "player"}},
 	"account.rename":         {Admin, []string{"name", "to"}},
+
+	"account.balance": {Admin, []string{"name", "credits", "comp_points", "league_tokens", "level", "boxes", "box_type"}},
+	"account.sr":      {Admin, []string{"name", "queue", "sr"}},
+	"account.border":  {Admin, []string{"name", "level"}},
+	"account.give":    {Admin, []string{"name", "items", "hero", "kind"}},
+	"account.take":    {Admin, []string{"name", "items", "hero", "kind"}},
+	"heroes":          {Admin, nil},
 
 	"account.ban-ip":      {Admin, []string{"name", "reason"}},
 	"account.ban-address": {Admin, []string{"name", "address"}},

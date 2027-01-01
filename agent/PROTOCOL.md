@@ -58,10 +58,13 @@ When the panel does not know the `protocol` number in `hello`, it shows the serv
 | `secrets.read` | admin | – | the secret switches that are set, by name; `sensitive: true` |
 | `account.create` | admin | `name`, `password` | `account` |
 | `account.password` | admin | `name`, `password` | `account` |
+| `account.rank` | admin | `name` | `season` and `ratings`, the SR by queue (`tank`, `damage`, `support`, `open`), from the saved profile, because no act tells them. Empty without one. Since 0.2.0 |
 | `server.restart` | admin | `now` (true: do not wait for matches) | the operation record |
 | `server.update` | admin | `digest` (`sha256:…` of the server image) | the operation record |
 | `operation.cancel` | admin | – | – (only while it waits for matches) |
 | `backup` | admin | – | the backup's `name`, `size`, `sha256`, `created` |
+
+The acts that change what a player has (`account.balance`, `account.sr`, `account.border`, `account.give`, `account.take`) and `heroes` are on the agent's list since 0.2.0. The panel looks in `hello` whether they are there.
 
 There is no action that runs a command, and unknown arguments are an error. The acts and their roles are in `internal/policy`; `docs/ADMIN-PROTOCOL.md` of the server describes them. `setting.set` takes only `OW174_SIGNUP_CODE`, `OW174_CHAT_BLOCK`, `OW174_CHAT_STAR` and `OW174_MATCHES_PER_CORE`.
 

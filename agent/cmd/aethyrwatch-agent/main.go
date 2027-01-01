@@ -22,6 +22,7 @@ import (
 	"github.com/aethyriion/aethyrwatch/agent/internal/openwatch"
 	"github.com/aethyriion/aethyrwatch/agent/internal/operation"
 	"github.com/aethyriion/aethyrwatch/agent/internal/panel"
+	"github.com/aethyriion/aethyrwatch/agent/internal/profile"
 	"github.com/aethyriion/aethyrwatch/agent/internal/redact"
 	"github.com/aethyriion/aethyrwatch/agent/internal/status"
 	"github.com/aethyriion/aethyrwatch/agent/internal/upkeep"
@@ -137,6 +138,7 @@ func run(c config, log *slog.Logger) error {
 		}
 		return backups.make(ctx)
 	}
+	agent.Rank = func(name string) (profile.Rank, error) { return profile.ReadRank(conf, name) }
 	agent.Erase = func() { erase(store, log) }
 
 	// First of all: an earlier run may have left sign-ins blocked.

@@ -22,6 +22,7 @@ import (
 	"github.com/aethyriion/aethyrwatch/agent/internal/openwatch"
 	"github.com/aethyriion/aethyrwatch/agent/internal/operation"
 	"github.com/aethyriion/aethyrwatch/agent/internal/policy"
+	"github.com/aethyriion/aethyrwatch/agent/internal/profile"
 	"github.com/aethyriion/aethyrwatch/agent/internal/redact"
 	"github.com/aethyriion/aethyrwatch/agent/internal/status"
 )
@@ -68,6 +69,7 @@ type Agent struct {
 	Backup     func(ctx context.Context) (backup.File, error)
 	Report     func(ctx context.Context) status.Report
 	Erase      func() // erases what the server leaves of deleted accounts
+	Rank       func(name string) (profile.Rank, error)
 	Redact     *redact.Redactor
 	Log        *slog.Logger
 
@@ -328,6 +330,7 @@ var actions = map[string]action{
 	"account.password": {policy.Admin, func(a *Agent, ctx context.Context, _ Actor, raw json.RawMessage) (any, error) {
 		return a.password(ctx, raw, false)
 	}},
+	"account.rank":   {policy.Admin, (*Agent).rank},
 	"server.restart": {policy.Admin, (*Agent).restart},
 	"server.update":  {policy.Admin, (*Agent).update},
 	"operation.cancel": {policy.Admin, func(a *Agent, _ context.Context, _ Actor, _ json.RawMessage) (any, error) {
@@ -475,6 +478,16 @@ func (a *Agent) password(ctx context.Context, raw json.RawMessage, create bool) 
 		return nil, errors.New(strings.ReplaceAll(err.Error(), in.Password, redact.Mark))
 	}
 	return map[string]string{"account": in.Name}, nil
+}
+
+func (a *Agent) rank(_ context.Context, _ Actor, raw json.RawMessage) (any, error) {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := parse(raw, &in); err != nil {
+		return nil, err
+	}
+	return a.Rank(in.Name)
 }
 
 func (a *Agent) restart(ctx context.Context, by Actor, raw json.RawMessage) (any, error) {

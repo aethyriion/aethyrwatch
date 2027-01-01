@@ -18,6 +18,7 @@ import (
 	"github.com/aethyriion/aethyrwatch/agent/internal/backup"
 	"github.com/aethyriion/aethyrwatch/agent/internal/operation"
 	"github.com/aethyriion/aethyrwatch/agent/internal/policy"
+	"github.com/aethyriion/aethyrwatch/agent/internal/profile"
 	"github.com/aethyriion/aethyrwatch/agent/internal/redact"
 	"github.com/aethyriion/aethyrwatch/agent/internal/status"
 )
@@ -104,6 +105,9 @@ func connect(t *testing.T, f *fake) (*panel, *Agent) {
 		Backup: func(context.Context) (backup.File, error) { return backup.File{Name: "b"}, nil },
 		Report: func(context.Context) status.Report { return status.Report{} },
 		Erase:  func() { f.mu.Lock(); defer f.mu.Unlock(); f.erased = len(f.acts) },
+		Rank: func(name string) (profile.Rank, error) {
+			return profile.Rank{Season: 32, Ratings: map[string]int{"tank": 2100}}, nil
+		},
 		Redact: &redact.Redactor{}, Log: slog.New(slog.NewTextHandler(log, nil))}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -205,6 +209,19 @@ func TestNothingIsShownWhenTheSecretsAreUnknown(t *testing.T) {
 	p, _ := connect(t, f)
 	if got := p.ask(policy.Admin, "act", obj{"act": "log.tail"}); got.OK || strings.Contains(got.raw, code) {
 		t.Errorf("got %s", got.raw)
+	}
+}
+
+func TestRank(t *testing.T) {
+	p, _ := connect(t, &fake{})
+	if got := p.ask(policy.Moderator, "account.rank", obj{"name": "Alpha"}); got.OK || strings.Contains(got.raw, "2100") {
+		t.Errorf("a moderator got %s", got.raw)
+	}
+	if got := p.ask(policy.Admin, "account.rank", obj{"name": "Alpha", "file": "x"}); got.OK {
+		t.Errorf("an unknown argument was taken: %s", got.raw)
+	}
+	if got := p.ask(policy.Admin, "account.rank", obj{"name": "Alpha"}); !got.OK || !strings.Contains(got.raw, `{"ratings":{"tank":2100},"season":32}`) {
+		t.Errorf("an admin got %s", got.raw)
 	}
 }
 
