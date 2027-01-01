@@ -17,8 +17,8 @@ defaults:
     shell: bash
 
 jobs:
-  # Which parts a change touches, so that the rest need not run: a private repository has few free minutes. A change of this file, or
-  # one that cannot be told apart, runs all.
+  # Which parts a change touches, so that the rest need not run. Text (.md) counts only for the infrastructure's checks, which read it. A
+  # change of this file, or one that cannot be told apart, runs all.
   changes:
     name: What changed
     runs-on: ubuntu-24.04
@@ -32,6 +32,7 @@ jobs:
       authentik: ${{ steps.parts.outputs.authentik }}
       pages: ${{ steps.parts.outputs.pages }}
       server: ${{ steps.parts.outputs.server }}
+      image: ${{ steps.parts.outputs.image }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,11 +48,13 @@ jobs:
             if grep -qE "^(\.github/workflows/ci\.yml$|$2)" <<<"$files"; then echo "$1=true"; else echo "$1=false"; fi | tee --append "$GITHUB_OUTPUT"
           }
           part infrastructure '(infra|cluster|scripts|release|image|server|agent/internal/(policy|redact)|authentik-theme|\.github)/|[^/]+$|panel/Dockerfile'
+          files=$(grep -v '\.md$' <<<"$files") || true
           part agent 'agent/'
           part panel '(panel|agent)/'
           part authentik '(panel/(internal|cmd)|cluster/authentik|authentik-theme/blueprints)/|panel/(go\.|test-authentik)'
           part pages '(site|authentik-theme|brand)/'
-          part server '(server|image|release)/'
+          part server 'server/' # ten minutes, and nothing else can change their result
+          part image '(server|image|release)/'
 
   infrastructure:
     name: Infrastructure, manifests, scripts, workflows
@@ -172,7 +175,7 @@ jobs:
   image:
     name: The server's image builds
     needs: changes
-    if: needs.changes.outputs.server == 'true'
+    if: needs.changes.outputs.image == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
