@@ -143,7 +143,12 @@ func (p *panel) view(name string) *hub.View {
 
 func (p *panel) until(what string, ok func() bool) {
 	p.t.Helper()
-	for end := time.Now().Add(20 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+	p.within(20*time.Second, what, ok)
+}
+
+func (p *panel) within(limit time.Duration, what string, ok func() bool) {
+	p.t.Helper()
+	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
 		if ok() {
 			return
 		}
