@@ -1,0 +1,32 @@
+# Sends this machine's figures, logs and profiles to the metrics store. It has no docker socket and cannot see the accounts, and it
+# gets so little of the machine that it takes no time from a match.
+name: aethyrwatch-telemetry
+services:
+  alloy:
+    image: grafana/alloy:v1.23.0@sha256:b209f37fad4426ba7ce4bc9911a5b4db3d369502543558845c7d3699fd48fb74
+    container_name: alloy
+    user: "473:473"
+    group_add: ["${JOURNAL_GROUP:?the service sets it}"] # may read the journal
+    network_mode: host # the profiler listens on loopback alone
+    restart: unless-stopped
+    command: [run, --server.http.listen-addr=127.0.0.1:12345, --storage.path=/data, --disable-reporting, /etc/alloy/config.alloy]
+    env_file: [/etc/aethyrwatch/telemetry.env]
+    environment: { GOMEMLIMIT: 200MiB }
+    volumes:
+      - { type: bind, source: /etc/aethyrwatch/alloy.alloy, target: /etc/alloy/config.alloy, read_only: true }
+      - { type: bind, source: /var/lib/aethyrwatch/alloy, target: /data, bind: { create_host_path: false } }
+      - { type: bind, source: /var/lib/aethyrwatch/metrics, target: /figures, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: /var/log/journal, target: /var/log/journal, read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: /etc/machine-id, target: /etc/machine-id, read_only: true }
+      - { type: bind, source: /var/lib/aethyrwatch/metrics, target: /host/root, read_only: true } # a folder on the system disk, to tell how full that is
+      - { type: bind, source: /proc, target: /host/proc, read_only: true }
+      - { type: bind, source: /sys, target: /host/sys, read_only: true }
+    read_only: true
+    tmpfs: ["/tmp:size=32m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    memswap_limit: 256m
+    cpus: 0.5
+    cpu_shares: 2
+    pids_limit: 256

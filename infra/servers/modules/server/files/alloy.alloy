@@ -1,0 +1,153 @@
+// What leaves this machine for the metrics store, and nothing else does: the figures, the logs without who talked to whom, and
+// profiles of the game server. Everything goes out to one address, with this server's own token. See cluster/monitoring.
+logging {
+	level = "warn"
+}
+
+// ---- Figures ----
+
+prometheus.exporter.unix "machine" {
+	procfs_path    = "/host/proc"
+	sysfs_path     = "/host/sys"
+	rootfs_path    = "/host/root"
+	set_collectors = ["cpu", "diskstats", "filesystem", "loadavg", "meminfo", "netdev", "netstat", "pressure", "sockstat", "softnet", "stat", "textfile", "udp_queues", "uname", "vmstat"]
+
+	filesystem {
+		mount_points_exclude = "^/(dev|proc|run|sys|etc|boot|snap|srv|var)($|/)" // what is left is the system disk; the agent tells of the volume
+	}
+
+	netdev {
+		device_exclude = "^(lo|docker.*|veth.*|br-.*)$"
+	}
+
+	netstat {
+		fields = "^(Udp_(InErrors|InDatagrams|OutDatagrams|NoPorts|RcvbufErrors|SndbufErrors)|Tcp_(CurrEstab|RetransSegs|OutSegs))$"
+	}
+
+	textfile {
+		directory = "/figures" // the agent writes the game server's there
+	}
+}
+
+prometheus.scrape "machine" {
+	targets         = prometheus.exporter.unix.machine.targets
+	job_name        = "machine"
+	scrape_interval = "15s"
+	forward_to      = [prometheus.remote_write.store.receiver]
+}
+
+prometheus.remote_write "store" {
+	external_labels = {server = sys.env("SERVER")}
+
+	endpoint {
+		url          = sys.env("INGEST_URL") + "/api/v1/write"
+		bearer_token = sys.env("INGEST_TOKEN")
+	}
+}
+
+// ---- Logs ----
+
+loki.relabel "journal" {
+	forward_to = []
+
+	rule {
+		source_labels = ["__journal__systemd_unit"]
+		regex         = "(.+)\\.service"
+		target_label  = "app"
+	}
+
+	rule {
+		source_labels = ["__journal_container_name"]
+		regex         = "(.+)"
+		target_label  = "app"
+	}
+
+	rule {
+		source_labels = ["app"]
+		regex         = ""
+		target_label  = "app"
+		replacement   = "system"
+	}
+}
+
+loki.source.journal "machine" {
+	path          = "/var/log/journal"
+	max_age       = "24h"
+	relabel_rules = loki.relabel.journal.rules
+	labels        = {job = "machine"}
+	forward_to    = [loki.process.journal.receiver]
+}
+
+loki.process "journal" {
+	// Who wrote or whispered to whom, and who talked, stays on this machine: the privacy notice says so. The server never logs the
+	// text itself. A line begins with the time and the player's session, so the word can be anywhere in it.
+	stage.drop {
+		expression          = "(?i)\\[(chat|whisper|voice)|whisper|used a blocked word"
+		drop_counter_reason = "chat"
+	}
+
+	// The game server marks warnings with "! ". The agent writes level=.
+	stage.regex {
+		expression = "^\\d\\d:\\d\\d:\\d\\d\\.\\d{3} (?P<mark>! )?"
+	}
+
+	stage.template {
+		source   = "level"
+		template = "{{ if .mark }}warning{{ else }}info{{ end }}"
+	}
+
+	stage.regex {
+		expression = "\\blevel=(?P<level>INFO|WARN|ERROR)\\b"
+	}
+
+	stage.template {
+		source   = "level"
+		template = "{{ ToLower .level | replace \"warning\" \"warn\" }}"
+	}
+
+	stage.labels {
+		values = {level = ""}
+	}
+
+	forward_to = [loki.write.store.receiver]
+}
+
+loki.write "store" {
+	external_labels = {server = sys.env("SERVER")}
+
+	endpoint {
+		url                 = sys.env("INGEST_URL") + "/loki/api/v1/push"
+		bearer_token        = sys.env("INGEST_TOKEN")
+		max_backoff_period  = "1m"
+		max_backoff_retries = 0 // for ever: what waits is in the journal
+	}
+}
+
+// ---- Profiles ----
+
+pyroscope.scrape "openwatch" {
+	targets                  = [{"__address__" = "127.0.0.1:6060", "service_name" = "openwatch"}]
+	scrape_interval          = "1m"
+	delta_profiling_duration = "12s" // Never 14s: that is the default, which Alloy takes as unset, and then it measures all the time.
+	// The server takes profiles of slow ticks itself, and only one can run at a time.
+	forward_to               = [pyroscope.write.store.receiver]
+
+	profiling_config {
+		profile.block {
+			enabled = false
+		}
+
+		profile.mutex {
+			enabled = false
+		}
+	}
+}
+
+pyroscope.write "store" {
+	external_labels = {server = sys.env("SERVER")}
+
+	endpoint {
+		url          = sys.env("INGEST_URL")
+		bearer_token = sys.env("INGEST_TOKEN")
+	}
+}

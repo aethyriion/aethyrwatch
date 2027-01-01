@@ -40,6 +40,7 @@ module "server" {
   domain           = var.domain
   zone_id          = var.zone_id
   panel_token      = var.panel_tokens[each.key]
+  telemetry_token  = lookup(var.telemetry_tokens, each.key, "")
   backup_recipient = var.backup_recipient
   r2_host          = var.r2_host
   release          = var.release

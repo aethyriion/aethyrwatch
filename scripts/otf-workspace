@@ -33,13 +33,14 @@ VARIABLES = [  # name, category, HCL, secret, what it is
     ("r2_host", "terraform", False, False, "output r2_host of infra/bootstrap/cloud"),
     ("backup_recipient", "terraform", False, False, "age public key for the game servers' backups (not the cluster's key)"),
     ("panel_tokens", "terraform", True, True, 'Agent tokens from the panel, such as { chicago = "..." }'),
+    ("telemetry_tokens", "terraform", True, True, 'Tokens for ingest.aethyrwatch.gg, such as { chicago = "..." }'),
     ("pack_access_key", "terraform", False, True, "R2 pack read token: Access Key ID"),
     ("pack_secret_key", "terraform", False, True, "R2 pack read token: Secret Access Key"),
     ("tester_cidrs", "terraform", True, False, 'who may reach the servers before they are public, such as ["203.0.113.7/32"]'),
     ("registry_username", "terraform", False, False, "GitHub account that may only read our packages, while they are private"),
     ("registry_token", "terraform", False, True, "its classic token with read:packages alone"),
 ]
-OPTIONAL = {"tester_cidrs", "registry_username", "registry_token"}  # needed only until the repository is public
+OPTIONAL = {"telemetry_tokens", "tester_cidrs", "registry_username", "registry_token"}  # the first may wait; the others are needed only until the repository is public
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):

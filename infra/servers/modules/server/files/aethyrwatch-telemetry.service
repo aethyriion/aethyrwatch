@@ -1,0 +1,20 @@
+[Unit]
+Description=Send figures and logs to the metrics store
+Requires=docker.service
+After=docker.service network-online.target aethyrwatch-setup.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/usr/bin/install -d -m 0700 -o 473 -g 473 /var/lib/aethyrwatch/alloy
+ExecStart=/bin/sh -c 'JOURNAL_GROUP=$$(getent group systemd-journal | cut -d: -f3) exec docker compose --file /etc/aethyrwatch/telemetry.yaml up --detach --wait --quiet-pull'
+ExecStop=/usr/bin/docker compose --file /etc/aethyrwatch/telemetry.yaml down
+Environment=JOURNAL_GROUP=0
+Restart=on-failure
+RestartSec=60
+TimeoutStartSec=10min
+
+[Install]
+WantedBy=multi-user.target

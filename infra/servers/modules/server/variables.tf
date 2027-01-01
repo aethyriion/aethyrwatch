@@ -45,6 +45,12 @@ variable "panel_token" {
   sensitive = true
 }
 
+variable "telemetry_token" {
+  description = "For ingest.<domain>: figures, logs and profiles. Empty: the machine sends none."
+  type        = string
+  sensitive   = true
+}
+
 variable "backup_recipient" { type = string }
 variable "r2_host" { type = string }
 

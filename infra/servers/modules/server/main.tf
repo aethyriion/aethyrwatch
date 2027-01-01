@@ -1,5 +1,6 @@
 locals {
-  label = "aethyrwatch-${var.name}"
+  label     = "aethyrwatch-${var.name}"
+  telemetry = nonsensitive(var.telemetry_token != "") # whether there is one is no secret
   # Beside the server's image, whoever owns that
   agent_image = replace(split("@", var.release.image)[0], "/-server$/", "-agent")
   ubuntu      = 2284 # Ubuntu 24.04 LTS x64, https://api.vultr.com/v2/os
@@ -36,6 +37,8 @@ locals {
       packs            = "/var/lib/aethyrwatch/packs"
       fetch_pack       = "/usr/local/lib/aethyrwatch/fetch-pack"
       matches_per_core = var.matches_per_core == null ? "" : tostring(var.matches_per_core)
+      profiler         = "http://127.0.0.1:6060/debug/pprof"
+      metrics          = "/var/lib/aethyrwatch/metrics/aethyrwatch.prom"
     }) }
     "/etc/aethyrwatch/panel-token" = { mode = "0600", content = var.panel_token }
     "/etc/aethyrwatch/pack.curl" = { mode = "0600", content = <<-EOT
@@ -63,14 +66,32 @@ locals {
     "/etc/systemd/system/docker.service.d/aethyrwatch.conf" = { mode = "0644", content = "[Unit]\nAfter=srv-aethyrwatch.mount\n" }
     "/etc/docker/daemon.json" = { mode = "0644", content = jsonencode({
       live-restore = true # an update of docker does not stop the matches
-      log-driver   = "local"
-      log-opts     = { max-size = "10m", max-file = "5" }
+      log-driver   = "journald"
     }) }
+    # The server's log has who wrote to whom, so it stays here for a week at most. Alloy sends the rest on.
+    "/etc/systemd/journald.conf.d/aethyrwatch.conf" = { mode = "0644", content = <<-EOT
+      [Journal]
+      Storage=persistent
+      SystemMaxUse=300M
+      MaxRetentionSec=7day
+      RateLimitIntervalSec=0
+      EOT
+    }
     "/etc/apt/apt.conf.d/52aethyrwatch" = { mode = "0644", content = "Unattended-Upgrade::Automatic-Reboot \"false\";\n" }
     }, nonsensitive(var.registry_login.token != "") ? { # whether there is one is no secret
     "/etc/aethyrwatch/docker/config.json" = { mode = "0600", content = jsonencode({
       auths = { "ghcr.io" = { auth = base64encode("${var.registry_login.username}:${var.registry_login.token}") } }
     }) }
+    } : {}, local.telemetry ? {
+    "/etc/aethyrwatch/alloy.alloy"                      = { mode = "0644", content = file("${path.module}/files/alloy.alloy") }
+    "/etc/aethyrwatch/telemetry.yaml"                   = { mode = "0644", content = file("${path.module}/files/telemetry.yaml") }
+    "/etc/systemd/system/aethyrwatch-telemetry.service" = { mode = "0644", content = file("${path.module}/files/aethyrwatch-telemetry.service") }
+    "/etc/aethyrwatch/telemetry.env" = { mode = "0600", content = <<-EOT
+      SERVER=${var.name}
+      INGEST_URL=https://ingest.${var.domain}
+      INGEST_TOKEN=${var.telemetry_token}
+      EOT
+    }
   } : {})
 
   # cloud-config is YAML, and JSON is YAML too: nothing here needs quoting by hand.
@@ -85,17 +106,21 @@ locals {
       encoding    = "gz+b64"
       content     = base64gzip(local.files[path].content)
     }]
-    runcmd = [
+    runcmd = concat([
       # No SSH at all. Vultr's web console is the way in.
       ["sh", "-c", "systemctl disable --now ssh.socket ssh.service; systemctl mask ssh.socket ssh.service"],
       # Vultr's image comes with ufw, which lets only SSH in. The firewall group below does that work for this machine.
       ["sh", "-c", "command -v ufw >/dev/null && ufw --force disable"],
       ["systemctl", "daemon-reload"],
+      ["systemctl", "restart", "systemd-journald.service"],
       ["systemctl", "enable", "--now", "aethyrwatch-metadata.service"],
       ["systemctl", "enable", "aethyrwatch-setup.service", "aethyrwatch-agent.service"],
       # --no-block: setup tries again by itself, and cloud-init must not wait for that.
       ["systemctl", "start", "--no-block", "aethyrwatch-agent.service"],
-    ]
+      ], local.telemetry ? [
+      ["systemctl", "enable", "aethyrwatch-telemetry.service"],
+      ["systemctl", "start", "--no-block", "aethyrwatch-telemetry.service"],
+    ] : [])
   })}\n"
 }
 

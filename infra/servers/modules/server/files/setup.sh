@@ -63,6 +63,7 @@ fi
 
 # --- The data packs. The agent downloads the one its image needs. The container reads them as its own user. ---
 install -d -m 0711 /var/lib/aethyrwatch "$packs"
+install -d -m 0755 /var/lib/aethyrwatch/metrics # the agent writes its figures there, and Alloy reads them
 
 # --- The agent. ---
 if ! echo "$AGENT_SHA256  /usr/local/bin/aethyrwatch-agent" | sha256sum --check --quiet 2>/dev/null; then

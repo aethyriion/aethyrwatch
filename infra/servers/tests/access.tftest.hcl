@@ -15,6 +15,7 @@ variables {
   domain           = "example.org"
   zone_id          = "0123456789abcdef0123456789abcdef"
   panel_token      = "0123456789abcdef0123456789abcdef"
+  telemetry_token  = ""
   backup_recipient = "age1example"
   r2_host          = "r2.example.org"
   pack_access_key  = "key"
@@ -91,4 +92,20 @@ run "wrong_addresses" {
     tester_cidrs     = ["0.0.0.0/0"]
   }
   expect_failures = [var.tester_cidrs]
+}
+
+run "telemetry" {
+  module { source = "./modules/server" }
+  command = plan
+  variables {
+    telemetry_token = "fedcba9876543210fedcba9876543210"
+  }
+  assert {
+    condition     = nonsensitive(strcontains(local.files["/etc/aethyrwatch/telemetry.env"].content, "INGEST_TOKEN=fedcba")) && length([for path, f in local.files : path if nonsensitive(strcontains(f.content, "fedcba9876543210"))]) == 1
+    error_message = "The token belongs in the one file that only root reads."
+  }
+  assert {
+    condition     = nonsensitive(length(local.cloud_config)) < 60000
+    error_message = "The machine's user data gets too large."
+  }
 }

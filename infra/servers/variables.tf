@@ -20,6 +20,17 @@ variable "panel_tokens" {
   }
 }
 
+variable "telemetry_tokens" {
+  description = "Per server, the token it sends its figures, logs and profiles with: TOKEN_<SERVER> in the cluster's secret ingest"
+  type        = map(string)
+  default     = {}
+  sensitive   = true
+  validation {
+    condition     = alltrue([for t in values(var.telemetry_tokens) : length(t) >= 32])
+    error_message = "A telemetry token has at least 32 characters."
+  }
+}
+
 variable "backup_recipient" {
   description = "age public key the backups are encrypted to. Its private key is on no server."
   type        = string

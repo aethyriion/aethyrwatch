@@ -13,6 +13,7 @@ services:
       PACK: /game-data/pack
       OPENWATCH_CLIENT_PROFILE: /game-data/client_profile.json
       MAX_RAM: "${max_ram}"
+      OW_PPROF: 127.0.0.1:6060 # Go's profiler, for the agent and Alloy on this machine
       # Every move and shot of every player, about 40 MB a match, which the server never deletes. Suspicious aim is found without it.
       OW174_INPUT_RECORD: "${record_inputs ? "on" : "off"}"
     volumes:
