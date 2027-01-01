@@ -3,6 +3,7 @@ package web
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -186,7 +187,11 @@ func body(r *http.Request, into any) error {
 }
 
 func (s *Server) me(w http.ResponseWriter, _ *http.Request, who *store.Session) error {
-	return reply(w, map[string]any{"name": who.Name, "role": who.Role, "csrf": who.CSRF})
+	me := map[string]any{"name": who.Name, "role": who.Role, "csrf": who.CSRF}
+	if who.Role == wire.Admin && s.Config.MetricsURL != "" {
+		me["metrics"] = s.Config.MetricsURL
+	}
+	return reply(w, me)
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ *store.Session) error {
@@ -264,6 +269,9 @@ func (s *Server) record(who *store.Session, server, name, text, detail string, w
 	return werr
 }
 
+// progress are the acts that change what a player's history shows.
+var progress = map[string]bool{"account.balance": true, "account.sr": true}
+
 func (s *Server) act(w http.ResponseWriter, r *http.Request, who *store.Session, name string, a action) error {
 	v, err := s.view(r, who.Role)
 	if err != nil {
@@ -300,10 +308,14 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request, who *store.Session,
 				return "", err
 			}
 			result = res.Result
+			better := ""
 			if c.done != nil {
-				return c.done(res.Result), nil
+				better = c.done(res.Result)
 			}
-			return "", nil
+			if a, _ := c.args.(wire.Act); progress[a.Act] || a.Act == "account.delete" {
+				s.Hub.Changed(ctx, v.Name, a.Args["name"], cmp.Or(better, c.text), a.Act == "account.delete")
+			}
+			return better, nil
 		})
 		s.Hub.Refresh(v.Name)
 	}()

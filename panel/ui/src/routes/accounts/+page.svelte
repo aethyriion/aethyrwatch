@@ -131,6 +131,12 @@
 		<div class="items">
 			{#if app.admin}
 				{@render item(edit, s.profiles ? 'Level, currency, loot boxes, rank, cosmetics and event.' : 'This server’s agent is too old for it. It comes with the server’s next new machine.', 'Edit', () => (editing = true))}
+				{#if app.me?.metrics}
+					<div class="item">
+						<div><h3>Stats</h3><p class="small">Level, rank, matches and play times over time.</p></div>
+						<a class="button little" href="{app.me.metrics}/d/player?var-server={encodeURIComponent(s.name)}&var-player={encodeURIComponent(a.name)}" target="_blank" rel="noopener">Open<span class="sr"> the stats of {a.name} in a new tab</span></a>
+					</div>
+				{/if}
 				{@render item('Set a new password', 'Signs them out if they are playing. The password is shown to nobody afterwards.', 'Set', () => password(s, a.name))}
 				{@render item('Rename', 'Changes the name other players see.', 'Rename', () => rename(s, a.name))}
 				{@render item(a.admin ? 'Take game admin rights' : 'Make game admin', a.admin ? 'Takes the admin chat commands inside the game away.' : 'Gives them the admin chat commands inside the game.', 'Set', () => gameAdmin(s, a))}

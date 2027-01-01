@@ -15,19 +15,21 @@ import (
 // service shares, nor the memory, nor the backup store, whose files cannot be deleted for 30 days. An honest agent stays far below
 // all of these, and what it says too often is not lost: each status has the operation again.
 var (
-	messageRate   = limit.Rate{Most: 200, Every: 50 * time.Millisecond}  // it sends one in 10 s, and answers, which do not count
-	bytesRate     = limit.Rate{Most: 16 << 20, Every: time.Second >> 20} // 1 MiB/s
-	operationRate = limit.Rate{Most: 10, Every: 5 * time.Minute}         // new operations
-	stepRate      = limit.Rate{Most: 60, Every: 10 * time.Second}        // changes of operations, each a write
-	entryRate     = limit.Rate{Most: 50, Every: 30 * time.Minute}        // entries in the audit log, which stay for ever
-	askRate       = limit.Rate{Most: 10, Every: 2 * time.Minute}         // requests for an upload; an agent tries again every 5 minutes
-	uploadRate    = limit.Rate{Most: 4, Every: 6 * time.Hour}            // new files; it makes one a day
-	lineRate      = limit.Rate{Most: 30, Every: time.Minute}             // lines in the panel's own log
+	messageRate   = limit.Rate{Most: 200, Every: 50 * time.Millisecond}        // it sends one in 10 s, and answers, which do not count
+	bytesRate     = limit.Rate{Most: 16 << 20, Every: time.Second >> 20}       // 1 MiB/s
+	operationRate = limit.Rate{Most: 10, Every: 5 * time.Minute}               // new operations
+	stepRate      = limit.Rate{Most: 60, Every: 10 * time.Second}              // changes of operations, each a write
+	entryRate     = limit.Rate{Most: 50, Every: 30 * time.Minute}              // entries in the audit log, which stay for ever
+	askRate       = limit.Rate{Most: 10, Every: 2 * time.Minute}               // requests for an upload; an agent tries again every 5 minutes
+	uploadRate    = limit.Rate{Most: 4, Every: 6 * time.Hour}                  // new files; it makes one a day
+	historyRate   = limit.Rate{Most: wire.MaxPlayers, Every: 10 * time.Second} // rows of the players' history: 8640 a day
+	sessionRate   = limit.Rate{Most: 1000, Every: 20 * time.Second}            // times that somebody came to play: 4320 a day
+	lineRate      = limit.Rate{Most: 30, Every: time.Minute}                   // lines in the panel's own log
 )
 
 // use is what an agent used, over all its connections.
 type use struct {
-	messages, bytes, operations, steps, entries, asks, uploads, lines limit.Budget
+	messages, bytes, operations, steps, entries, asks, uploads, lines, history, sessions limit.Budget
 
 	mu    sync.Mutex
 	owed  int  // files that staff asked for, with a backup or an update, and that came or did not come yet
@@ -109,7 +111,10 @@ func (h *Hub) entry(ctx context.Context, server string, u *use) bool {
 }
 
 // longest is how long the answer to a request may be.
-func longest(args any) int {
+func longest(action string, args any) int {
+	if action == "players.stats" {
+		return wire.MaxFromAgent
+	}
 	act, _ := args.(wire.Act)
 	switch act.Act {
 	case "accounts":

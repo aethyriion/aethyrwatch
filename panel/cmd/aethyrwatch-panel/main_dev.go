@@ -51,7 +51,7 @@ func setup(_ context.Context, log *slog.Logger) (*outside, error) {
 	mux.HandleFunc("POST /scene/{name}", stage.play)
 	go func() { log.Error("the pretended sign-in service ends", "error", http.ListenAndServe(idpAddr, mux)) }()
 	return &outside{source: registry, tickets: tickets{}, begin: stage.begin, config: &config.Config{Listen: panelAddr, MetricsListen: metricsAddr,
-		PanelURL: "http://" + panelAddr, SiteOrigin: "http://127.0.0.1:4321", DatabaseURL: config.Secret(db), AuditKey: "only for the development mode, never else",
+		PanelURL: "http://" + panelAddr, SiteOrigin: "http://127.0.0.1:4321", MetricsURL: "http://127.0.0.1:3000", DatabaseURL: config.Secret(db), AuditKey: "only for the development mode, never else",
 		Issuer: idp.Issuer, ClientID: idp.ClientID, ClientSecret: config.Secret(idp.ClientSecret), Location: time.Local}}, nil
 }
 

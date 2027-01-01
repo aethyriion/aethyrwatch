@@ -23,6 +23,7 @@ type Config struct {
 	MetricsListen string // /metrics, /healthz and /readyz
 	PanelURL      string // the origin that browsers use, such as https://panel.example
 	SiteOrigin    string // the public site, which may read the public status
+	MetricsURL    string // Grafana, for the links to a player's history; empty: none
 	DatabaseURL   Secret
 	AuditKey      Secret // keys the audit log's chain
 	Issuer        string
@@ -75,6 +76,7 @@ func Load() (*Config, error) {
 		MetricsListen: get("METRICS_LISTEN", ":9090"),
 		PanelURL:      strings.TrimSuffix(need("PANEL_URL"), "/"),
 		SiteOrigin:    strings.TrimSuffix(need("SITE_ORIGIN"), "/"),
+		MetricsURL:    strings.TrimSuffix(get("METRICS_URL", ""), "/"),
 		DatabaseURL:   Secret(need("DATABASE_URL")),
 		AuditKey:      Secret(need("AUDIT_KEY")),
 		Issuer:        need("OIDC_ISSUER"),
@@ -94,7 +96,7 @@ func Load() (*Config, error) {
 	if c.AuditKey != "" && len(c.AuditKey) < 32 {
 		errs = append(errs, errors.New("AUDIT_KEY is shorter than 32 characters"))
 	}
-	for name, v := range map[string]string{"PANEL_URL": c.PanelURL, "SITE_ORIGIN": c.SiteOrigin, "OIDC_ISSUER": c.Issuer, "BACKUP_ENDPOINT": c.Store.Endpoint} {
+	for name, v := range map[string]string{"PANEL_URL": c.PanelURL, "SITE_ORIGIN": c.SiteOrigin, "METRICS_URL": c.MetricsURL, "OIDC_ISSUER": c.Issuer, "BACKUP_ENDPOINT": c.Store.Endpoint} {
 		if err := checkURL(v, name == "OIDC_ISSUER"); v != "" && err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", name, err))
 		}

@@ -187,6 +187,7 @@ func (s *Store) Tidy(ctx context.Context) error {
 	for _, q := range []string{
 		`DELETE FROM gains WHERE minute < now() - interval '8 days'`,
 		`DELETE FROM sessions WHERE expires < now()`,
+		`DELETE FROM player_sessions WHERE seen < now() - interval '90 days'`, // the privacy page says so
 		`DELETE FROM operations WHERE (server, id) NOT IN (SELECT server, id FROM (SELECT server, id, row_number() OVER (PARTITION BY server ORDER BY began DESC) AS n FROM operations) x WHERE n <= 20)
 			AND (server, id) NOT IN (SELECT DISTINCT ON (server) server, id FROM operations WHERE over AND record->>'kind' = 'update' AND record->>'ok' = 'true' ORDER BY server, began DESC)`,
 		`DELETE FROM backups WHERE (server, name) NOT IN (SELECT server, name FROM (SELECT server, name, row_number() OVER (PARTITION BY server ORDER BY created DESC) AS n FROM backups) x WHERE n <= 100)`,

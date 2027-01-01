@@ -24,6 +24,7 @@ type Agent struct {
 	URL, Token, Server string
 	Protocol           int           // of the messages; 0: the panel's
 	Old                bool          // it does not send what was added to the status later, and cannot edit profiles
+	Unread             int           // profiles that it cannot read
 	Every              time.Duration // between two statuses
 	Pace               time.Duration // how long a step of an operation takes
 	HTTP               *http.Client  // for the connection; nil: the usual one
@@ -225,7 +226,7 @@ func (a *Agent) session(ctx context.Context) error {
 	a.mu.Unlock()
 	hello := map[string]any{"protocol": protocol, "server": a.Server, "agent": "fake"}
 	if !old {
-		hello["actions"] = []string{"account.rank", "act"}
+		hello["actions"] = []string{"account.rank", "act", "players.stats"}
 		hello["acts"] = map[string][]string{"admin": {"account.balance", "account.border", "account.give", "account.sr", "account.take", "heroes"}}
 	}
 	a.send("hello", "", hello)
@@ -365,6 +366,23 @@ func (a *Agent) do(ctx context.Context, action string, by wire.Actor, raw json.R
 			return map[string]any{"season": 0, "ratings": map[string]int{}}, nil
 		}
 		return map[string]any{"season": 32, "ratings": maps.Clone(a.accounts[at].sr)}, nil
+	case "players.stats":
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		list := []wire.PlayerStats{}
+		for i, v := range a.accounts {
+			p := wire.PlayerStats{Account: v.Name, Shown: v.Name, LastOnline: time.Now().Unix()}
+			if b := v.Balance; b != nil {
+				p.Level, p.Credits, p.CompPoints, p.LeagueTokens = int64(b.Level), int64(b.Credits), int64(b.CompPoints), int64(b.LeagueTokens)
+			}
+			p.Season, p.Ratings, p.Skill = 32, map[string]int64{}, map[string]float64{}
+			p.Matches, p.Wins = map[string]int64{"tank": int64(20 + i%30)}, map[string]int64{"tank": int64(10 + i%14)}
+			for q, sr := range v.sr {
+				p.Ratings[q], p.Skill[q] = int64(sr), float64(sr)+40
+			}
+			list = append(list, p)
+		}
+		return map[string]any{"players": list, "unread": a.Unread}, nil
 	case "account.password":
 		return map[string]string{"account": args.Name}, nil
 	case "backup":

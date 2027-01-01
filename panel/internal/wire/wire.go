@@ -130,6 +130,9 @@ func (h *Hello) Edits() bool {
 	return slices.Contains(h.Actions, "account.rank")
 }
 
+// Tells reports whether the agent tells how far the players got. One from before 0.3.0 does not.
+func (h *Hello) Tells() bool { return slices.Contains(h.Actions, "players.stats") }
+
 // Actor is who asks for something.
 type Actor struct {
 	Name string `json:"name"`

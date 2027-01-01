@@ -85,3 +85,66 @@ BEGIN
 END $$;
 CREATE OR REPLACE TRIGGER audit_append_only BEFORE UPDATE OR DELETE OR TRUNCATE ON audit
   FOR EACH STATEMENT EXECUTE FUNCTION audit_is_append_only();
+
+-- How far each player got over time, for the dashboards. All of it goes with the account.
+CREATE TABLE IF NOT EXISTS players (
+  server       text NOT NULL REFERENCES servers (name) ON DELETE CASCADE,
+  account      text NOT NULL,
+  shown        text NOT NULL,     -- the name other players see
+  first_seen   timestamptz,       -- null: was there before this history began
+  last_online  timestamptz,
+  missing      integer NOT NULL DEFAULT 0, -- in how many complete answers in a row it was not
+  PRIMARY KEY (server, account)
+);
+
+-- A row only when something changed, and at most one an hour: the last state of that hour.
+CREATE TABLE IF NOT EXISTS player_history (
+  server   text NOT NULL,
+  account  text NOT NULL,
+  hour     timestamptz NOT NULL,
+  at       timestamptz NOT NULL,
+  stats    jsonb NOT NULL,        -- wire.Stats
+  PRIMARY KEY (server, account, hour),
+  FOREIGN KEY (server, account) REFERENCES players ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS player_sessions (
+  server   text NOT NULL,
+  account  text NOT NULL,
+  began    timestamptz NOT NULL,
+  seen     timestamptz NOT NULL,
+  state    text NOT NULL,         -- menu, queue or match, when last seen
+  hero     text NOT NULL,
+  PRIMARY KEY (server, account, began),
+  FOREIGN KEY (server, account) REFERENCES players ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS player_sessions_seen ON player_sessions (server, seen);
+
+-- What staff changed on a player's progress, to mark it on the graphs.
+CREATE TABLE IF NOT EXISTS player_edits (
+  server   text NOT NULL,
+  account  text NOT NULL,
+  at       timestamptz NOT NULL DEFAULT now(),
+  text     text NOT NULL,
+  FOREIGN KEY (server, account) REFERENCES players ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS player_edits_account ON player_edits (server, account, at);
+
+-- All that Grafana may read. Its role has no right on the tables themselves.
+CREATE SCHEMA IF NOT EXISTS stats;
+CREATE OR REPLACE VIEW stats.players AS SELECT server, account, shown, first_seen, last_online FROM players;
+CREATE OR REPLACE VIEW stats.history AS SELECT server, account, at,
+  (stats->>'level')::bigint AS level, (stats->>'experience')::bigint AS experience, (stats->>'credits')::bigint AS credits,
+  (stats->>'comp_points')::bigint AS comp_points, (stats->>'league_tokens')::bigint AS league_tokens, (stats->>'season')::bigint AS season,
+  (stats->>'endorsement_score')::float8 AS endorsement_score, (stats->>'achievements')::bigint AS achievements,
+  stats->'ratings' AS ratings, stats->'season_high' AS season_high, stats->'matches' AS matches, stats->'wins' AS wins, stats->'skill' AS skill
+  FROM player_history;
+CREATE OR REPLACE VIEW stats.sessions AS SELECT server, account, began, seen, state, hero, seen > now() - interval '3 minutes' AS online FROM player_sessions;
+CREATE OR REPLACE VIEW stats.edits AS SELECT server, account, at, text FROM player_edits;
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'grafana') THEN
+    GRANT USAGE ON SCHEMA stats TO grafana;
+    GRANT SELECT ON ALL TABLES IN SCHEMA stats TO grafana;
+  END IF;
+END $$;

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"runtime"
 	"strings"
 	"time"
 
@@ -51,6 +52,30 @@ func metrics(samples []hub.Sample) string {
 			fmt.Fprintf(&b, ",%s=\"%s\"", l[0], escape.Replace(l[1]))
 		}
 		fmt.Fprintf(&b, "} %g\n", s.Value)
+	}
+	b.WriteString(runtimeStats())
+	return b.String()
+}
+
+// runtimeStats tells how the panel itself does, with the names that Go's own Prometheus client has.
+func runtimeStats() string {
+	var m runtime.MemStats
+	runtime.ReadMemStats(&m)
+	var b strings.Builder
+	for _, v := range []struct {
+		name, kind string
+		v          float64
+	}{
+		{"go_goroutines", "gauge", float64(runtime.NumGoroutine())},
+		{"go_memstats_alloc_bytes_total", "counter", float64(m.TotalAlloc)},
+		{"go_memstats_heap_inuse_bytes", "gauge", float64(m.HeapInuse)},
+		{"go_memstats_heap_objects", "gauge", float64(m.HeapObjects)},
+		{"go_memstats_sys_bytes", "gauge", float64(m.Sys)},
+		{"go_gc_cycles_total", "counter", float64(m.NumGC)},
+		{"go_gc_pause_seconds_total", "counter", float64(m.PauseTotalNs) / 1e9},
+		{"go_gc_cpu_fraction", "gauge", m.GCCPUFraction},
+	} {
+		fmt.Fprintf(&b, "# TYPE %s %s\n%s{process=\"panel\"} %g\n", v.name, v.kind, v.name, v.v)
 	}
 	return b.String()
 }

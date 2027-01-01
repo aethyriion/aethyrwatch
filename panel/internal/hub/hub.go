@@ -58,6 +58,10 @@ type server struct {
 	suspects map[string]bool
 	listsAt  time.Time
 	countAt  time.Time
+
+	progressAt time.Time // when the players' progress is read next
+	onlineAt   time.Time // when it was last kept who plays
+	gone       []string  // accounts that staff deleted, until the history has forgotten them
 }
 
 // Player is a connected player.
@@ -164,7 +168,7 @@ func (h *Hub) SetPublic(ctx context.Context, name string, public bool) error {
 }
 
 // Watch gives a channel that gets a signal when something changed. While anyone watches, the hub reads the players and the
-// matches after each status; else nobody would see them.
+// matches after each status; else only often enough for the players' history.
 func (h *Hub) Watch() (changed <-chan struct{}, stop func()) {
 	ch := make(chan struct{}, 1)
 	ch <- struct{}{}
@@ -220,6 +224,7 @@ func (h *Hub) Run(ctx context.Context) {
 					h.Tell()
 				}
 			}
+			h.keep(now)
 			if now.Sub(saved) >= time.Minute {
 				saved = now
 				h.save(ctx)
@@ -363,7 +368,11 @@ func (h *Hub) Refresh(name string) {
 		defer c.reading.Store(false)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		if err := h.read(ctx, c, name, count); err != nil && !errors.Is(err, ErrOffline) && !errors.Is(err, ErrUnknown) {
+		players, err := h.read(ctx, c, name, count)
+		if err == nil {
+			err = h.online(ctx, c, name, players)
+		}
+		if err != nil && !errors.Is(err, ErrOffline) && !errors.Is(err, ErrUnknown) {
 			h.warn(c.use, "the lists cannot be read", "server", name, "error", err)
 		}
 		h.Tell()
@@ -373,7 +382,7 @@ func (h *Hub) Refresh(name string) {
 // Reader is the panel itself, for what it reads without a staff member asking.
 var Reader = wire.Actor{Name: "panel", Role: wire.Moderator}
 
-func (h *Hub) read(ctx context.Context, c *conn, name string, count bool) error {
+func (h *Hub) read(ctx context.Context, c *conn, name string, count bool) ([]Player, error) {
 	ask := func(act string, into any) error {
 		res, err := c.do(ctx, "act", Reader, wire.Act{Act: act}, 15*time.Second)
 		if err != nil {
@@ -393,7 +402,7 @@ func (h *Hub) read(ctx context.Context, c *conn, name string, count bool) error 
 		}] `json:"matches"`
 	}
 	if err := errors.Join(ask("players", &players), ask("matches", &matches)); err != nil {
-		return err
+		return nil, err
 	}
 	now := time.Now()
 	list := make([]Match, 0, len(matches.Matches))
@@ -411,7 +420,7 @@ func (h *Hub) read(ctx context.Context, c *conn, name string, count bool) error 
 	}
 	if count {
 		if err := errors.Join(ask("accounts", &accounts), ask("suspects", &suspects)); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	h.mu.Lock()
@@ -431,7 +440,7 @@ func (h *Hub) read(ctx context.Context, c *conn, name string, count bool) error 
 		players.Players = []Player{} // nobody is there: nil would mean that the list is not known
 	}
 	s.players, s.matches, s.listsAt = players.Players, list, now
-	return nil
+	return s.players, nil
 }
 
 func title(s string) string {

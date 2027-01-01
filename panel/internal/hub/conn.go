@@ -43,12 +43,13 @@ func (e AgentError) Error() string { return string(e) }
 
 // conn is one agent's connection.
 type conn struct {
-	server  string
-	use     *use
-	ws      *websocket.Conn
-	hello   wire.Hello
-	reading atomic.Bool // the lists are being read
-	tickets atomic.Bool // an upload is being prepared
+	server   string
+	use      *use
+	ws       *websocket.Conn
+	hello    wire.Hello
+	reading  atomic.Bool // the lists are being read
+	tickets  atomic.Bool // an upload is being prepared
+	progress atomic.Bool // the players' progress is being read
 
 	mu      sync.Mutex
 	over    bool
@@ -317,7 +318,7 @@ func (c *conn) do(ctx context.Context, action string, by wire.Actor, args any, w
 		if !res.OK {
 			return res, AgentError(res.Error)
 		}
-		if len(res.Result) > longest(args) {
+		if len(res.Result) > longest(action, args) {
 			return wire.Response{}, AgentError("the server's answer is too long")
 		}
 		return res, nil

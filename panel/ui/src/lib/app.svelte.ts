@@ -48,7 +48,7 @@ export class Failure extends Error {
 }
 
 class App {
-	me = $state.raw<{ name: string; role: Role; csrf: string } | null>(null);
+	me = $state.raw<{ name: string; role: Role; csrf: string; metrics?: string } | null>(null);
 	servers = $state.raw<Server[] | null>(null);
 	/** The panel's own connection to the browser. */
 	connected = $state(false);
