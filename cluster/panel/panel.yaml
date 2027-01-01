@@ -12,7 +12,7 @@ spec:
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
-      imagePullSecrets: [{ name: ghcr }] # while the image is private. It may be missing.
+      imagePullSecrets: [{ name: ghcr }] # only for a private image. It may be missing.
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -20,7 +20,7 @@ spec:
         seccompProfile: { type: RuntimeDefault }
       containers:
         - name: panel
-          image: ghcr.io/aethyriion/aethyrwatch-panel:main@sha256:4e77f9a483df5870f9cd3a979ba8e80331d3cb4f17f9deccd78cad81380ef31b
+          image: ghcr.io/aethyriion/aethyrwatch-panel:main@sha256:d0dec5168a795f293e5de4ded1a7a2aee808c8e47cac903603715ca3146817ac
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
           ports: [{ name: http, containerPort: 8080 }, { name: metrics, containerPort: 9090 }]
           env:
@@ -36,7 +36,7 @@ spec:
             - { name: GOMEMLIMIT, value: 100MiB } # Go cleans up harder before the limit below stops the pod
           envFrom:
             - secretRef: { name: panel-env }
-            - secretRef: { name: registry, optional: true } # while the images are private: to look for new versions
+            - secretRef: { name: registry, optional: true } # only for private images: to look for new versions
           readinessProbe: { httpGet: { path: /readyz, port: metrics } }
           livenessProbe: { httpGet: { path: /healthz, port: metrics }, failureThreshold: 5 }
           resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 128Mi } }
