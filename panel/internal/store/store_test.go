@@ -94,9 +94,6 @@ func TestAuditShowsTampering(t *testing.T) {
 			if _, err := db.Exec(t.Context(), `ALTER TABLE audit DISABLE TRIGGER ALL; `+q); err != nil {
 				t.Fatal(err)
 			}
-			if name == "added" {
-				fill(t, s, 1) // the forged row lies past the end that the panel knows, until the panel builds on it
-			}
 			if _, err := s.Audit.Verify(t.Context()); !errors.Is(err, store.ErrTampered) {
 				t.Error("it was not noticed:", err)
 			}

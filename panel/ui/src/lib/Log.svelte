@@ -5,7 +5,7 @@
 
 	let { server, close }: { server: Server; close: () => void } = $props();
 	// svelte-ignore state_referenced_locally
-	const lines: Promise<{ time: string; level: string; text: string }[]> = app.get(`/api/servers/${server.name}/log`).then((r) => r.lines ?? []);
+	const lines: Promise<{ time: string; level: string; text: string }[]> = app.post(`/api/servers/${server.name}/log`).then((r) => r.lines ?? []);
 </script>
 
 <Modal title="Server log" kind="wide" {close}>

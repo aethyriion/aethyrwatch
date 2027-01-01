@@ -28,6 +28,28 @@ func TestLimiter(t *testing.T) {
 	}
 }
 
+// Somebody with a whole provider's addresses must not shut out everybody else.
+func TestManyAddresses(t *testing.T) {
+	l := &Limiter{PerMinute: 2}
+	flood := netip.MustParseAddr("2001:db8::").As16()
+	for i := range 3 * maxKeys {
+		flood[4], flood[5], flood[6] = byte(i>>16), byte(i>>8), byte(i)
+		l.Allow(netip.AddrFrom16(flood))
+	}
+	if len(l.count) > maxKeys {
+		t.Errorf("%d addresses are kept", len(l.count))
+	}
+	if l.Allow(netip.AddrFrom16(flood)) {
+		t.Error("the flood's own network may go on")
+	}
+	other := netip.MustParseAddr("192.0.2.1")
+	for i := range 2*perNetwork + 1 {
+		if got, want := l.Allow(other), i < 2*perNetwork; got != want {
+			t.Errorf("request %d of another network: %v", i, got)
+		}
+	}
+}
+
 func TestClient(t *testing.T) {
 	r := httptest.NewRequest("GET", "/", nil)
 	r.RemoteAddr = "198.51.100.1:5"

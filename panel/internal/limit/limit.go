@@ -8,8 +8,13 @@ import (
 	"time"
 )
 
-// maxAddresses keeps the memory small when many addresses come at once.
-const maxAddresses = 20000
+// maxAddresses keeps the memory small when many addresses come at once. Past it, new ones are counted by their network, so that
+// whoever sends from that many addresses shuts out the own network at most, and not everybody.
+const (
+	maxAddresses = 20000
+	maxKeys      = 2 * maxAddresses
+	perNetwork   = 10 // times what one address may
+)
 
 // Limiter allows each address a number of requests a minute.
 type Limiter struct {
@@ -22,9 +27,9 @@ type Limiter struct {
 
 // Allow counts a request and reports whether it may go on.
 func (l *Limiter) Allow(addr netip.Addr) bool {
-	bits := 32
+	bits, network, most := 32, 16, l.PerMinute
 	if addr = addr.Unmap(); addr.Is6() {
-		bits = 64 // one home or machine commonly has a whole /64
+		bits, network = 64, 32 // one home or machine commonly has a whole /64, and one provider a /32
 	}
 	key, _ := addr.Prefix(bits)
 	l.mu.Lock()
@@ -33,10 +38,14 @@ func (l *Limiter) Allow(addr netip.Addr) bool {
 		l.until, l.count = now.Add(time.Minute), map[netip.Prefix]int{}
 	}
 	if _, known := l.count[key]; !known && len(l.count) >= maxAddresses {
-		return false
+		key, _ = addr.Prefix(network)
+		most *= perNetwork
+		if _, known := l.count[key]; !known && len(l.count) >= maxKeys {
+			return false
+		}
 	}
 	l.count[key]++
-	return l.count[key] <= l.PerMinute
+	return l.count[key] <= most
 }
 
 // Client gives the client's address: from the proxy's header when there is one, else from the connection.
