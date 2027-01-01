@@ -1,6 +1,5 @@
 # syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
-# The agent's program, in an image only because a game server can fetch that with what it has: docker, and while our packages are
-# private, one sign-in. Nothing runs in it. The build context is agent/, and repo is the repository's folder:
+# The agent's program, in an image only because a game server can fetch that with what it has: docker. Nothing runs in it. The build context is agent/, and repo is the repository's folder:
 #
 #   docker build -f image/agent.Dockerfile --build-arg VERSION=1.2.3 --build-context repo=. agent
 FROM golang:1.27.5-bookworm@sha256:d545147393d9f53226bb60624f0f53a6173493c9d3eb456ec800e15b9152036e AS build

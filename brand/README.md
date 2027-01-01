@@ -1,8 +1,13 @@
-# AethyrWatch brand
+# Brand
 
-The files in this folder are exported from the project's design file, which isn't public.
+The logo, icons and colours of AethyrWatch's web pages.
 
-Players use the stock OpenWatch launcher. We do not make our own, so this brand is for the web pages only.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="svg/lockup.svg">
+    <img src="svg/lockup-on-light.svg" alt="AethyrWatch" width="360">
+  </picture>
+</p>
 
 ## Files
 
@@ -13,11 +18,12 @@ Players use the stock OpenWatch launcher. We do not make our own, so this brand 
 - `-light`, `-dark`, `-magenta`: one colour.
 - `icons/`: favicon at 16, 32 and 48, `favicon.ico`, Apple touch icon, app icons and a maskable icon.
 - `tokens.css`: colours, sizes, type and motion as CSS variables.
-- `ART-LIST.md`: the pictures that an artist must make.
+- `ART-LIST.md`: pictures that are still missing. Artists are welcome!
 
 ## Rules
 
 - Write the name as AethyrWatch.
+- A fork or another server needs a name and a logo of its own, so that players can tell them apart.
 - Put dark text (`--aw-ink`) on magenta, cyan and red fills.
 - Use cyan only for something that is live.
 - Show this line on the sign-in and on public pages: "Not affiliated with Blizzard Entertainment or the OpenWatch Team."

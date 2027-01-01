@@ -2,13 +2,34 @@
 
 One entry in `servers` in `main.tf` is one region: a machine, a volume for the accounts, a firewall and a DNS name. OTF plans it when it is merged, and a person approves the plan.
 
+- [Who can reach it](#who-can-reach-it)
+- [Add a server](#add-a-server)
+- [Change the size](#change-the-size)
+- [Remove a server for good](#remove-a-server-for-good)
+- [Restore the accounts](#restore-the-accounts)
+- [What the server keeps](#what-the-server-keeps)
+
+```mermaid
+sequenceDiagram
+    actor You
+    participant OTF
+    participant Vultr
+    participant VM as New machine
+    participant Panel
+    You->>OTF: merge, approve the plan
+    OTF->>Vultr: machine, volume, firewall, DNS
+    VM->>VM: cloud-init: Docker, volume, agent
+    VM->>VM: agent: data pack, signature, start the server
+    VM->>Panel: connect
+```
+
 A new machine sets itself up: cloud-init installs Docker, mounts the volume and takes the agent out of its image; the agent downloads the data pack, checks the signature of the server's image, starts it and connects to the panel. Nobody signs in to it. There is no SSH, and only the game's ports are open: TCP 13724, 13726, 13728, 5222, 13729 and UDP 13730, 3850-4149.
 
 ## Who can reach it
 
-Everyone: `local.public` in `main.tf` is `true`. The licence counts a server as public once anybody from outside the owner's household can reach it, and then its source, this repository, must be public too (`infra/bootstrap/README.md`, "Going public").
+Everyone: `local.public` in `main.tf` is `true`. The licence counts a server as public once anybody from outside the owner's household can reach it, and then its exact source must be public too.
 
-With `false`, the game's ports are open only to the addresses in OTF's variable `tester_cidrs`, and to nobody when that is empty. Put only people of the owner's household there. The switch changes firewall rules only; no machine is touched.
+With `false`, the game's ports are open only to the addresses in OTF's variable `tester_cidrs`, and to nobody when that is empty. That is the way to try a server alone first. The switch changes firewall rules only; no machine is touched.
 
 ## Add a server
 

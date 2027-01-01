@@ -17,7 +17,7 @@ entries:
       branding_default_flow_background: /static/dist/assets/aethyrwatch/backdrop.svg
       attributes: { settings: { theme: { base: dark } } }
       branding_custom_css: |
-        /* AethyrWatch, for every page of Authentik. The design is in Figma, page "Sign-in" (see brand/README.md).
+        /* AethyrWatch, for every page of Authentik. The colours are from brand/tokens.css.
            Authentik puts this sheet in the page and in the shadow root of every component, so rules for one component start with
            :host(...). It escapes angle brackets and ampersands: ./build refuses a sheet that has one. */
 

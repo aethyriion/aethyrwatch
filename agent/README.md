@@ -1,6 +1,20 @@
-# The agent
+# Agent
 
-A small program beside each game server. It connects out to the panel, listens on no port, and does only what `PROTOCOL.md` lists: there is no shell and no free text that reaches one. It runs as root, because it steers Docker and reads files of the server's user; systemd takes away the rest (`infra/servers/modules/server/files/aethyrwatch-agent.service`).
+A small Go program beside each game server. It connects out to the panel, listens on no port, and does only what [the protocol](PROTOCOL.md) lists: there is no shell and no free text that reaches one. It runs as root, because it steers Docker and reads files of the server's user; systemd takes away the rest (`infra/servers/modules/server/files/aethyrwatch-agent.service`).
+
+```mermaid
+flowchart LR
+    panel([Panel]) <-- WebSocket --> conn[panel]
+    conn --> pol{policy} -- allowed --> acts
+    subgraph acts[What it can do]
+        ow[openwatch:<br>admin acts]
+        op[operation:<br>update, restart]
+        ba[backup]
+    end
+    op --> host[host:<br>Docker, signature, pack]
+    acts --> red[redact] --> conn
+    st[status] --> conn
+```
 
 | Package | What it does |
 |---|---|
@@ -20,13 +34,13 @@ A small program beside each game server. It connects out to the panel, listens o
 
 ## Release
 
-Tag `agent-v1.2.3` on `main`. The workflow builds the binary and publishes it in the image `aethyrwatch-agent`, from which a new machine takes it. It is an image only so that one reader's credential is enough while the repository is private. The run's summary shows the image's digest and the binary's SHA-256: put both into `infra/servers/release.auto.tfvars`. **Running machines keep their agent**: a new one arrives with a new machine (`generation` in `infra/servers/main.tf`). So the panel must go on speaking the protocol of the agents out there.
+Tag `agent-v1.2.3` on `main`. The workflow builds the binary and publishes it in the image `aethyrwatch-agent`, from which a new machine takes it. The run's summary shows the image's digest and the binary's SHA-256: put both into `infra/servers/release.auto.tfvars`. **Running machines keep their agent**: a new one arrives with a new machine (`generation` in `infra/servers/main.tf`). So the panel must go on speaking the protocol of the agents out there.
 
 ## Which images it accepts
 
 `image_keys` in its configuration has one or two Ed25519 public keys. Before an update it looks for a signature of exactly this image by one of them, and without one nothing happens: no pull, no block of sign-ins (`internal/host/signature.go`; `agent/PROTOCOL.md`, "Images"). It writes down which images passed (`verified-images` beside its journal, readable by root alone), so a restart or a rollback works without the registry. That an image is on the machine says nothing: the one with the signature gets there unchecked.
 
-The keyless way (Sigstore) is not used. It would write the repository's and the workflow's names to a public log while both are private, and checking it needs a large library and a trust root that changes, in a program that runs as root. What the key does not stop: somebody who can push to `main`. An image of an older version is refused even with a good signature, except for the way back after a failed rollback; an earlier build of the same version is not.
+The keyless way (Sigstore) is not used. Checking it needs a large library and a trust root that changes, in a program that runs as root. What the key does not stop: somebody who can push to `main`. An image of an older version is refused even with a good signature, except for the way back after a failed rollback; an earlier build of the same version is not.
 
 To change a key: the spare one is already accepted, so sign with that, and put a new spare into `image_keys` for new machines.
 

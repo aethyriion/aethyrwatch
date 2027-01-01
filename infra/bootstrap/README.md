@@ -1,9 +1,37 @@
-# From nothing to a running platform
+# Deployment guide
 
-Terraform for what must exist before Flux and OTF can work. A person runs it from their own PC, a few times in the project's life. There are two roots, because Terraform must know a cluster's address before it can plan what goes into it: in one root, the first apply works and the first replacement of the cluster cannot be planned.
+This guide takes you from empty accounts to a running platform: a Kubernetes cluster with the panel, and your first game server.
 
-- `cloud/`: the Kubernetes cluster, Cloudflare's DNS records, tunnel and firewall rule, and the R2 buckets
-- `cluster/`: Flux and the key that decrypts `cluster/secrets`
+```mermaid
+flowchart LR
+    gh["1 · GitHub"] --> keys["2 · Keys"] --> cf["3 · Cloudflare"] --> cloud["4–5 · Cloud:<br>cluster, DNS, buckets"]
+    cloud --> img["6–7 · Signing keys,<br>images, data pack"] --> repo["8 · Your settings<br>and secrets"] --> flux["9 · Flux"]
+    flux --> auth["10 · Authentik"] --> otf["11 · OTF"] --> srv["12–13 · First<br>game server"]
+```
+
+- [What you need](#what-you-need)
+- [Keys](#keys)
+- [Step by step](#step-by-step)
+- [Public page](#public-page)
+- [Private forks](#private-forks)
+- [Maintenance](#maintenance)
+- [Cost](#cost)
+
+## What you need
+
+- Accounts at [GitHub](https://github.com), [Vultr](https://www.vultr.com) and [Cloudflare](https://www.cloudflare.com), and a domain
+- `terraform`, `kubectl`, `flux`, `sops`, `age`, `aws`, `openssl` and Python 3 on your computer
+- A PC with the game installed, to build the data pack
+- A password manager
+
+The files here are made for `aethyrwatch.gg`. In a fork, replace the domain and the GitHub owner first: `git grep -n -e 'aethyrwatch\.gg' -e aethyriion -- ':!server'` finds every place. The [licence](../../LICENSE) asks you to publish the exact source of a server that people outside your household can reach.
+
+Two Terraform roots make the base. You run them yourself, a few times in the life of a deployment. They are separate because Terraform must know a cluster's address before it can plan what goes into it.
+
+| Root | Makes |
+|---|---|
+| `cloud/` | The Kubernetes cluster, Cloudflare's DNS records, tunnel and firewall rule, and the R2 buckets |
+| `cluster/` | Flux, and the key that decrypts `cluster/secrets` |
 
 ## Keys
 
@@ -22,29 +50,29 @@ Make them by hand, give each only what the table says, and keep them in a passwo
 | R2, pack, write | `AW_PACK_KEY_ID`, `AW_PACK_KEY` on the PC with the game | Object Read & Write, bucket `aethyrwatch-pack` only |
 | age, cluster | `TF_VAR_age_key`, `SOPS_AGE_KEY` | `age-keygen -pq`. The public half goes into `.sops.yaml`. A spare one, and what to do if it leaks: `cluster/README.md`, "Secrets" |
 | age, backups | nowhere: only to restore a game server | `age-keygen`, another pair. The public half is OTF's variable `backup_recipient`. **Without the private half every off-site backup is worthless**: keep a second copy. |
-| Image signing | GitHub Actions secret `IMAGE_SIGNING_KEY` | Ed25519, made in step 6. The public half is in `infra/servers/release.auto.tfvars`. |
-| Deploy key, Flux | `TF_VAR_deploy_key`, for `cluster/` | This repository, **without** "Allow write access". Only while it is private. |
-| GHCR, 3 tokens | `scripts/secrets-init` (cluster, panel), OTF variable `registry_token` (game servers) | Classic tokens of the reader account with `read:packages` and nothing else. Only while the packages are private. |
+| Image signing | Secret `IMAGE_SIGNING_KEY` of the GitHub environment `images` | Ed25519, made in step 6. The public half is in `infra/servers/release.auto.tfvars`. |
 | Discord webhook | `scripts/secrets-init` | A channel only staff can read |
 
-**What a stolen one reaches.**
+<details>
+<summary><b>What somebody can reach with a stolen key</b></summary>
 
 - *R2, backups:* the game servers' backups, which are encrypted to a key that is not in the cluster. It can read, add, and delete those older than 30 days. The lock holds the rest.
 - *R2, postgres:* the database's copies, encrypted with a key that R2 does not keep. It can delete the continuous archive, but not the nightly dumps of the last 12 days.
 - *Cloudflare, `otf`:* every DNS name of the zone; Cloudflare has no smaller right. So it can point `panel` or the page elsewhere. *Vultr, `otf`:* every instance of the account, the cluster's node too. Both work only for whoever controls `main` or the cluster, and the Vultr one only from the node's address.
-- *Reader tokens:* our three images, to read. Each one could read all three: GitHub cannot narrow a token to one package, so the account is what is narrow. *Deploy key:* the source, to read.
 - *Image signing:* nothing alone. Together with the right to write our packages, a version of its own for the game servers.
 
-GitHub's container registry takes classic tokens only, no fine-grained ones. That is why there is a reader account: a classic token reaches all that its account can read, and this account can read nothing else.
+</details>
 
 **OTF and Vultr's address list.** OTF's requests leave the cluster from its node's public address, so the key `otf` works from there alone: `kubectl get nodes -o wide`, column EXTERNAL-IP. A Kubernetes upgrade or a repair replaces the node, and its address with it. Then plans fail with "Unauthorized IP address" until the new address is in the list; running game servers do not notice.
 
-## Order
+## Step by step
 
 1. **GitHub first.** Flux applies what is on `main`, and OTF plans it with the cloud keys: who can push to `main` owns everything here.
    - Your account: a passkey or a hardware key as the second factor, and no SMS. No other collaborator, no token and no write deploy key for this repository. Settings, Applications: remove what you do not know.
-   - Repository, Settings, Actions, General: **Require actions to be pinned to a full-length commit SHA**; workflow permissions read-only; Actions may not approve pull requests.
-   - **While the repository is private, GitHub's free plan has no branch protection and no rulesets.** Until the launch, the lines above are all that protects `main`, and OTF's plans that a person approves. GitHub Pro, $4 a month, has rulesets for private repositories too: then do step 2 of "Going public" now.
+   - Settings, Actions, General: **require actions to be pinned to a full-length commit SHA**; workflow permissions read-only; Actions may not approve pull requests; workflows of all outside contributors wait for approval.
+   - Settings, Rules, without anybody who may bypass them: a ruleset for the branch `main` (pull request and status check `ci` needed, no force push, no deletion), and one for all tags (only you may create them, nobody may move or delete them). OTF hears of tags too.
+   - Settings, Advanced Security: private vulnerability reporting, secret scanning and push protection.
+   - Settings, Environments: make `images`, for the branch `main` alone.
    - Why Flux does not check signed commits: it would check the newest commit alone, OTF follows `main` without such a check and is the worse one to lose, and an unsigned fix in an emergency would stop the cluster's updates.
 2. **Keys.** Make both age pairs with `age-keygen -pq`: its new kind, `age1pq1...`, works everywhere here. Put the cluster's public key into `.sops.yaml`.
 3. **Cloudflare.** Add the zone aethyrwatch.gg and move the domain's name servers. Switch on R2, and make the bucket `aethyrwatch-tfstate` and its key by hand: the state must have a place before Terraform starts. Copy `cloud/backend.example.hcl` to `cloud/backend.hcl` and `cluster/backend.hcl` with your account ID.
@@ -62,19 +90,18 @@ GitHub's container registry takes classic tokens only, no fine-grained ones. Tha
    openssl pkey -in signing.pem -pubout -outform DER | tail -c 32 | base64     # for image_keys
    ```
 
-   The first private half goes into the repository's Actions secret `IMAGE_SIGNING_KEY` (Settings, Secrets and variables, Actions: paste the file's text). Then delete the files.
-7. **Images and the data pack.** `scripts/pack-publish` (see `CLAUDE.md`), push, and tag `agent-v0.1.0`. This makes the packages `aethyrwatch-server`, `aethyrwatch-panel` and `aethyrwatch-agent`. **They stay private as long as the repository is**: the licence wants the source of what we give out to be public. For each, in its settings:
+   The first private half becomes the secret `IMAGE_SIGNING_KEY` of the environment `images`: paste the file's text. Then delete the files.
+7. **Images and the data pack.** `scripts/pack-publish` (see `CLAUDE.md`), push, and tag `agent-v0.1.0`. This makes the packages `aethyrwatch-server`, `aethyrwatch-panel` and `aethyrwatch-agent`. In the settings of each:
    - take away "Inherit access from source repository";
    - Manage Actions access: this repository alone, role Write;
-   - Manage access: nobody but you, and the **reader account** with Read. That is a second GitHub account, a machine account, which GitHub allows one person once. Give it a second factor too. Never put it into the repository.
+   - Danger Zone: make it **public**, so that the cluster and the game servers can fetch it without a sign-in.
 
-   As the reader account, make three classic tokens with `read:packages` and an end date after the launch: for the cluster, the panel and the game servers. Nobody ever makes a token with `write:packages`.
+   Nobody ever needs a token with `write:packages`.
 8. **The repository.** Put the outputs `r2_host` and `tunnel_id` into `cluster/infrastructure/settings.yaml`, and the panel's digest into `cluster/panel/panel.yaml`, and switch it on in the `kustomization.yaml` beside it. Run `scripts/secrets-init`; it asks for the keys, the output `tunnel_credentials` and a few more. Commit `.sops.yaml`, `cluster/secrets` and the rest, and push to `main`.
-9. **Flux.** `ssh-keygen -t ed25519 -N '' -C flux -f flux`. In GitHub: Settings, Deploy keys, add `flux.pub`, no write access.
+9. **Flux.** It reads the repository over HTTPS and needs no key for it.
 
    ```sh
    umask 077; terraform -chdir=infra/bootstrap/cloud output -raw kubeconfig > ~/.kube/aethyrwatch.yaml
-   export TF_VAR_deploy_key="$(cat flux)"; rm flux flux.pub
    cd infra/bootstrap/cluster && terraform init -backend-config=backend.hcl && terraform apply -var kubeconfig=$HOME/.kube/aethyrwatch.yaml
    flux get kustomizations --watch
    ```
@@ -90,31 +117,37 @@ GitHub's container registry takes classic tokens only, no fine-grained ones. Tha
    When one can be read, stop: `flux suspend kustomization otf`, and do not give OTF the cloud keys until it is repaired and the readable copies are deleted.
 10. **Authentik.** Sign in at <https://auth.aethyrwatch.gg> as `akadmin`; the password is in `cluster/secrets/authentik.authentik-env.sops.yaml`. It asks for a second factor. Once, because no file can set it: System, Settings, **Avatars**: `initials`. The default sends a hash of each person's email address to gravatar.com. Then add yourself and the others as `cluster/README.md` says under "Sign-in", and keep `akadmin` for emergencies.
 11. **OTF.** `cluster/otf/README.md`. It needs the Vultr key `otf` with the node's address.
-12. **The first server.** Add it in the panel and put its token into OTF's `panel_tokens`. Copy `infra/servers/release.tfvars.example` to `release.auto.tfvars` with the real digests and keys, merge, and approve the plan. **With `public = true` in `infra/servers/main.tf` everyone can reach it at once.** The licence calls a server public as soon as somebody from outside your household can reach it, and its source must be public then. To try it alone first, set `false` and put your own address, and those of people in your household, into OTF's variable `tester_cidrs`.
+12. **The first server.** Add it in the panel and put its token into OTF's `panel_tokens`. Copy `infra/servers/release.tfvars.example` to `release.auto.tfvars` with the real digests and keys, merge, and approve the plan. With `public = true` in `infra/servers/main.tf` everyone can reach it at once. To try it alone first, set `false` and put your own address into OTF's variable `tester_cidrs` ([Who can reach it](../servers/README.md#who-can-reach-it)).
 13. **Set the invite code** in the panel. Until then sign-ups are closed: only an admin can make accounts, in the panel.
 
-## Going public
+Then check the result: `docker pull` of the server's image works without a sign-in, `flux get sources git` is ready, `scripts/otf-workspace check` passes, and the game server answers from another network, such as a phone's.
 
-In this order, and steps 1 to 4 in one sitting: `main` has no protection until step 2, and Flux and OTF do what it says. **The game servers were opened before this**, and the licence wants the source public as soon as strangers can reach them. So do not wait with step 1. If it has to wait, set `public = false` in `infra/servers/main.tf` until then. Before step 3 no page may point to the source.
+## Public page
 
-1. **Look once more** at what becomes visible: `scripts/validate`; `git log --all --format='%an %ae %ce'` for names and addresses that should not be there; and a secret scanner over the whole history, such as `gitleaks git --redact=100`. Its many hits in `server/data` and in tests are hashes and made-up values. GitHub keeps commits that were replaced, and those of closed pull requests: only its support can remove them. Then Settings, General: make the repository **public**.
-2. **Rulesets** (Settings, Rules), both without anybody who may bypass them:
-   - branch `main`: pull request needed, status check `ci` needed, no force push, no deletion;
-   - tags `agent-v*`, and a second one for all tags (`**`): only you may create them, nobody may move or delete them. OTF hears of tags too.
+In Cloudflare, under Workers & Pages, connect the repository:
 
-   Actions, General: workflows of all outside contributors wait for approval. Advanced Security: switch on **private vulnerability reporting**, secret scanning and push protection.
-3. **Packages:** make all three public.
-4. **The signing secret:** make the environment `images`, for the branch `main` alone, put `IMAGE_SIGNING_KEY` there and delete the repository's secret of that name. In `.github/workflows/images.yml`, jobs `key` and `sign`, add `environment: images`. The key and the agents' check stay the same.
-5. **The public page.** In Cloudflare: Workers & Pages, connect this repository. Build command `site/check` (it holds back an unfinished page), build output `site/public`, production branch `main`, previews off, domain `aethyrwatch.gg`. It needs no secret. Turn off Web Analytics, and for the zone Rocket Loader and Email Address Obfuscation: they put scripts into the page, which its headers block.
-6. **The servers** are open already (`public = true` in `infra/servers/main.tf`). Empty OTF's variable `tester_cidrs`: it does nothing now.
-7. **Take the private keys back.**
-   - Delete `cluster/secrets/panel.ghcr.sops.yaml` and `panel.registry.sops.yaml`, with their templates, then restart the panel.
-   - Empty OTF's `registry_username` and `registry_token`.
-   - Apply `cluster/` with `-var private=false`, and make `false` the default there. Delete the deploy key in GitHub.
-   - Last, delete the three tokens and the reader account. Game servers that still have the token try without one when GitHub refuses it.
-8. Check: `docker pull` of the server's image without a sign-in; the panel finds versions; `flux get sources git`; `scripts/otf-workspace check`; a game server's address from a phone's network.
+| Setting | Value |
+|---|---|
+| Build command | `site/check`, which holds back an unfinished page |
+| Build output | `site/public` |
+| Production branch | `main`, previews off |
 
-## Later
+It needs no secret. Turn off Web Analytics, and for the zone Rocket Loader and Email Address Obfuscation: they put scripts into the page, which its headers block. [The page's README](../../site/README.md) has the rest.
+
+## Private forks
+
+A fork that only your own household plays on may be private. Then GitHub asks for a sign-in in four places:
+
+| Who | What it needs |
+|---|---|
+| Flux | `private = true` for `cluster/`, and the private half of a read-only deploy key in `TF_VAR_deploy_key` |
+| The cluster | A secret `ghcr` in the namespace `panel` to fetch the panel's image |
+| The panel | `REGISTRY_USERNAME` and `REGISTRY_TOKEN`, to look for new server images |
+| Game servers | OTF's variables `registry_username` and `registry_token` |
+
+Use classic tokens with `read:packages` of a second GitHub account that can read these packages and nothing else, because a classic token reaches everything its account can read. Rulesets for private repositories need GitHub Pro.
+
+## Maintenance
 
 - **Your address changed:** `admin_cidrs`, then apply `cloud/`. The list is enforced by Vultr.
 - **Kubernetes upgrade:** `kubernetes_version`, then apply. Vultr replaces the node: ten minutes or so without panel, and a new address for the key `otf`.

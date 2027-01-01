@@ -1,6 +1,6 @@
-# The look of the staff's sign-in
+# Sign-in theme
 
-Authentik's own pages with our CSS, for Authentik **2026.11.1**, the version in `cluster/authentik`. No template is changed. The design is in Figma, page "Sign-in".
+Authentik's own pages with our CSS, for Authentik **2026.11.1**, the version in `cluster/authentik`. No template is changed.
 
 | Path | What it is |
 |---|---|

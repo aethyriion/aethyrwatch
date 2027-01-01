@@ -1,6 +1,24 @@
-# Agent and panel: protocol 1
+# Agent protocol, version 1
 
 The agent opens one WebSocket to the panel and keeps it open. The panel never connects to a game server, and the agent listens on no port. This file is what the panel's backend implements; `internal/panel` is the agent's side.
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant P as Panel
+    A->>P: connect (one token per server)
+    A->>P: hello: version, actions
+    loop every 10 s
+        A->>P: status
+    end
+    P->>A: request: action, staff member, expiry
+    A->>A: check the role and the arguments
+    A->>P: response
+    A->>P: upload_request (a backup)
+    P->>A: upload_ticket (presigned address)
+```
+
+[Connection](#connection) · [Messages](#messages) · [Requests](#requests) · [Status](#status) · [Images](#images-how-an-update-appears) · [Versions](#versions-the-server-must-not-go-ahead-of-the-launcher) · [Operations](#operations) · [Backups](#backups)
 
 ## Connection
 
@@ -113,7 +131,7 @@ These do not go through the panel. Every 15 s the agent writes them to a file (`
 
 ## Images: how an update appears
 
-Merging to `main` publishes `ghcr.io/aethyriion/aethyrwatch-server` (linux/amd64, one manifest without an index), signs it, and then moves its tag `current`. Nothing calls the panel. It needs a credential only while the package is private (`REGISTRY_USERNAME`, `REGISTRY_TOKEN`):
+Merging to `main` publishes `ghcr.io/aethyriion/aethyrwatch-server` (linux/amd64, one manifest without an index), signs it, and then moves its tag `current`. Nothing calls the panel. It needs a credential only for a private package (`REGISTRY_USERNAME`, `REGISTRY_TOKEN`):
 
 1. Every 5 minutes, get a pull token from `https://ghcr.io/token?scope=repository:aethyriion/aethyrwatch-server:pull`, then `HEAD /v2/aethyriion/aethyrwatch-server/manifests/current` with `Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json`. The header `Docker-Content-Digest` is the image's digest.
 2. A new digest: read the manifest, then the blob `config.digest` in it, and there `config.Labels["gg.aethyrwatch.release"]`. Keep the label by digest: a digest never changes what it means.
@@ -166,6 +184,21 @@ So when the comparison in "Images" says that players need a new launcher, the ad
 ## Operations
 
 A record: `id`, `kind` (`update`, `restart`, or `first_start`: a new machine that has no container yet; it retries until it works and `detail` says why it waits), `actor`, `phase`, `old_image`, `new_image`, `began`, `ended`, `limit_saved`, `limit`, `ok`, `detail`. One operation runs at a time.
+
+```mermaid
+stateDiagram-v2
+    [*] --> preparing
+    preparing --> draining
+    draining --> stopping
+    stopping --> swapping
+    swapping --> restoring: healthy
+    swapping --> rolling_back: not healthy
+    rolling_back --> restoring
+    restoring --> finished
+    preparing --> finished: refused
+    draining --> restoring: cancelled
+    finished --> [*]
+```
 
 | Phase | What happens | If the agent dies here, its next start |
 |---|---|---|
