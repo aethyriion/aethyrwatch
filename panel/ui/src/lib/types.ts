@@ -217,3 +217,36 @@ export interface Entry {
 	detail: string;
 	result: 'asked' | 'ok' | 'failed' | 'unknown';
 }
+
+/** One running match: internal/web/match.go. */
+export interface MatchPlayer {
+	account: string;
+	name: string;
+	hero: string;
+	team: number;
+	state: string;
+}
+export interface MatchDetails {
+	id: string;
+	label: string;
+	card_name: string;
+	map: string;
+	mode: string;
+	phase: string;
+	elapsed_s: number;
+	players: MatchPlayer[] | null;
+}
+export interface Entity {
+	id: string;
+	kind: 'player' | 'bot';
+	account: string;
+	team: number;
+	position: [number, number, number];
+	alive: boolean;
+	health: number | null;
+}
+export interface Tools {
+	bots: { account: string; name: string; hero: string; match: string; entity: string }[];
+	entities: Entity[] | null;
+	bodies: { guid: string; name: string; role: string; npc: boolean }[] | null;
+}

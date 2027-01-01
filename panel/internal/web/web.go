@@ -112,6 +112,8 @@ func (s *Server) routes() []route {
 		{"POST /api/logout", wire.Moderator, s.logout},
 		{"GET /api/servers/{server}/accounts", wire.Moderator, s.accounts},
 		{"GET /api/servers/{server}/accounts/{name}/profile", wire.Admin, s.profile},
+		{"GET /api/servers/{server}/matches/{match}", wire.Moderator, s.match},
+		{"GET /api/servers/{server}/matches/{match}/tools", wire.Admin, s.game(s.tools)},
 		{"GET /api/servers/{server}/suspects", wire.Moderator, s.suspects},
 		{"GET /api/servers/{server}/accounts/{name}/avoids", wire.Moderator, s.avoids},
 		{"GET /api/servers/{server}/accounts/{name}/items/{hero}", wire.Admin, s.game(s.items)},

@@ -60,6 +60,13 @@ type input struct {
 	Code       string   `json:"code"`
 	Uses       int      `json:"uses"` // 0: no limit
 	PerAccount int      `json:"per_account"`
+
+	// A running match.
+	Bot     string `json:"bot"`     // its entity
+	At      string `json:"at"`      // X,Y,Z in metres
+	Percent *int   `json:"percent"` //
+	Seconds int    `json:"seconds"` //
+	Team    int    `json:"team"`    // 1 or 2
 }
 
 // call is what an action asks the agent, and what the audit log says about it.
@@ -202,6 +209,24 @@ var actions = map[string]action{
 		return act("account.testban", map[string]string{"name": in.Name}, "Tried a ban out on "+in.Name, ""), account(in.Name)
 	}),
 	"start": rules(startFor),
+
+	"bot-add":    rules(addBot),
+	"bot-change": rules(changeBot),
+	"bot-move":   rules(moveBot),
+	"bot-press":  rules(pressBot),
+	"bots-remove": rules(func(in *input) (*call, error) {
+		return act("bots.remove", map[string]string{"account": in.Name}, "Took the bots of "+in.Name+" out of their match", ""), account(in.Name)
+	}),
+	"player-hero": rules(pickHero),
+	"player-move": rules(movePlayer),
+	"player-face": rules(turnPlayer),
+	"player-heal": rules(healPlayer),
+	"player-ult":  rules(chargePlayer),
+	"player-cooldowns": rules(func(in *input) (*call, error) {
+		return act("player.cooldown", map[string]string{"account": in.Name}, "Reset the cooldowns of "+in.Name, ""), account(in.Name)
+	}),
+	"time-left":  rules(setTime),
+	"join-match": rules(joinMatch),
 
 	"limit": {wire.Admin, func(in *input, v *hub.View) (*call, error) {
 		if in.Limit < 0 || in.Limit > 100000 {
