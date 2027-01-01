@@ -208,7 +208,7 @@ func TestRealAgent(t *testing.T) {
 	if code, text := mira.get("/api/servers/chicago/settings"); code != 200 || !strings.Contains(text, `"code_set":true`) || strings.Contains(text, inviteCode) {
 		t.Error(code, text)
 	}
-	if code, text := mira.get("/api/servers/chicago/log"); code != 200 || !strings.Contains(text, "the lobby listens") {
+	if code, text := mira.post("/api/servers/chicago/log", `{}`); code != 200 || !strings.Contains(text, "the lobby listens") {
 		t.Error(code, text)
 	}
 	good(mira, "actions/backup", `{}`)

@@ -283,7 +283,7 @@ func TestSignInsAreRecorded(t *testing.T) {
 	p := start(t)
 	p.agent("chicago")
 	mira := p.signIn("mira")
-	if code, text := mira.get("/api/servers/chicago/log"); code != 200 || !strings.Contains(text, "the lobby listens") {
+	if code, text := mira.post("/api/servers/chicago/log", `{}`); code != 200 || !strings.Contains(text, "the lobby listens") {
 		t.Fatal(code, text)
 	}
 	for range 30 {

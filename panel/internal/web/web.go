@@ -113,7 +113,7 @@ func (s *Server) routes() []route {
 		{"GET /api/servers/{server}/accounts", wire.Moderator, s.accounts},
 		{"GET /api/servers/{server}/accounts/{name}/profile", wire.Admin, s.profile},
 		{"GET /api/servers/{server}/settings", wire.Admin, s.settings},
-		{"GET /api/servers/{server}/log", wire.Admin, s.serverLog},
+		{"POST /api/servers/{server}/log", wire.Admin, s.serverLog},
 		{"POST /api/servers/{server}/invite", wire.Admin, s.invite},
 		{"POST /api/images/look", wire.Admin, s.look},
 		{"GET /api/audit", wire.Admin, s.audit},
@@ -383,7 +383,8 @@ func (s *Server) settings(w http.ResponseWriter, r *http.Request, who *store.Ses
 	return reply(w, map[string]any{"code_set": value[setCode] != "", "block": value[setBlock], "stars": value[setStar], "per_core": value[setPerCore], "events": events})
 }
 
-// serverLog gives the end of the server's own log, from which the agent takes every secret.
+// serverLog gives the end of the server's own log, from which the agent takes every secret. It is a POST because reading it is noted in the audit
+// log: another site must not be able to make a signed-in admin's browser do that.
 func (s *Server) serverLog(w http.ResponseWriter, r *http.Request, who *store.Session) error {
 	var log struct {
 		Lines wire.Few[struct {

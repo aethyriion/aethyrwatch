@@ -131,7 +131,7 @@ func (a *Audit) Verify(ctx context.Context) (int64, error) {
 	a.mu.Lock()
 	last, head := a.last, a.mac
 	a.mu.Unlock()
-	rows, err := a.pool.Query(ctx, `SELECT seq, at, actor, subject, role, server, action, text, detail, result, request, mac FROM audit WHERE seq <= $1 ORDER BY seq`, last)
+	rows, err := a.pool.Query(ctx, `SELECT seq, at, actor, subject, role, server, action, text, detail, result, request, mac FROM audit ORDER BY seq`)
 	if err != nil {
 		return 0, err
 	}
@@ -148,12 +148,15 @@ func (a *Audit) Verify(ctx context.Context) (int64, error) {
 		if e.Seq != n || !hmac.Equal(mac, a.sum(before, &e)) {
 			return n, fmt.Errorf("%w: entry %d does not fit the one before it", ErrTampered, n)
 		}
+		if n == last && !hmac.Equal(mac, head) {
+			return n, fmt.Errorf("%w: entry %d is not the one that the panel wrote", ErrTampered, n)
+		}
 		before = mac
 	}
 	if err := rows.Err(); err != nil {
 		return n, err
 	}
-	if n != last || !hmac.Equal(before, head) {
+	if n < last { // there may be more: entries that were added since, and they fit too
 		return n, fmt.Errorf("%w: entries are missing after number %d", ErrTampered, n)
 	}
 	return n, nil

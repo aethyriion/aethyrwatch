@@ -239,7 +239,7 @@ var everyone = map[string]struct {
 
 	"GET /api/servers/{server}/accounts/{name}/profile": {role: wire.Admin},
 
-	"GET /api/servers/{server}/log":       {role: wire.Admin},
+	"POST /api/servers/{server}/log":      {role: wire.Admin, body: `{}`},
 	"POST /api/servers/{server}/invite":   {role: wire.Admin, body: `{}`},
 	"POST /api/images/look":               {role: wire.Admin, body: `{}`},
 	"GET /api/audit":                      {role: wire.Admin},
