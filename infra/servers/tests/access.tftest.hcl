@@ -6,7 +6,7 @@ variables {
   name             = "chicago"
   region           = "ord"
   plan             = "vx1-c-8c-16g"
-  host             = "chi"
+  host             = "play"
   state_size       = 20
   max_ram          = 12
   generation       = 1

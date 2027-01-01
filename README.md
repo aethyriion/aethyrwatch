@@ -2,7 +2,7 @@
 
 Everything that runs [aethyrwatch.gg](https://aethyrwatch.gg): OpenWatch game servers on Vultr, and what is needed to look after them.
 
-Players use the **stock OpenWatch launcher**: they add the server by its address, `chi.aethyrwatch.gg`, and make an account with the invite code. There is no launcher of our own.
+Players use the **stock OpenWatch launcher**: they add the server by its address, `play.aethyrwatch.gg`, and make an account with the invite code. There is no launcher of our own.
 
 AethyrWatch is an independent community project. Blizzard Entertainment and the OpenWatch Team do not sponsor or endorse it. This repository has no game client files, artwork, audio or maps. `server/` contains identifiers, message layouts and numeric data that upstream derived from the game.
 

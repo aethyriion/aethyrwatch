@@ -18,7 +18,7 @@ variable "plan" {
 }
 
 variable "host" {
-  description = "The name in the domain, such as chi"
+  description = "The name in the domain, such as play"
   type        = string
 }
 

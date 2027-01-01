@@ -9,7 +9,7 @@ locals {
     chicago = {
       region = "ord"
       plan   = "vx1-c-8c-16g" # 8 dedicated vCPUs, 16 GB. A new size is this one line; see README.md, "Change the size".
-      host   = "chi"          # chi.aethyrwatch.gg
+      host   = "play"         # play.aethyrwatch.gg
 
       # Full matches per physical core (2 vCPUs); the server refuses more. Set it with the plan. From load tests on Vultr:
       #   vx1-c-8c-16g    1.5  ->  6 matches: smooth; at 8, over 1% of the ticks were skipped at the end of a run

@@ -251,7 +251,7 @@ def main():
             ok("said to screen readers, then cleared", page.text_content("#says") == "")
         page.evaluate("Object.defineProperty(navigator, 'clipboard', { value: { writeText: () => Promise.reject(new Error('no')) } })")
         page.click(".button.primary")
-        page.wait_for_function("getSelection().toString().trim() === 'chi.aethyrwatch.gg'")
+        page.wait_for_function("getSelection().toString().trim() === 'play.aethyrwatch.gg'")
         ok("copy refused", page.text_content(".button.primary") == "Selected")
         page.context.close()
 
