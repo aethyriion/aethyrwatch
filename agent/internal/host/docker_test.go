@@ -18,7 +18,7 @@ func fakeDocker(t *testing.T) (d *Docker, read func(string) string) {
 	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" >> '" + dir + "/args'\nif [ \"$1\" = exec ]; then cat > '" + dir + "/stdin'; fi\n" +
 		"if [ \"$1\" = --config ]; then [ ! -e '" + dir + "/refuse-sign-in' ]; exit; fi\n" +
 		"if [ \"$1\" = pull ]; then case $3 in *:sig-*) exec test -e '" + dir + "/signature';; *) touch '" + dir + "/here';; esac; fi\n" +
-		"if [ \"$1 $2\" = 'image inspect' ]; then case $5 in *:sig-*) cat '" + dir + "/signature';; *) cat '" + dir + "/here' '" + dir + "/label';; esac; fi\n"
+		"if [ \"$1 $2\" = 'image inspect' ]; then case $5 in *:sig-*) cat '" + dir + "/signature';; *) if [ -e '" + dir + "/label-'${5##*:} ]; then cat '" + dir + "/label-'${5##*:}; else cat '" + dir + "/here' '" + dir + "/label'; fi;; esac; fi\n"
 	// The download makes a pack like the real one makes: whole, or not at all.
 	fetch := "#!/bin/sh\nmkdir -p '" + dir + "/packs' && cp -r '" + dir + "/upstream' '" + dir + "/packs/'$1\n"
 	if err := os.WriteFile(filepath.Join(dir, "fetch-pack"), []byte(fetch), 0o755); err != nil {
@@ -76,7 +76,7 @@ func TestImages(t *testing.T) {
 			t.Errorf("the digest %q was taken", bad)
 		}
 	}
-	if d.Up(context.Background(), "ghcr.io/other/y@"+sum) == nil || d.Pull(context.Background(), "ghcr.io/x/y:latest") == nil {
+	if d.Up(context.Background(), "ghcr.io/other/y@"+sum) == nil || d.Pull(context.Background(), "ghcr.io/x/y:latest", "") == nil {
 		t.Error("a foreign image was taken")
 	}
 	ref, err := d.Ref(sum)

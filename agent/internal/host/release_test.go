@@ -81,7 +81,7 @@ func TestPullRefusesAnImageWithoutItsPack(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "label"), []byte(text), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if d.Pull(ctx, ref) == nil || d.Up(ctx, ref) == nil {
+		if d.Pull(ctx, ref, "") == nil || d.Up(ctx, ref) == nil {
 			t.Errorf("%s was taken", name)
 		}
 	}
@@ -107,7 +107,7 @@ func TestPackFollowsTheImage(t *testing.T) {
 	next := strings.Repeat("c", 64)
 	third := strings.Repeat("d", 64)
 	label(t, dir, next, 130)
-	if err := d.Pull(ctx, newRef); err != nil {
+	if err := d.Pull(ctx, newRef, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := read("image.env"); got != "OPENWATCH_IMAGE="+oldRef+"\nOPENWATCH_PACK="+packSum+"\n" {
@@ -123,10 +123,43 @@ func TestPackFollowsTheImage(t *testing.T) {
 		t.Error("the old pack is gone while a rollback may need it")
 	}
 	label(t, dir, third, 130)
-	if err := d.Pull(ctx, oldRef); err != nil {
+	if err := d.Pull(ctx, oldRef, ""); err != nil {
 		t.Fatal(err)
 	}
 	if entries, _ := os.ReadDir(d.Packs); len(entries) != 2 {
 		t.Errorf("%d packs stay on the disk", len(entries))
+	}
+}
+
+func TestOlderVersionsAreRefused(t *testing.T) {
+	d, read := fakeDocker(t)
+	dir, ctx := filepath.Dir(d.ImageFile), context.Background()
+	hex := strings.Repeat("b", 64)
+	ref, _ := d.Ref("sha256:" + hex)
+	inUse, _ := d.Ref(sum)
+	says := func(name, version string) {
+		t.Helper()
+		text := strings.Replace(read("label"), `"v1.0.8"`, version, 1)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, c := range []struct {
+		next, now string
+		ok        bool
+	}{
+		{`"v1.0.8"`, `"v1.0.8"`, true}, {`"v1.0.10"`, `"v1.0.9"`, true}, {`"v2.0.0"`, `"v1.9.9"`, true},
+		{`"v1.0.9"`, `"v1.0.10"`, false}, {`"v1.9.9"`, `"v2.0.0"`, false},
+		{`""`, `"v1.0.8"`, false}, {`"v1.0.9"`, `""`, false}, {`"latest"`, `"v1.0.8"`, false}, {`null`, `null`, false}, {`9`, `"v1.0.8"`, false},
+		{`"v1.0.9-rc1"`, `"v1.0.8"`, false}, {`"v99999999999999999999.0.0"`, `"v1.0.8"`, false},
+	} {
+		says("label-"+hex, c.next)
+		says("label-"+strings.TrimPrefix(sum, "sha256:"), c.now)
+		if err := d.Pull(ctx, ref, inUse); (err == nil) != c.ok {
+			t.Errorf("%s over %s: %v", c.next, c.now, err)
+		}
+	}
+	if err := d.Pull(ctx, ref, ""); err != nil { // the way back after a failed rollback
+		t.Errorf("without a limit: %v", err)
 	}
 }

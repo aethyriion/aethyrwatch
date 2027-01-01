@@ -132,7 +132,7 @@ func run(c config, log *slog.Logger) error {
 		Log: &status.LogCounter{Path: filepath.Join(conf, "logs", "openwatch.log")}}
 	agent.Operations, agent.Report = ops, collector.Collect
 	agent.Backup = func(ctx context.Context) (backup.File, error) {
-		if ops.Broken(ctx) {
+		if ops.Broken() {
 			return backup.File{}, errors.New("no backup: the last rollback failed, and the server's files may be damaged")
 		}
 		return backups.make(ctx)
@@ -181,7 +181,7 @@ func (b *backups) daily(ctx context.Context, ops *operation.Manager, log *slog.L
 			return
 		case <-time.After(5 * time.Minute):
 		}
-		if ops.Busy() || ops.Broken(ctx) { // after a failed rollback the files are not worth a backup
+		if ops.Busy() || ops.Broken() { // after a failed rollback the files are not worth a backup
 			continue
 		}
 		var err error
@@ -203,7 +203,7 @@ func eraseDeleted(ctx context.Context, store *backup.Store, ops *operation.Manag
 	for {
 		if !ops.Busy() {
 			erase(store, log)
-			if journal && !ops.CopyNeeded() {
+			if journal && !ops.Broken() {
 				if err := store.DropSnapshot(); err != nil {
 					log.Warn("the rollback copy stays", "error", err)
 				}

@@ -38,7 +38,8 @@ type Server interface {
 type Container interface {
 	Ref(digest string) (string, error)
 	Configured() (string, error)
-	Pull(ctx context.Context, ref string) error
+	// Pull also refuses a version below that of the image notBelow; "" stands for no limit.
+	Pull(ctx context.Context, ref, notBelow string) error
 	Up(ctx context.Context, ref string) error
 	Stop(ctx context.Context) error
 	Inspect(ctx context.Context) (host.State, error)
@@ -139,7 +140,7 @@ func (m *Manager) Start(ctx context.Context, kind Kind, digest, actor string, no
 	}
 	m.keeping.Lock()
 	defer m.keeping.Unlock()
-	fromCopy := m.Broken(ctx)
+	fromCopy := m.Broken()
 	if fromCopy && kind != Update {
 		return Record{}, errBroken
 	}
@@ -211,20 +212,40 @@ func (m *Manager) Busy() bool {
 
 var errBroken = errors.New("the last rollback failed and the server's files may be damaged: install a version from the panel, which puts the rollback copy back first, or see agent/README.md")
 
-// Broken says that the last rollback failed and nobody has repaired it: a server that answers was repaired by a person, as the
-// agent starts nothing in that state.
-func (m *Manager) Broken(ctx context.Context) bool {
-	if !m.CopyNeeded() {
-		return false
-	}
-	_, err := m.server.Info(ctx)
-	return err != nil
+// Broken says that the last rollback failed and nothing has repaired it since. The rollback copy must stay that long.
+func (m *Manager) Broken() bool {
+	_, last := m.Status()
+	return last != nil && last.RollbackFailed && !last.Repaired
 }
 
-// CopyNeeded says that the rollback copy must stay after the end of its operation.
-func (m *Manager) CopyNeeded() bool {
-	_, last := m.Status()
-	return last != nil && last.RollbackFailed
+// checkRepair looks whether a person repaired the server after a failed rollback: the agent starts nothing in that state. One
+// answer proves little, so the server must pass the same check as a new version.
+func (m *Manager) checkRepair(ctx context.Context) {
+	_, before := m.Status()
+	if _, err := m.server.Info(ctx); err != nil {
+		return
+	}
+	ref, err := m.container.Configured()
+	if err == nil {
+		err = m.healthy(ctx, ref)
+	}
+	if err != nil {
+		m.log.Warn("the server answers after a failed rollback, but is not healthy", "error", err)
+		return
+	}
+	m.keeping.Lock()
+	defer m.keeping.Unlock()
+	if _, last := m.Status(); !m.Busy() && last != nil && last.ID == before.ID {
+		last.Repaired = true
+		if err := m.files.save(m.files.last, last); err != nil {
+			m.log.Error("the last operation's record cannot be written", "error", err)
+			return
+		}
+		m.mu.Lock()
+		m.last = last
+		m.mu.Unlock()
+		m.log.Info("the server was repaired by hand, and is healthy")
+	}
 }
 
 // endFirstStart makes room for an operation when what runs is only a first start. A version that cannot start must not keep a
@@ -334,7 +355,11 @@ func (m *Manager) run(ctx context.Context, r *Record, now bool) {
 func (m *Manager) fromCopy(ctx context.Context, r *Record) {
 	err := m.step(r, Preparing, "downloading the version and its data pack")
 	if err == nil {
-		err = m.container.Pull(ctx, r.NewImage)
+		notBelow := r.OldImage
+		if r.NewImage == r.OldImage { // the way back: the copy is from this very version
+			notBelow = ""
+		}
+		err = m.container.Pull(ctx, r.NewImage, notBelow)
 	}
 	if err == nil {
 		err = m.step(r, Stopping, "putting the rollback copy back")
@@ -359,7 +384,7 @@ func (m *Manager) prepare(ctx context.Context, r *Record) error {
 	if err := m.step(r, Preparing, "downloading the new version and its data pack"); err != nil {
 		return err
 	}
-	if err := m.container.Pull(ctx, r.NewImage); err != nil {
+	if err := m.container.Pull(ctx, r.NewImage, r.OldImage); err != nil {
 		return err
 	}
 	if err := m.step(r, Preparing, "backing up"); err != nil {
@@ -555,7 +580,8 @@ func (m *Manager) close(ctx context.Context, r *Record, ok bool, detail string) 
 	m.finish(r)
 }
 
-// KeepLimit gives back the limit of an operation that ended while the server did not answer. It runs until ctx ends.
+// KeepLimit gives back the limit of an operation that ended while the server did not answer. After a failed rollback it first
+// waits until the server is repaired. It runs until ctx ends.
 func (m *Manager) KeepLimit(ctx context.Context) {
 	for {
 		select {
@@ -563,8 +589,11 @@ func (m *Manager) KeepLimit(ctx context.Context) {
 			return
 		case <-time.After(6 * m.times.Retry):
 		}
+		if m.Broken() && !m.Busy() {
+			m.checkRepair(ctx)
+		}
 		m.keeping.Lock()
-		if current, last := m.Status(); current == nil && !m.Busy() && last != nil && last.LimitSaved && m.limitBack(ctx, last, m.files.last) == nil {
+		if current, last := m.Status(); current == nil && !m.Busy() && !m.Broken() && last != nil && last.LimitSaved && m.limitBack(ctx, last, m.files.last) == nil {
 			last.LimitSaved, last.LimitForce = false, false
 			if err := m.files.save(m.files.last, last); err != nil {
 				m.log.Error("the last operation's record cannot be written", "error", err)
@@ -706,7 +735,7 @@ func (m *Manager) resume(ctx context.Context, r *Record) {
 func (m *Manager) EnsureStarted(ctx context.Context) {
 	for ctx.Err() == nil {
 		m.Wait() // an interrupted operation starts the server itself
-		if m.CopyNeeded() {
+		if m.Broken() {
 			m.log.Error("nothing is started: " + errBroken.Error())
 			return
 		}

@@ -47,6 +47,8 @@ type Record struct {
 	// RollbackFailed ends an operation whose rollback did not work. The files may be half of one version and half of the other,
 	// so nothing is started from them, and the rollback copy stays until a later update got the server healthy.
 	RollbackFailed bool `json:"rollback_failed,omitempty"`
+	// Repaired is set later, when a person got the server healthy: nothing of that is left.
+	Repaired bool `json:"repaired,omitempty"`
 	// FromCopy is an update after that: it puts the copy back instead of making a new one.
 	FromCopy bool `json:"from_copy,omitempty"`
 

@@ -26,7 +26,7 @@ Tag `agent-v1.2.3` on `main`. The workflow builds the binary and publishes it in
 
 `image_keys` in its configuration has one or two Ed25519 public keys. Before an update it looks for a signature of exactly this image by one of them, and without one nothing happens: no pull, no block of sign-ins (`internal/host/signature.go`; `agent/PROTOCOL.md`, "Images"). The image that a machine already has needs no new check, so a rollback works without the registry.
 
-The keyless way (Sigstore) is not used. It would write the repository's and the workflow's names to a public log while both are private, and checking it needs a large library and a trust root that changes, in a program that runs as root. What the key does not stop: somebody who can push to `main`, and an older image of ours that the panel chooses.
+The keyless way (Sigstore) is not used. It would write the repository's and the workflow's names to a public log while both are private, and checking it needs a large library and a trust root that changes, in a program that runs as root. What the key does not stop: somebody who can push to `main`. An image of an older version is refused even with a good signature, except for the way back after a failed rollback; an earlier build of the same version is not.
 
 To change a key: the spare one is already accepted, so sign with that, and put a new spare into `image_keys` for new machines.
 
@@ -65,5 +65,5 @@ Look at the player list in the panel. Then delete again what was deleted since t
 
 The panel shows `rollback_failed`. The server is off, or runs on a state that nobody checked, and the agent starts nothing by itself. The copy from before the update, `rollback.tar`, stays until a version runs well.
 
-- **Update again in the panel**, to a fixed version or to the old one. The agent puts the copy back first. When the server answers, it gives the sign-in limit back and deletes the copy.
-- **By hand**, when that fails too: read `journalctl -u aethyrwatch-agent` and `docker logs openwatch`, and free the disk if it is full. Restore `rollback.tar` as above, but correct the digest in `/srv/aethyrwatch/agent/image.env` first, because it may name the new version, and start the server with `docker compose --file /etc/aethyrwatch/compose.yaml --env-file /srv/aethyrwatch/agent/image.env up --detach`. Once it answers, the agent counts it as repaired and gives the limit back.
+- **In the panel**, go back to the previous version, or update to a fixed one. The agent puts the copy back first. When the server is healthy, it gives the sign-in limit back and deletes the copy.
+- **By hand**, when that fails too: read `journalctl -u aethyrwatch-agent` and `docker logs openwatch`, and free the disk if it is full. Restore `rollback.tar` as above, but correct the digest in `/srv/aethyrwatch/agent/image.env` first, because it may name the new version, and start the server with `docker compose --file /etc/aethyrwatch/compose.yaml --env-file /srv/aethyrwatch/agent/image.env up --detach`. The agent then checks it as it checks a new version: it must answer for 45 seconds without a new start. Only after that does it count as repaired, and the agent gives the limit back and deletes the copy. Until then the panel refuses restarts and backups.

@@ -135,9 +135,11 @@ The label is JSON, made by `scripts/release label` from what `scripts/import-ope
 - only `code` differs: "The sign-in code changed: try it with the current launcher first."
 - all the same, but the major or minor of `version` differs: "Players' launchers will show a version warning."
 
-The order the agent works in: check the image's signature, pull the image, read the label, download the pack when it is not on the machine, compare the pack with `needs`, back up. Only then does it block sign-ins. A pack that does not fit ends the operation with "nothing was changed: …".
+The order the agent works in: check the image's signature, pull the image, read the label, compare the version with the running one, download the pack when it is not on the machine, compare the pack with `needs`, back up. Only then does it block sign-ins. A pack that does not fit ends the operation with "nothing was changed: …".
 
-**The signature.** The agent fetches an image only when one of the keys it was installed with signed `repository@sha256:…` (Ed25519). The workflow `images` does that for what it built from `main`, and publishes the signature as the label of a tiny image with the tag `sig-<the digest's hex>`. So whoever can write packages, or has taken over the panel, can choose among the versions that we published, older ones too, and nothing else.
+**The signature.** The agent fetches an image only when one of the keys it was installed with signed `repository@sha256:…` (Ed25519). The workflow `images` does that for what it built from `main`, and publishes the signature as the label of a tiny image with the tag `sig-<the digest's hex>`. So whoever can write packages, or has taken over the panel, can choose among the versions that we published, and nothing else.
+
+**No older version.** The agent refuses an image whose `version` in the label is lower than that of the server's image, or when one of the two does not say a version such as `v1.0.8`. The signature covers the label, because it covers the digest, and docker checks what it downloads against that. The one exception is the previous version after a failed rollback ("Operations"). An earlier build of the *same* version is not refused.
 
 ## Versions: the server must not go ahead of the launcher
 
@@ -166,7 +168,12 @@ A record: `id`, `kind` (`update`, `restart`, or `first_start`: a new machine tha
 
 `ok` is true only when the new version stayed. A `detail` that begins with `rolled back` means that the old one runs.
 
-**When the rollback fails too**, the operation ends with `ok: false`, `rollback_failed: true` (left out otherwise; older agents don't send it) and a `detail` that says so. The agent then starts nothing by itself, also after a restart of its own or of the machine, keeps the copy from before the update, and refuses backups and restarts. There are two ways out: `server.update` to any image, which puts that copy back first and then starts the image, or a repair by hand (`agent/README.md`, "When a rollback failed"). Show such a server as needing a person.
+**When the rollback fails too**, the operation ends with `ok: false`, `rollback_failed: true` (left out otherwise; older agents don't send it) and a `detail` that says so. The agent then starts nothing by itself, also after a restart of its own or of the machine, keeps the copy from before the update, and refuses backups and restarts. Show such a server as needing a person, as long as `last_operation` has `rollback_failed: true` and not `repaired: true`. There are three ways out:
+
+- **Back to the previous version:** `server.update` with the digest in `last_operation.old_image` (`repository@sha256:…`). That is the version the copy was made from, and it stays the same when later tries fail too. The agent puts the copy back and starts it. It is the one older version that the agent takes, and only in this state.
+- **On to a fixed version:** `server.update` with the digest of `current`, as always. It also starts from the copy.
+- **A repair by hand** (`agent/README.md`, "When a rollback failed"). Once the server has passed the same health check as a new version, the agent sets `last_operation.repaired: true`, gives the limit back and lets go of the copy. An answer alone is not enough, so `server.up` can be true for a minute before that.
+
 While an operation runs, `login.set`, `backup` and other operations are refused. The game's own admins are never held back by the limit, and an empty server still lets one player in.
 
 ## Backups

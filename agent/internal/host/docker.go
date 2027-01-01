@@ -79,10 +79,16 @@ func (d *Docker) configured() (ref, pack string, err error) {
 	return ref, pack, d.checkRef(ref)
 }
 
-// Pull downloads an image and the data pack it needs, and refuses one whose pack does not fit.
-func (d *Docker) Pull(ctx context.Context, ref string) error {
+// Pull downloads an image and the data pack it needs, and refuses one whose pack does not fit. It also refuses a version below
+// that of the image notBelow, or when either does not say its version; "" stands for no limit.
+func (d *Docker) Pull(ctx context.Context, ref, notBelow string) error {
 	if err := d.checkRef(ref); err != nil {
 		return err
+	}
+	if notBelow != "" {
+		if err := d.checkVersion(ctx, ref, notBelow); err != nil {
+			return err
+		}
 	}
 	_, err := d.ready(ctx, ref)
 	return err

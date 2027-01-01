@@ -40,7 +40,7 @@ func TestOnlySignedImagesAreFetched(t *testing.T) {
 	} {
 		d.Keys = good
 		spoil()
-		if err := d.Pull(ctx, ref); err == nil || !strings.Contains(err.Error(), "signature") {
+		if err := d.Pull(ctx, ref, ""); err == nil || !strings.Contains(err.Error(), "signature") {
 			t.Errorf("%s: %v", name, err)
 		}
 		if strings.Contains(read("args"), "--quiet\n"+ref) {
@@ -50,7 +50,7 @@ func TestOnlySignedImagesAreFetched(t *testing.T) {
 
 	spare := good[0]
 	d.Keys = []ed25519.PublicKey{spare, sign(t, dir, ref)} // any of the keys will do
-	if err := d.Pull(ctx, ref); err != nil {
+	if err := d.Pull(ctx, ref, ""); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(read("args"), "--quiet\n"+ref) {

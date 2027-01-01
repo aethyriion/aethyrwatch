@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -38,7 +39,10 @@ type Needs struct {
 	Build      int    `json:"build"`
 }
 
-var packName = regexp.MustCompile(`^[0-9a-f]{64}$`)
+var (
+	packName    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	versionName = regexp.MustCompile(`^v\d{1,6}\.\d{1,6}\.\d{1,6}$`) // as scripts/import-openwatch takes it
+)
 
 // parseRelease reads the label. An image that does not say all of what it needs is refused: a server with the wrong pack
 // does not start, and by then the players are gone.
@@ -113,23 +117,57 @@ func checkPack(dir string, n Needs) error {
 	return nil
 }
 
-// ready makes sure that ref can start here: the image is on this machine, which means that its signature was good, and so is a data pack that fits it. It gives the pack.
-func (d *Docker) ready(ctx context.Context, ref string) (string, error) {
+// label reads what the image says of itself. An image that is not on this machine is fetched, when its signature is good. The
+// signature names the digest, and docker checks what it fetches against that: so the label is as good as the signature.
+func (d *Docker) label(ctx context.Context, ref string) (string, error) {
 	inspect := func() (string, error) {
 		out, err := run(ctx, 30*time.Second, nil, "image", "inspect", "--format", `{{index .Config.Labels "`+Label+`"}}`, ref)
 		return strings.TrimSpace(string(out)), err
 	}
-	label, err := inspect()
-	if err != nil { // not here yet
-		if err := d.verify(ctx, ref); err != nil {
-			return "", err
+	if label, err := inspect(); err == nil {
+		return label, nil
+	}
+	if err := d.verify(ctx, ref); err != nil {
+		return "", err
+	}
+	if err := d.fetch(ctx, 10*time.Minute, ref); err != nil {
+		return "", err
+	}
+	return inspect()
+}
+
+// checkVersion refuses an image older than the one in use: our key signed the old versions too, with the holes they have.
+func (d *Docker) checkVersion(ctx context.Context, ref, inUse string) error {
+	var versions [2][]int
+	for i, image := range []string{ref, inUse} {
+		label, err := d.label(ctx, image)
+		if err != nil {
+			return fmt.Errorf("the version of %s: %w", image, err)
 		}
-		if err := d.fetch(ctx, 10*time.Minute, ref); err != nil {
-			return "", err
+		var r Release
+		if json.Unmarshal([]byte(label), &r) != nil || !versionName.MatchString(r.Version) {
+			return fmt.Errorf("%s does not say its version, so it could be older than the server's: it is not used", image)
 		}
-		if label, err = inspect(); err != nil {
-			return "", err
+		for part := range strings.SplitSeq(r.Version[1:], ".") {
+			n, err := strconv.Atoi(part)
+			if err != nil {
+				return err
+			}
+			versions[i] = append(versions[i], n)
 		}
+	}
+	if slices.Compare(versions[0], versions[1]) < 0 {
+		return errors.New("it is an older version than the server's, which the agent refuses")
+	}
+	return nil
+}
+
+// ready makes sure that ref can start here: the image is on this machine, which means that its signature was good, and so is a
+// data pack that fits it. It gives the pack.
+func (d *Docker) ready(ctx context.Context, ref string) (string, error) {
+	label, err := d.label(ctx, ref)
+	if err != nil {
+		return "", err
 	}
 	r, err := parseRelease(label)
 	if err != nil {

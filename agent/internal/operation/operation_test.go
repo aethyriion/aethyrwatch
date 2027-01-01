@@ -49,6 +49,8 @@ type world struct {
 	hung   chan struct{} // closed when that happens
 	failAt string        // the step that fails
 
+	notBelow string // the image that the last pull had to be no older than
+
 	noContainer bool // a new machine: there is no container until the first start
 }
 
@@ -159,7 +161,12 @@ func (w *world) Configured() (string, error) {
 	defer w.mu.Unlock()
 	return w.image, nil
 }
-func (w *world) Pull(context.Context, string) error { return w.at("pull") }
+func (w *world) Pull(_ context.Context, ref, notBelow string) error {
+	w.mu.Lock()
+	w.notBelow = notBelow
+	w.mu.Unlock()
+	return w.at("pull")
+}
 func (w *world) Up(_ context.Context, ref string) error {
 	w.mu.Lock()
 	if w.state == "half" {
@@ -612,7 +619,7 @@ func TestAFailedRollbackEnds(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.expect(m, oldRef, "v1", 150, false)
-	if m.CopyNeeded() {
+	if m.Broken() {
 		t.Error("still broken after a healthy rollback")
 	}
 }
@@ -628,6 +635,32 @@ func TestAFixedVersionCuresAFailedRollback(t *testing.T) {
 	want := []string{"pull", "stop", "restore", "up repo@sha256:fixed"} // no backup of damaged files, and no new copy over the good one
 	if !slices.Equal(w.calls[before:], want) || w.snapshot != "" {
 		t.Errorf("the steps were %v, want %v; copy %q", w.calls[before:], want, w.snapshot)
+	}
+	if w.notBelow != oldRef {
+		t.Errorf("the fixed version could be older than %q", w.notBelow)
+	}
+}
+
+// The status names the version that the copy is from, and that one may be installed although it is older.
+func TestBackToThePreviousVersion(t *testing.T) {
+	w, dir, m := failedRollback(t)
+	if _, err := m.Start(t.Context(), Update, "fixed", "s", false); err != nil { // one more that fails
+		t.Fatal(err)
+	}
+	w.broken(m)
+	w.fix()
+	m = agent(t, w, dir)
+	_, last := m.Status()
+	if last.OldImage != oldRef {
+		t.Fatalf("the previous version is %q", last.OldImage)
+	}
+	w.notBelow = "x"
+	if _, err := m.Start(t.Context(), Update, "old", "s", false); err != nil {
+		t.Fatal(err)
+	}
+	w.expect(m, oldRef, "v1", 150, true)
+	if w.notBelow != "" {
+		t.Errorf("the previous version had to be no older than %q", w.notBelow)
 	}
 }
 
@@ -674,22 +707,36 @@ func TestCrashAtTheEndOfAFailedRollback(t *testing.T) {
 
 // A person repaired the files and started the server: from then on it is an ordinary server with its own state.
 func TestARepairByHandCounts(t *testing.T) {
-	w, _, m := failedRollback(t)
+	w, dir, m := failedRollback(t)
 	w.fix()
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	go m.KeepLimit(ctx)
 	w.mu.Lock()
-	w.image, w.state, w.limit = oldRef, "repaired", blockLimit
+	w.image, w.state, w.limit, w.bad[oldRef] = oldRef, "repaired", blockLimit, "loop"
 	w.start()
 	w.mu.Unlock()
-	if m.Broken(t.Context()) {
-		t.Error("still broken")
+	// It answers, but starts over and over: that is no repair, whatever happens to the agent.
+	time.Sleep(20 * quick.Steady)
+	if !m.Broken() || w.snapshot != "v1" || len(w.limits) != 1 {
+		t.Errorf("a server that crashes counts as repaired: copy %q, limits %v", w.snapshot, w.limits)
 	}
+	if !agent(t, w, dir).Broken() {
+		t.Error("the agent's next start forgot that the rollback failed")
+	}
+	if _, err := m.Start(t.Context(), Restart, "", "s", true); err == nil {
+		t.Error("a restart was taken, and its end would delete the copy")
+	}
+	w.mu.Lock()
+	delete(w.bad, oldRef)
+	w.mu.Unlock()
 	for limit := 0; limit != 150; time.Sleep(time.Millisecond) {
 		w.mu.Lock()
 		limit = w.limit
 		w.mu.Unlock()
+	}
+	if m.Broken() || agent(t, w, dir).Broken() {
+		t.Error("still broken after the full check")
 	}
 	w.failAt = "up " + newRef
 	if _, err := m.Start(t.Context(), Update, "new", "s", false); err != nil {
