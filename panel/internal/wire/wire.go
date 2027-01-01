@@ -52,28 +52,40 @@ type Frame struct {
 // than that once they are read.
 type Few[T any] []T
 
-func (f *Few[T]) UnmarshalJSON(raw []byte) error {
-	*f = nil
+func (f *Few[T]) UnmarshalJSON(raw []byte) (err error) {
+	*f, err = list[T](raw, MaxItems)
+	return err
+}
+
+// Handful is a list that has a few dozen items at most, for lists inside the items of another one.
+type Handful[T any] []T
+
+func (f *Handful[T]) UnmarshalJSON(raw []byte) (err error) {
+	*f, err = list[T](raw, 64)
+	return err
+}
+
+// list reads a list and gives up at the first item too many.
+func list[T any](raw []byte, most int) ([]T, error) {
 	if string(raw) == "null" {
-		return nil
+		return nil, nil
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if t, err := d.Token(); err != nil || t != json.Delim('[') {
-		return errors.New("that is no list")
+		return nil, errors.New("that is no list")
 	}
-	list := Few[T]{}
+	out := []T{}
 	for d.More() {
-		if len(list) == MaxItems {
-			return errors.New("the list is too long")
+		if len(out) == most {
+			return nil, errors.New("the list is too long")
 		}
 		var v T
 		if err := d.Decode(&v); err != nil {
-			return err
+			return nil, err
 		}
-		list = append(list, v)
+		out = append(out, v)
 	}
-	*f = list
-	return nil
+	return out, nil
 }
 
 // Clip shortens a text to a number of characters, and takes out what Postgres does not store.

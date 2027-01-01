@@ -33,6 +33,7 @@ spec:
             - { name: CLIENT_IP_HEADER, value: Cf-Connecting-Ip } # only cloudflared can reach the port, and Cloudflare sets it
             - { name: BACKUP_ENDPOINT, value: "https://${R2_HOST}" }
             - { name: BACKUP_BUCKET, value: aethyrwatch-backups }
+            - { name: GOMEMLIMIT, value: 100MiB } # Go cleans up harder before the limit below stops the pod
           envFrom:
             - secretRef: { name: panel-env }
             - secretRef: { name: registry, optional: true } # while the images are private: to look for new versions
