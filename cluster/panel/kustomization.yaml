@@ -4,5 +4,4 @@ namespace: panel
 components: [../components/default-deny]
 resources:
   - networkpolicy.yaml
-  # Take the # away when the first panel image is published and pinned in panel.yaml. Flux cannot start an image that is not there.
-  # - panel.yaml
+  - panel.yaml
