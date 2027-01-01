@@ -3,10 +3,16 @@
 //
 //   ./dev.sh                                         in one terminal
 //   node ui/tests/screens.mjs /tmp/panel-screens     in another; CHROMIUM names the browser
+//
+// PART runs one of its parts alone: people, game, update, lost or states. Each works on a fresh panel, so ../screens.sh runs all
+// of them at once, each with a panel of its own (DEV_SHIFT).
 import { mkdirSync } from 'node:fs';
 import { chromium } from 'playwright-core';
 
-const panel = 'http://127.0.0.1:8080';
+const shift = Number(process.env.DEV_SHIFT ?? 0);
+const panel = `http://127.0.0.1:${8080 + shift}`;
+const stage = `http://127.0.0.1:${8081 + shift}`;
+const part = (name) => !process.env.PART || process.env.PART === name;
 const out = process.argv[2] ?? '/tmp/panel-screens';
 mkdirSync(out, { recursive: true });
 const problems = [];
@@ -14,7 +20,7 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM ?? 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 
 async function scene(name) {
-	const res = await fetch(`http://127.0.0.1:8081/scene/${name}`, { method: 'POST' });
+	const res = await fetch(`${stage}/scene/${name}`, { method: 'POST' });
 	if (!res.ok) throw new Error(`scene ${name}: ${await res.text()}`);
 	await wait(2500);
 }
@@ -23,7 +29,7 @@ async function signIn(who, width, height) {
 	const context = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce', permissions: ['clipboard-write'] });
 	const page = await context.newPage();
 	const where = `${who} ${width}`;
-	page.on('console', (m) => m.type() === 'error' && !/WebSocket connection|401|409|400/.test(m.text()) && !m.location().url.includes(':8081') && problems.push(`${where}: ${m.text()}`));
+	page.on('console', (m) => m.type() === 'error' && !/WebSocket connection|401|409|400/.test(m.text()) && !m.location().url.startsWith(stage) && problems.push(`${where}: ${m.text()}`));
 	page.on('pageerror', (e) => problems.push(`${where}: ${e}`));
 	await page.goto(panel);
 	await page.getByRole('link', { name: who }).click();
@@ -102,438 +108,494 @@ const mod = await signIn('ivo', 1440, 900);
 const modHand = await signIn('ivo', 390, 844);
 
 try {
-	// The guest is in neither group.
-	const guest = await (await browser.newContext()).newPage();
-	await guest.goto(panel);
-	await guest.getByRole('link', { name: 'guest' }).click();
-	await expect(guest, 'This account cannot use the panel');
-	await guest.screenshot({ path: `${out}/refused.png` });
+	if (part('people')) {
+		// The guest is in neither group.
+		const guest = await (await browser.newContext()).newPage();
+		await guest.goto(panel);
+		await guest.getByRole('link', { name: 'guest' }).click();
+		await expect(guest, 'This account cannot use the panel');
+		await guest.screenshot({ path: `${out}/refused.png` });
 
-	// Everything that only looks.
-	await wait(2500);
-	await shot(desk, 'd01-servers');
-	await shot(hand, 'p01-servers', true);
-	for (const [path, name] of [['/servers/chicago', '03-detail'], ['/players', '05-players'], ['/matches', '07-matches'], ['/accounts', '09-accounts'], ['/game', '13-game'], ['/settings', '10-settings'], ['/audit', '11-audit']]) {
-		await go(desk, path);
-		await shot(desk, `d${name}`, true);
-		await go(hand, path);
-		await shot(hand, `p${name}`, true);
-	}
-	await go(hand, '/more');
-	await shot(hand, 'p12-more');
-
-	// The moderator, who has none of the admins' pages.
-	await shot(mod, 'd14-moderator');
-	await shot(modHand, 'p14-moderator', true);
-	for (const path of ['/game', '/settings', '/audit']) {
-		await go(mod, path);
-		await expect(mod, 'Only an admin can see');
-	}
-	await go(mod, '/servers/chicago');
-	await shot(mod, 'd14-moderator-detail');
-
-	// Kick with the keyboard alone: the focus stays in the dialog and comes back.
-	await go(mod, '/players');
-	await button(mod, 'Kick kesk#1100').focus();
-	await mod.keyboard.press('Enter');
-	await expect(mod, 'They are signed out now and leave Match');
-	await shot(mod, 'd06-kick');
-	await mod.keyboard.press('Escape');
-	if (!(await button(mod, 'Kick kesk#1100').evaluate((e) => e === document.activeElement))) problems.push('the focus did not come back after a dialog');
-	await button(mod, 'Kick kesk#1100').click();
-	await button(mod, 'Kick kesk').click();
-	await expect(mod, 'kesk was kicked');
-	await shot(mod, 'd06-kicked');
-
-	await button(mod, 'Silence orrin#1137').click();
-	await button(mod, 'Other').click();
-	await mod.getByLabel('Time').fill('soon');
-	await button(mod, 'Silence orrin').click();
-	await expect(mod, 'The time must look like');
-	await shot(mod, 'd06-silence-error');
-	await button(mod, '7 days').click();
-	await button(mod, 'Silence orrin').click();
-	await expect(mod, 'orrin is silenced');
-
-	await go(desk, '/players');
-	await button(desk, 'Ban orrin#1137').click();
-	await desk.getByLabel('Reason').fill('Aim assistance, three reports');
-	await shot(desk, 'd06-ban');
-	await button(desk, 'Ban orrin').click();
-	await expect(desk, 'orrin is banned');
-	await go(hand, '/players');
-	await hand.getByRole('button', { name: /^Actions for tamsin/ }).click();
-	await shot(hand, 'p05b-actions');
-	await button(hand, 'Suspend').click();
-	await shot(hand, 'p06-suspend');
-	await button(hand, 'Cancel').click();
-
-	// End a match.
-	await go(desk, '/matches');
-	await button(desk, 'End match Match 3').click();
-	await shot(desk, 'd08-end');
-	await button(desk, 'End Match 3').click();
-	await expect(desk, 'Match 3 was ended');
-	await go(hand, '/matches');
-	await button(hand, 'End Match 1').click();
-	await shot(hand, 'p08-end');
-	await button(hand, 'Cancel').click();
-
-	// Accounts.
-	await go(desk, '/accounts');
-	await button(desk, 'Suspended 2', false).click();
-	await button(desk, 'Manage dorn').click();
-	await shot(desk, 'd09-drawer');
-	await button(desk, 'Lift suspension').click();
-	await button(desk, 'Lift suspension').last().click();
-	await expect(desk, 'The suspension is lifted');
-	await desk.keyboard.press('Escape');
-	await button(desk, 'Create account').click();
-	await desk.getByLabel('Name').fill('newplayer');
-	await desk.getByLabel('Password').fill('correct horse battery');
-	await shot(desk, 'd09-create');
-	await button(desk, 'Create account').last().click();
-	await expect(desk, 'newplayer is created');
-	// Two accounts whose names differ only in capitals.
-	await desk.getByRole('button', { name: /^All/ }).click();
-	await desk.getByLabel('Find an account').fill('WREN');
-	await expect(desk, 'Same player as wren');
-	await expect(desk, 'Same player as Wren');
-	await shot(desk, 'd09-alike');
-	await button(desk, 'Manage Wren').click();
-	await shot(desk, 'd09-alike-drawer');
-	await button(desk, 'Delete account').click();
-	await expect(desk, 'Only the sign-in Wren, with exactly these capitals, is deleted');
-	await shot(desk, 'd09-alike-delete');
-	await button(desk, 'Delete Wren').click();
-	await expect(desk, 'Wren is deleted');
-	await button(desk, 'Manage wren').click();
-	await button(desk, 'Delete account').click();
-	await expect(desk, 'This cannot be undone, except by restoring a backup');
-	await shot(desk, 'd09-delete');
-	await desk.keyboard.press('Escape');
-	await desk.keyboard.press('Escape');
-	await go(hand, '/accounts');
-	await button(hand, 'Manage bracken').click();
-	await shot(hand, 'p09-drawer');
-	await hand.keyboard.press('Escape');
-
-	// A profile.
-	await go(desk, '/accounts');
-	await button(desk, 'Manage dorn').click();
-	await button(desk, 'Edit').click();
-	await desk.getByLabel('Level', { exact: true }).waitFor();
-	await shot(desk, 'd09-profile');
-	await desk.getByLabel('Level', { exact: true }).fill('50');
-	await button(desk, 'Save level').click();
-	await expect(desk, 'dorn has a new level');
-	await desk.getByLabel('Open queue SR').fill('3100');
-	await button(desk, 'Save ranks').click();
-	await expect(desk, 'dorn has a new rank');
-	await desk.getByLabel('How many').fill('5');
-	await button(desk, 'Give boxes').click();
-	await expect(desk, 'dorn has 5 loot boxes more');
-	await expect(desk, 'They have 8 standard');
-	await desk.getByLabel('Hero', { exact: true }).selectOption('Training Bot (A02)');
-	await expect(desk, 'This is for every item of Training Bot (A02)');
-	await desk.getByLabel('Hero', { exact: true }).selectOption('');
-	await button(desk, 'Take away').click();
-	await expect(desk, 'Take every item from dorn?');
-	await shot(desk, 'd09-profile-take');
-	await button(desk, 'Take away').last().click();
-	await expect(desk, 'dorn has 40 items fewer');
-	await button(desk, 'Suspend from competitive').click();
-	await shot(desk, 'd09-profile-suspend');
-	await button(desk, 'Until the season ends').click();
-	await button(desk, 'Suspend for the season').click();
-	await expect(desk, 'dorn is suspended from competitive play');
-	if ((await desk.getByLabel('Level', { exact: true }).inputValue()) !== '50') problems.push('the new level is not shown');
-	if ((await desk.getByLabel('Open queue SR').inputValue()) !== '3100') problems.push('the new rank is not shown');
-	await desk.keyboard.press('Escape');
-	await desk.keyboard.press('Escape');
-	await go(hand, '/accounts');
-	await button(hand, 'Manage bracken').click();
-	await button(hand, 'Edit').click();
-	await hand.getByLabel('Level', { exact: true }).waitFor();
-	await shot(hand, 'p09-profile');
-	await hand.keyboard.press('Escape');
-	await hand.keyboard.press('Escape');
-
-	// The game's rules: two players are enough, one queue has its own number, and one map is played everywhere.
-	await go(desk, '/game');
-	await button(desk, '2').click();
-	await expect(desk, 'all players together, not per team');
-	await shot(desk, 'd13-two');
-	await button(desk, 'Save').last().click();
-	await expect(desk, 'Matches start with 2 players');
-	await expect(desk, '2 players, as the server');
-	await expect(desk, 'This season');
-	await desk.getByLabel('Find a queue').fill('brawl');
-	await expect(desk, 'During Event A');
-	await desk.getByLabel('Find a queue').fill('');
-	await button(desk, 'Change Duel').click();
-	await expect(desk, 'Full teams are 2');
-	await button(desk, 'Map A').click();
-	await wait(800);
-	if ((await button(desk, 'Map A').getAttribute('aria-pressed')) !== 'false') problems.push('a map was not switched off');
-	await shot(desk, 'd13-queue');
-	await desk.getByLabel('Players who start a match').last().fill('1');
-	await button(desk, 'Save').last().click();
-	await wait(800);
-	await button(desk, 'Close').click();
-	await expect(desk, 'Duel has its own number');
-	await button(desk, 'Reset maps of Duel').click();
-	await button(desk, 'Reset the maps').click();
-	await expect(desk, 'The maps are reset');
-	await desk.getByLabel('Map', { exact: true }).selectOption({ label: 'Map H' });
-	await button(desk, 'Force this map').click();
-	await button(desk, 'Force this map').last().click();
-	await expect(desk, 'Every queue plays Map H');
-	await shot(desk, 'd13-changed', true);
-	await go(hand, '/game');
-	await button(hand, 'Change Casual').click();
-	await expect(hand, 'Mode 2');
-	await shot(hand, 'p13-queue');
-	await button(hand, 'Close').click();
-	await shot(hand, 'p13-changed', true);
-	await go(desk, '/game/arcade');
-	await desk.getByLabel('Group for slot 3').selectOption({ label: 'Duel' });
-	await button(desk, 'Put it into slot 3').click();
-	await button(desk, 'Put it there').click();
-	await expect(desk, 'The Arcade is changed');
-	await expect(desk, '3. Duel');
-	await shot(desk, 'd13-arcade', true);
-	await go(hand, '/game/arcade');
-	await shot(hand, 'p13-arcade', true);
-	await go(desk, '/game/season');
-	await button(desk, '30').click();
-	await shot(desk, 'd13-season');
-	await button(desk, 'Play season 30').click();
-	await expect(desk, 'Season 30 runs');
-	await go(hand, '/game/season');
-	await shot(hand, 'p13-season');
-	await go(desk, '/game/rewards');
-	await button(desk, '2 ×').click();
-	await expect(desk, 'XP is 2 times the usual');
-	await desk.getByLabel('Code', { exact: true }).fill('welcome');
-	await desk.getByLabel('Credits').fill('300');
-	await desk.getByRole('spinbutton', { name: 'Loot boxes' }).fill('2');
-	await button(desk, 'Make the code').click();
-	await expect(desk, 'WELCOME is ready');
-	await button(desk, 'End OLD-CODE').click();
-	await button(desk, 'End it').click();
-	await expect(desk, 'OLD-CODE has ended');
-	await shot(desk, 'd13-rewards', true);
-	await go(hand, '/game/rewards');
-	await shot(hand, 'p13-rewards', true);
-	await go(desk, '/game/changes');
-	await expect(desk, 'Arcade slot 3');
-	await shot(desk, 'd13-changes', true);
-	await go(hand, '/game/changes');
-	await shot(hand, 'p13-changes', true);
-
-	// Settings.
-	await go(desk, '/settings');
-	let reads = 0;
-	desk.on('request', (r) => r.url().endsWith('/settings') && r.resourceType() === 'fetch' && reads++);
-	await button(desk, 'Reveal').click();
-	await wait(500);
-	await fetch('http://127.0.0.1:8081/scene/launcher', { method: 'POST' }); // something else changes: the code stays
-	await button(mod, 'Kick tamsin#1174').click();
-	await button(mod, 'Kick tamsin').click();
-	await wait(3000);
-	if ((await desk.getByLabel('Invite code').inputValue()) !== 'magenta-otter-42') problems.push('the invite code was not shown');
-	if (reads > 2) problems.push(`the settings were read ${reads} times in a few seconds`);
-	await shot(desk, 'd10-revealed');
-	await desk.getByLabel('Sign-in limit').fill('20');
-	await button(desk, 'Save limit').click();
-	await expect(desk, 'nobody new gets in until fewer than 20 are left');
-	await shot(desk, 'd10-limit');
-	await button(desk, 'Cancel').click();
-	await button(desk, 'Event A').click();
-	await button(desk, 'Turn on').click();
-	await expect(desk, 'Event A is on');
-	await desk.getByRole('textbox', { name: 'Announcement' }).fill('Ranked is back on. Tell us in Discord if something feels off.');
-	await button(desk, 'Send to', false).click();
-	await button(desk, 'Send').click();
-	await expect(desk, 'The announcement is sent');
-	await desk.getByRole('button', { name: /not sent/ }).click();
-	await shot(desk, 'd10-words');
-	await button(desk, 'Cancel').click();
-	await button(desk, 'Add a server').click();
-	await desk.getByLabel('Name in OTF').fill('tokyo');
-	await desk.getByLabel('Name that people see').fill('Tokyo');
-	await button(desk, 'Make token').click();
-	await expect(desk, 'It is shown this once');
-	await button(desk, 'I have it').click();
-	await expect(desk, 'tokyo, never connected');
-
-	// The audit log has all of it, and is whole.
-	await go(desk, '/audit');
-	await expect(desk, 'Showed the invite code');
-	await button(desk, 'Check for tampering').click();
-	await expect(desk, 'Nothing was changed');
-	await shot(desk, 'd11-checked');
-	if ((await desk.content()).includes('magenta-otter')) problems.push('the invite code is in the audit log');
-
-	// The update's summary, in its three forms.
-	await go(desk, '/servers/chicago');
-	await go(hand, '/servers/chicago');
-	for (const [name, file] of [['launcher', '15b-launcher'], ['blocked', '15c-blocked'], ['fresh', '15-summary']]) {
-		await scene(name);
-		await desk.request.post(`${panel}/api/images/look`, { headers: { Origin: panel, 'X-CSRF-Token': (await (await desk.request.get(`${panel}/api/me`)).json()).csrf }, data: {} });
-		await wait(1500);
-		await button(desk, 'Update').click();
-		await shot(desk, `d${file}`);
-		await button(hand, 'Update to', false).click();
-		await shot(hand, `p${file}`);
-		if (name === 'launcher') {
-			if (await button(desk, 'Continue').isEnabled()) problems.push('an update that needs a new launcher can go on without the tick');
-			await desk.getByRole('checkbox').check();
-			if (!(await button(desk, 'Continue').isEnabled())) problems.push('the tick does not allow the update');
-			await shot(desk, `d${file}-ticked`);
+		// Everything that only looks.
+		await wait(2500);
+		await shot(desk, 'd01-servers');
+		await shot(hand, 'p01-servers', true);
+		for (const [path, name] of [['/servers/chicago', '03-detail'], ['/players', '05-players'], ['/matches', '07-matches'], ['/accounts', '09-accounts'], ['/game', '13-game'], ['/settings', '10-settings'], ['/audit', '11-audit']]) {
+			await go(desk, path);
+			await shot(desk, `d${name}`, true);
+			await go(hand, path);
+			await shot(hand, `p${name}`, true);
 		}
+		await go(hand, '/more');
+		await shot(hand, 'p12-more');
+
+		// The moderator, who has none of the admins' pages.
+		await shot(mod, 'd14-moderator');
+		await shot(modHand, 'p14-moderator', true);
+		for (const path of ['/game', '/settings', '/audit']) {
+			await go(mod, path);
+			await expect(mod, 'Only an admin can see');
+		}
+		await go(mod, '/servers/chicago');
+		await shot(mod, 'd14-moderator-detail');
+
+		// Kick with the keyboard alone: the focus stays in the dialog and comes back.
+		await go(mod, '/players');
+		await button(mod, 'Kick kesk#1100').focus();
+		await mod.keyboard.press('Enter');
+		await expect(mod, 'They are signed out now and leave Match');
+		await shot(mod, 'd06-kick');
+		await mod.keyboard.press('Escape');
+		if (!(await button(mod, 'Kick kesk#1100').evaluate((e) => e === document.activeElement))) problems.push('the focus did not come back after a dialog');
+		await button(mod, 'Kick kesk#1100').click();
+		await button(mod, 'Kick kesk').click();
+		await expect(mod, 'kesk was kicked');
+		await shot(mod, 'd06-kicked');
+
+		await button(mod, 'Silence orrin#1137').click();
+		await button(mod, 'Other').click();
+		await mod.getByLabel('Time').fill('soon');
+		await button(mod, 'Silence orrin').click();
+		await expect(mod, 'The time must look like');
+		await shot(mod, 'd06-silence-error');
+		await button(mod, '7 days').click();
+		await button(mod, 'Silence orrin').click();
+		await expect(mod, 'orrin is silenced');
+
+		await go(desk, '/players');
+		await button(desk, 'Ban orrin#1137').click();
+		await desk.getByLabel('Reason').fill('Aim assistance, three reports');
+		await shot(desk, 'd06-ban');
+		await button(desk, 'Ban orrin').click();
+		await expect(desk, 'orrin is banned');
+		await go(hand, '/players');
+		await hand.getByRole('button', { name: /^Actions for tamsin/ }).click();
+		await shot(hand, 'p05b-actions');
+		await button(hand, 'Suspend').click();
+		await shot(hand, 'p06-suspend');
+		await button(hand, 'Cancel').click();
+
+		// End a match.
+		await go(desk, '/matches');
+		await button(desk, 'End match Match 3').click();
+		await shot(desk, 'd08-end');
+		await button(desk, 'End Match 3').click();
+		await expect(desk, 'Match 3 was ended');
+		await go(hand, '/matches');
+		await button(hand, 'End Match 1').click();
+		await shot(hand, 'p08-end');
+		await button(hand, 'Cancel').click();
+
+		// Accounts.
+		await go(desk, '/accounts');
+		await button(desk, 'Suspended 2', false).click();
+		await button(desk, 'Manage dorn').click();
+		await shot(desk, 'd09-drawer');
+		await button(desk, 'Lift suspension').click();
+		await button(desk, 'Lift suspension').last().click();
+		await expect(desk, 'The suspension is lifted');
 		await desk.keyboard.press('Escape');
+		await button(desk, 'Create account').click();
+		await desk.getByLabel('Name').fill('newplayer');
+		await desk.getByLabel('Password').fill('correct horse battery');
+		await shot(desk, 'd09-create');
+		await button(desk, 'Create account').last().click();
+		await expect(desk, 'newplayer is created');
+		// Two accounts whose names differ only in capitals.
+		await desk.getByRole('button', { name: /^All/ }).click();
+		await desk.getByLabel('Find an account').fill('WREN');
+		await expect(desk, 'Same player as wren');
+		await expect(desk, 'Same player as Wren');
+		await shot(desk, 'd09-alike');
+		await button(desk, 'Manage Wren').click();
+		await shot(desk, 'd09-alike-drawer');
+		await button(desk, 'Delete account').click();
+		await expect(desk, 'Only the sign-in Wren, with exactly these capitals, is deleted');
+		await shot(desk, 'd09-alike-delete');
+		await button(desk, 'Delete Wren').click();
+		await expect(desk, 'Wren is deleted');
+		await button(desk, 'Manage wren').click();
+		await button(desk, 'Delete account').click();
+		await expect(desk, 'This cannot be undone, except by restoring a backup');
+		await shot(desk, 'd09-delete');
+		await desk.keyboard.press('Escape');
+		await desk.keyboard.press('Escape');
+		await go(hand, '/accounts');
+		await button(hand, 'Manage bracken').click();
+		await shot(hand, 'p09-drawer');
+		await button(hand, 'Open').click();
+		await expect(hand, 'Bar one more address');
+		await shot(hand, 'p09-more', true);
+		await hand.keyboard.press('Escape');
+		await hand.keyboard.press('Escape');
+
+		// What else there is for one player.
+		await go(desk, '/accounts');
+		await desk.getByLabel('Find an account').fill('pike');
+		await button(desk, 'Manage pike').click();
+		await button(desk, 'Open').click();
+		await expect(desk, 'gorse, until');
+		await shot(desk, 'd09-more');
+		await desk.getByLabel('Text').fill('Please mind your words');
+		await button(desk, 'Send').click();
+		await expect(desk, 'Sent to pike');
+		await button(desk, 'Send letter').click();
+		await expect(desk, 'pike gets the letter');
+		await button(desk, 'End avoiding gorse').click();
+		await expect(desk, 'pike no longer avoids gorse');
+		await desk.getByLabel('Side they play').selectOption('attack');
+		await button(desk, 'Set side').click();
+		await expect(desk, 'The side is set');
+		await desk.getByLabel('Hero', { exact: true }).selectOption('Hero A');
+		await button(desk, 'No. 2, Rare').click();
+		await expect(desk, 'pike has No. 2');
+		await wait(500);
+		if ((await button(desk, 'No. 2, Rare').getAttribute('aria-pressed')) !== 'true') problems.push('an item that was given is not shown as owned');
+		await shot(desk, 'd09-more-items');
+		await button(desk, 'Try out a ban').click();
+		await shot(desk, 'd09-test-ban');
+		await button(desk, 'Cancel').click();
+		await button(desk, 'Ban with addresses').click();
+		await expect(desk, 'neither can anybody else');
+		await shot(desk, 'd09-ban-addresses');
+		await button(desk, 'Cancel').click();
+		await go(mod, '/accounts');
+		await button(mod, 'Manage pike').click();
+		await button(mod, 'Open').click();
+		await expect(mod, 'fenwick, until');
+		if (await mod.getByText('Single items').count()) problems.push('a moderator sees what only an admin can do');
+		await shot(mod, 'd14-moderator-more');
+		await go(mod, '/players');
+		await mod.getByRole('button', { name: /^Likely cheaters/ }).click();
+		await expect(mod, 'no mouse makes');
+		await shot(mod, 'd05-suspects', true);
+
+		// A profile.
+		await go(desk, '/accounts');
+		await button(desk, 'Manage dorn').click();
+		await button(desk, 'Edit').click();
+		await desk.getByLabel('Level', { exact: true }).waitFor();
+		await shot(desk, 'd09-profile');
+		await desk.getByLabel('Level', { exact: true }).fill('50');
+		await button(desk, 'Save level').click();
+		await expect(desk, 'dorn has a new level');
+		await desk.getByLabel('Open queue SR').fill('3100');
+		await button(desk, 'Save ranks').click();
+		await expect(desk, 'dorn has a new rank');
+		await desk.getByLabel('How many').fill('5');
+		await button(desk, 'Give boxes').click();
+		await expect(desk, 'dorn has 5 loot boxes more');
+		await expect(desk, 'They have 8 standard');
+		await desk.getByLabel('Hero', { exact: true }).selectOption('Training Bot (A02)');
+		await expect(desk, 'This is for every item of Training Bot (A02)');
+		await desk.getByLabel('Hero', { exact: true }).selectOption('');
+		await button(desk, 'Take away').click();
+		await expect(desk, 'Take every item from dorn?');
+		await shot(desk, 'd09-profile-take');
+		await button(desk, 'Take away').last().click();
+		await expect(desk, 'dorn has 40 items fewer');
+		await button(desk, 'Suspend from competitive').click();
+		await shot(desk, 'd09-profile-suspend');
+		await button(desk, 'Until the season ends').click();
+		await button(desk, 'Suspend for the season').click();
+		await expect(desk, 'dorn is suspended from competitive play');
+		if ((await desk.getByLabel('Level', { exact: true }).inputValue()) !== '50') problems.push('the new level is not shown');
+		if ((await desk.getByLabel('Open queue SR').inputValue()) !== '3100') problems.push('the new rank is not shown');
+		await desk.keyboard.press('Escape');
+		await desk.keyboard.press('Escape');
+		await go(hand, '/accounts');
+		await button(hand, 'Manage bracken').click();
+		await button(hand, 'Edit').click();
+		await hand.getByLabel('Level', { exact: true }).waitFor();
+		await shot(hand, 'p09-profile');
+		await hand.keyboard.press('Escape');
 		await hand.keyboard.press('Escape');
 	}
 
-	// Restart: the dialog, and its second way.
-	await button(desk, 'Restart').click();
-	await shot(desk, 'd16-restart');
-	await button(desk, 'Restart now…').click();
-	await shot(desk, 'd16-restart-now');
-	await button(desk, 'Cancel').click();
-	await button(desk, 'Back up').click();
-	await expect(desk, 'Backup stored');
+	if (part('game')) {
+		// The game's rules: two players are enough, one queue has its own number, and one map is played everywhere.
+		await go(desk, '/game');
+		await button(desk, '2').click();
+		await expect(desk, 'all players together, not per team');
+		await shot(desk, 'd13-two');
+		await button(desk, 'Save').last().click();
+		await expect(desk, 'Matches start with 2 players');
+		await expect(desk, '2 players, as the server');
+		await expect(desk, 'This season');
+		await desk.getByLabel('Find a queue').fill('brawl');
+		await expect(desk, 'During Event A');
+		await desk.getByLabel('Find a queue').fill('');
+		await button(desk, 'Change Duel').click();
+		await expect(desk, 'Full teams are 2');
+		await button(desk, 'Map A').click();
+		await wait(800);
+		if ((await button(desk, 'Map A').getAttribute('aria-pressed')) !== 'false') problems.push('a map was not switched off');
+		await shot(desk, 'd13-queue');
+		await desk.getByLabel('Players who start a match').last().fill('1');
+		await button(desk, 'Save').last().click();
+		await wait(800);
+		await button(desk, 'Close').click();
+		await expect(desk, 'Duel has its own number');
+		await button(desk, 'Reset maps of Duel').click();
+		await button(desk, 'Reset the maps').click();
+		await expect(desk, 'The maps are reset');
+		await desk.getByLabel('Map', { exact: true }).selectOption({ label: 'Map H' });
+		await button(desk, 'Force this map').click();
+		await button(desk, 'Force this map').last().click();
+		await expect(desk, 'Every queue plays Map H');
+		await shot(desk, 'd13-changed', true);
+		await go(hand, '/game');
+		await button(hand, 'Change Casual').click();
+		await expect(hand, 'Mode 2');
+		await shot(hand, 'p13-queue');
+		await button(hand, 'Close').click();
+		await shot(hand, 'p13-changed', true);
+		await go(desk, '/game/arcade');
+		await desk.getByLabel('Group for slot 3').selectOption({ label: 'Duel' });
+		await button(desk, 'Put it into slot 3').click();
+		await button(desk, 'Put it there').click();
+		await expect(desk, 'The Arcade is changed');
+		await expect(desk, '3. Duel');
+		await shot(desk, 'd13-arcade', true);
+		await go(hand, '/game/arcade');
+		await shot(hand, 'p13-arcade', true);
+		await go(desk, '/game/season');
+		await button(desk, '30').click();
+		await shot(desk, 'd13-season');
+		await button(desk, 'Play season 30').click();
+		await expect(desk, 'Season 30 runs');
+		await go(hand, '/game/season');
+		await shot(hand, 'p13-season');
+		await go(desk, '/game/rewards');
+		await button(desk, '2 ×').click();
+		await expect(desk, 'XP is 2 times the usual');
+		await desk.getByLabel('Code', { exact: true }).fill('welcome');
+		await desk.getByLabel('Credits').fill('300');
+		await desk.getByRole('spinbutton', { name: 'Loot boxes' }).fill('2');
+		await button(desk, 'Make the code').click();
+		await expect(desk, 'WELCOME is ready');
+		await button(desk, 'End OLD-CODE').click();
+		await button(desk, 'End it').click();
+		await expect(desk, 'OLD-CODE has ended');
+		await shot(desk, 'd13-rewards', true);
+		await go(hand, '/game/rewards');
+		await shot(hand, 'p13-rewards', true);
+		await go(desk, '/game/changes');
+		await expect(desk, 'Arcade slot 3');
+		await shot(desk, 'd13-changes', true);
+		await go(hand, '/game/changes');
+		await shot(hand, 'p13-changes', true);
 
-	// An update that waits, and is cancelled.
-	await scene('stuck');
-	await button(desk, 'Update').click();
-	await button(desk, 'Continue').click();
-	await shot(desk, 'd12-confirm');
-	await button(desk, 'Update').last().click();
-	await expect(desk, 'An update is running');
-	await go(desk, '/servers/chicago/update');
-	await go(hand, '/servers/chicago/update');
-	await expect(desk, /(\d) of \1 matches left/);
-	await shot(desk, 'd12-update');
-	await shot(hand, 'p12-update', true);
-	await go(mod, '/');
-	await shot(mod, 'd12-moderator');
-	await button(desk, 'Cancel update').click();
-	await button(desk, 'Cancel the update').click();
-	await expect(desk, 'The update was cancelled');
-	await expect(desk, 'Cancelled. The matches go on.');
-	await shot(desk, 'd12-cancelled');
+		// Settings.
+		await go(desk, '/settings');
+		let reads = 0;
+		desk.on('request', (r) => r.url().endsWith('/settings') && r.resourceType() === 'fetch' && reads++);
+		await button(desk, 'Reveal').click();
+		await wait(500);
+		await fetch(`${stage}/scene/launcher`, { method: 'POST' }); // something else changes: the code stays
+		await go(mod, '/players');
+		await button(mod, 'Kick tamsin#1174').click();
+		await button(mod, 'Kick tamsin').click();
+		await wait(3000);
+		if ((await desk.getByLabel('Invite code').inputValue()) !== 'magenta-otter-42') problems.push('the invite code was not shown');
+		if (reads > 2) problems.push(`the settings were read ${reads} times in a few seconds`);
+		await shot(desk, 'd10-revealed');
+		await desk.getByLabel('Sign-in limit').fill('20');
+		await button(desk, 'Save limit').click();
+		await expect(desk, 'nobody new gets in until fewer than 20 are left');
+		await shot(desk, 'd10-limit');
+		await button(desk, 'Cancel').click();
+		await button(desk, 'Event A').click();
+		await button(desk, 'Turn on').click();
+		await expect(desk, 'Event A is on');
+		await desk.getByRole('textbox', { name: 'Announcement' }).fill('Ranked is back on. Tell us in Discord if something feels off.');
+		await button(desk, 'Send to', false).click();
+		await button(desk, 'Send').click();
+		await expect(desk, 'The announcement is sent');
+		await desk.getByRole('button', { name: /not sent/ }).click();
+		await shot(desk, 'd10-words');
+		await button(desk, 'Cancel').click();
+		await button(desk, 'Add a server').click();
+		await desk.getByLabel('Name in OTF').fill('tokyo');
+		await desk.getByLabel('Name that people see').fill('Tokyo');
+		await button(desk, 'Make token').click();
+		await expect(desk, 'It is shown this once');
+		await button(desk, 'I have it').click();
+		await expect(desk, 'tokyo, never connected');
 
-	// One that does not hold, and one that does.
-	await scene('fresh');
-	await scene('unwell');
-	for (const [file, text] of [['13-rolled', 'The update did not hold'], ['13-done', 'The update is finished']]) {
+		// The audit log has all of it, and is whole.
+		await go(desk, '/audit');
+		await expect(desk, 'Showed the invite code');
+		await button(desk, 'Check for tampering').click();
+		await expect(desk, 'Nothing was changed');
+		await shot(desk, 'd11-checked');
+		if ((await desk.content()).includes('magenta-otter')) problems.push('the invite code is in the audit log');
+	}
+
+	if (part('update')) {
+		// The update's summary, in its three forms.
+		await go(desk, '/servers/chicago');
+		await go(hand, '/servers/chicago');
+		for (const [name, file] of [['launcher', '15b-launcher'], ['blocked', '15c-blocked'], ['fresh', '15-summary']]) {
+			await scene(name);
+			await desk.request.post(`${panel}/api/images/look`, { headers: { Origin: panel, 'X-CSRF-Token': (await (await desk.request.get(`${panel}/api/me`)).json()).csrf }, data: {} });
+			await wait(1500);
+			await button(desk, 'Update').click();
+			await shot(desk, `d${file}`);
+			await button(hand, 'Update to', false).click();
+			await shot(hand, `p${file}`);
+			if (name === 'launcher') {
+				if (await button(desk, 'Continue').isEnabled()) problems.push('an update that needs a new launcher can go on without the tick');
+				await desk.getByRole('checkbox').check();
+				if (!(await button(desk, 'Continue').isEnabled())) problems.push('the tick does not allow the update');
+				await shot(desk, `d${file}-ticked`);
+			}
+			await desk.keyboard.press('Escape');
+			await hand.keyboard.press('Escape');
+		}
+
+		// Restart: the dialog, and its second way.
+		await button(desk, 'Restart').click();
+		await shot(desk, 'd16-restart');
+		await button(desk, 'Restart now…').click();
+		await shot(desk, 'd16-restart-now');
+		await button(desk, 'Cancel').click();
+		await button(desk, 'Back up').click();
+		await expect(desk, 'Backup stored');
+
+		// An update that waits, and is cancelled.
+		await scene('stuck');
+		await button(desk, 'Update').click();
+		await button(desk, 'Continue').click();
+		await shot(desk, 'd12-confirm');
+		await button(desk, 'Update').last().click();
+		await expect(desk, 'An update is running');
+		await go(desk, '/servers/chicago/update');
+		await go(hand, '/servers/chicago/update');
+		await expect(desk, /(\d) of \1 matches left/);
+		await shot(desk, 'd12-update');
+		await shot(hand, 'p12-update', true);
+		await go(mod, '/');
+		await shot(mod, 'd12-moderator');
+		await button(desk, 'Cancel update').click();
+		await button(desk, 'Cancel the update').click();
+		await expect(desk, 'The update was cancelled');
+		await expect(desk, 'Cancelled. The matches go on.');
+		await shot(desk, 'd12-cancelled');
+
+		// One that does not hold, and one that does.
+		await scene('fresh');
+		await scene('unwell');
+		for (const [file, text] of [['13-rolled', 'The update did not hold'], ['13-done', 'The update is finished']]) {
+			await go(desk, '/servers/chicago');
+			await button(desk, 'Update').click();
+			await button(desk, 'Continue').click();
+			await button(desk, 'Update').last().click();
+			await expect(desk, 'An update is running');
+			await go(desk, '/servers/chicago/update');
+			await desk.getByText(text).first().waitFor({ timeout: 90_000 });
+			await shot(desk, `d${file}`);
+			if (file === '13-rolled') {
+				await go(hand, '/servers/chicago/update');
+				await shot(hand, 'p13-rolled', true);
+				await button(desk, 'Open the server log').click();
+				await expect(desk, 'the data pack cannot be read');
+				await shot(desk, 'd13-log');
+			}
+		}
+		await go(desk, '/servers/chicago');
+		await shot(desk, 'd03-updated');
+	}
+
+	if (part('lost')) {
+		// An update that fails together with its rollback, and the way back.
+		await scene('fresh');
+		await scene('lost');
 		await go(desk, '/servers/chicago');
 		await button(desk, 'Update').click();
 		await button(desk, 'Continue').click();
 		await button(desk, 'Update').last().click();
-		await expect(desk, 'An update is running');
+		await desk.getByText('The update and the rollback both failed').first().waitFor({ timeout: 90_000 });
+		await expect(desk, 'The newest version, b7d03e1, is one that failed here');
+		await shot(desk, 'd18-lost');
+		await go(hand, '/servers/chicago');
+		await shot(hand, 'p18-lost', true);
 		await go(desk, '/servers/chicago/update');
-		await desk.getByText(text).first().waitFor({ timeout: 90_000 });
-		await shot(desk, `d${file}`);
-		if (file === '13-rolled') {
-			await go(hand, '/servers/chicago/update');
-			await shot(hand, 'p13-rolled', true);
-			await button(desk, 'Open the server log').click();
-			await expect(desk, 'the data pack cannot be read');
-			await shot(desk, 'd13-log');
-		}
+		await expect(desk, 'Could not put a41f2c9 back');
+		await shot(desk, 'd18-lost-steps');
+		await button(desk, 'Go back to the previous version').click();
+		await shot(desk, 'd18-back');
+		await button(desk, 'Go back').click();
+		await desk.getByText('The update is finished').first().waitFor({ timeout: 90_000 });
+		await go(desk, '/servers/chicago');
+		await expect(desk, 'Went back to a41f2c9');
+		await button(desk, 'Update').click();
+		await expect(desk, 'This version failed on Chicago before');
+		await shot(desk, 'd18-again');
+		await button(desk, 'Not now').click();
+		await go(hand, '/settings');
+		await button(hand, 'Hide Chicago on the public page').click();
+		await expect(hand, 'not on the public page');
+		await shot(hand, 'p18-public', true);
+		await go(desk, '/settings');
+		await button(desk, 'Show Chicago on the public page').click();
+		await expect(desk, ', on the public page');
+		await shot(desk, 'd18-public', true);
 	}
-	await go(desk, '/servers/chicago');
-	await shot(desk, 'd03-updated');
 
-	// An update that fails together with its rollback, and the way back.
-	await scene('fresh');
-	await scene('lost');
-	await go(desk, '/servers/chicago');
-	await button(desk, 'Update').click();
-	await button(desk, 'Continue').click();
-	await button(desk, 'Update').last().click();
-	await desk.getByText('The update and the rollback both failed').first().waitFor({ timeout: 90_000 });
-	await expect(desk, 'The newest version, b7d03e1, is one that failed here');
-	await shot(desk, 'd18-lost');
-	await go(hand, '/servers/chicago');
-	await shot(hand, 'p18-lost', true);
-	await go(desk, '/servers/chicago/update');
-	await expect(desk, 'Could not put a41f2c9 back');
-	await shot(desk, 'd18-lost-steps');
-	await button(desk, 'Go back to the previous version').click();
-	await shot(desk, 'd18-back');
-	await button(desk, 'Go back').click();
-	await desk.getByText('The update is finished').first().waitFor({ timeout: 90_000 });
-	await go(desk, '/servers/chicago');
-	await expect(desk, 'Went back to a41f2c9');
-	await button(desk, 'Update').click();
-	await expect(desk, 'This version failed on Chicago before');
-	await shot(desk, 'd18-again');
-	await button(desk, 'Not now').click();
-	await go(hand, '/settings');
-	await button(hand, 'Hide Chicago on the public page').click();
-	await expect(hand, 'not on the public page');
-	await shot(hand, 'p18-public', true);
-	await go(desk, '/settings');
-	await button(desk, 'Show Chicago on the public page').click();
-	await expect(desk, ', on the public page');
-	await shot(desk, 'd18-public', true);
+	if (part('states')) {
+		// The rarer states.
+		await scene('fresh');
+		await scene('no-invite');
+		await go(desk, '/settings');
+		await expect(desk, 'No invite code is set');
+		await shot(desk, 'd17-no-invite', true);
+		await scene('private');
+		await go(desk, '/');
+		await expect(desk, 'The panel cannot look for new versions');
+		await shot(desk, 'd01-private');
+		await scene('old-backup');
+		await go(desk, '/servers/chicago');
+		await expect(desk, 'The last stored backup is 38 hours old');
+		await shot(desk, 'd17-old-backup');
+		await scene('newer');
+		await expect(desk, 'This agent is newer than the panel');
+		await shot(desk, 'd17-newer');
+		await scene('busy');
+		await wait(2000);
+		await shot(desk, 'd03b-200');
+		await scene('offline');
+		await go(hand, '/servers/chicago');
+		await shot(desk, 'd04-offline');
+		await shot(hand, 'p04-offline', true);
+		await go(desk, '/players');
+		await shot(desk, 'd04-players');
 
-	// The rarer states.
-	await scene('fresh');
-	await scene('no-invite');
-	await go(desk, '/settings');
-	await expect(desk, 'No invite code is set');
-	await shot(desk, 'd17-no-invite', true);
-	await scene('private');
-	await go(desk, '/');
-	await expect(desk, 'The panel cannot look for new versions');
-	await shot(desk, 'd01-private');
-	await scene('old-backup');
-	await go(desk, '/servers/chicago');
-	await expect(desk, 'The last stored backup is 38 hours old');
-	await shot(desk, 'd17-old-backup');
-	await scene('newer');
-	await expect(desk, 'This agent is newer than the panel');
-	await shot(desk, 'd17-newer');
-	await scene('busy');
-	await wait(2000);
-	await shot(desk, 'd03b-200');
-	await scene('offline');
-	await go(hand, '/servers/chicago');
-	await shot(desk, 'd04-offline');
-	await shot(hand, 'p04-offline', true);
-	await go(desk, '/players');
-	await shot(desk, 'd04-players');
+		await scene('fresh');
+		await scene('three');
+		await wait(3000);
+		await go(desk, '/');
+		await go(hand, '/');
+		await shot(desk, 'd02-three');
+		await shot(hand, 'p02-three', true);
+		await go(desk, '/players');
+		await shot(desk, 'd02-players');
 
-	await scene('fresh');
-	await scene('three');
-	await wait(3000);
-	await go(desk, '/');
-	await go(hand, '/');
-	await shot(desk, 'd02-three');
-	await shot(hand, 'p02-three', true);
-	await go(desk, '/players');
-	await shot(desk, 'd02-players');
-
-	// Sizes between the two.
-	await go(desk, '/');
-	for (const width of [820, 1000, 1200, 1920]) {
-		await desk.setViewportSize({ width, height: 900 });
-		for (const path of ['/', '/servers/chicago', '/players', '/game', '/game/arcade', '/game/rewards', '/settings']) {
-			await go(desk, path);
-			await shot(desk, `w${width}${path.replace(/\//g, '-')}`);
+		// Sizes between the two.
+		await go(desk, '/');
+		for (const width of [820, 1000, 1200, 1920]) {
+			await desk.setViewportSize({ width, height: 900 });
+			for (const path of ['/', '/servers/chicago', '/players', '/game', '/game/arcade', '/game/rewards', '/settings']) {
+				await go(desk, path);
+				await shot(desk, `w${width}${path.replace(/\//g, '-')}`);
+			}
 		}
+		await desk.setViewportSize({ width: 1440, height: 900 });
+		await button(desk, 'Sign out').click();
+		await expect(desk, 'Signed out');
+		await desk.goto(panel);
+		await expect(desk, 'Development sign-in');
 	}
-	await desk.setViewportSize({ width: 1440, height: 900 });
-	await button(desk, 'Sign out').click();
-	await expect(desk, 'Signed out');
-	await desk.goto(panel);
-	await expect(desk, 'Development sign-in');
 } catch (e) {
 	problems.push(String(e.stack));
 	for (const [n, p] of Object.entries({ desk, hand, mod })) await p.screenshot({ path: `${out}/stopped-${n}.png` });

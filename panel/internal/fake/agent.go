@@ -81,6 +81,8 @@ type account struct {
 	Balance *balance `json:"balance,omitempty"`
 	sr      map[string]int
 	items   int // how many of the 120 it has
+	avoids  []string
+	single  []string // the items that were given one at a time
 }
 
 type balance struct {
@@ -159,7 +161,7 @@ func NewAgent(url, token, server string, total, searching, limit int, sizes ...i
 	}
 	for i := range a.accounts {
 		v := &a.accounts[i]
-		v.Event, v.items = "off", 40
+		v.Event, v.items, v.avoids = "off", 40, []string{"gorse", "fenwick"}
 		v.Balance = &balance{Level: 12 + i*7%180, Credits: 150 * (i % 20), CompPoints: 5 * (i % 9), Boxes: []box{{0, "Standard", 3}}}
 		v.sr = map[string]int{"tank": 1800 + i*13%900, "support": 2100 + i*17%900}
 	}
@@ -479,7 +481,8 @@ func (a *Agent) perform(name string, in map[string]string) (any, error) {
 	case "accounts":
 		return a.accounts, nil
 	case "suspects":
-		return map[string]any{"suspects": []map[string]any{{"name": "pike", "strong": true}}}, nil
+		return map[string]any{"suspects": []map[string]any{{"name": "pike", "strong": true, "signs": []string{"turns in steps that no mouse makes", "hits far above the usual for the hero"}, "matches": 9, "range": 1, "in_lobby": true},
+			{"name": "vael", "strong": false, "signs": []string{"one sign", "another one"}, "matches": 4, "range": 4}}}, nil
 	case "settings":
 		list := []map[string]string{}
 		for k, v := range a.settings {
@@ -591,12 +594,56 @@ func (a *Agent) perform(name string, in map[string]string) (any, error) {
 			}
 		}
 		a.accounts[at].sr = all
+	case "items":
+		at := slices.IndexFunc(a.accounts, func(v account) bool { return v.Name == in["account"] })
+		if at < 0 {
+			return nil, fmt.Errorf("there is no account %s", in["account"])
+		}
+		list := []map[string]any{}
+		for i, rarity := range []string{"Common", "Rare", "Epic", "Legendary"} {
+			id, name := fmt.Sprintf("0x%016X", 0x0250000000000001+i), ""
+			if i == 0 {
+				name = "Item A"
+			}
+			list = append(list, map[string]any{"guid": id, "name": name, "rarity": rarity, "owned": slices.Contains(a.accounts[at].single, id)})
+		}
+		return map[string]any{"groups": []any{map[string]any{"name": "Hero A", "kinds": []any{map[string]any{"kind": "skin", "items": list}}}}}, nil
 	case "account.give", "account.take":
+		if in["items"] != "all" {
+			left := slices.DeleteFunc(slices.Clone(a.accounts[at].single), func(v string) bool { return v == in["items"] })
+			if name == "account.give" {
+				left = append(left, in["items"])
+			}
+			a.accounts[at].single = left
+			return map[string]int{"changed": 1}, nil
+		}
 		was := a.accounts[at].items
 		if a.accounts[at].items = 120; name == "account.take" {
 			a.accounts[at].items = 0
 		}
 		return map[string]int{"changed": max(a.accounts[at].items-was, was-a.accounts[at].items)}, nil
+	case "account.avoids":
+		until := time.Now().Add(5 * 24 * time.Hour).Unix()
+		list := []map[string]any{}
+		for _, n := range a.accounts[at].avoids {
+			list = append(list, map[string]any{"name": n, "until": until})
+		}
+		return map[string]any{"account": in["name"], "avoids": list, "avoided_by": []map[string]any{{"name": "sedge", "until": until}}}, nil
+	case "account.unavoid":
+		n := len(a.accounts[at].avoids)
+		a.accounts[at].avoids = slices.DeleteFunc(slices.Clone(a.accounts[at].avoids), func(v string) bool { return in["player"] == "" || v == in["player"] })
+		return map[string]any{"account": in["name"], "ended": n - len(a.accounts[at].avoids)}, nil
+	case "account.ban-ip":
+		leave(plays)
+		a.accounts[at].Banned, a.accounts[at].Reason = true, in["reason"]
+		return "ended 1 sign-ins, 0 login streams and 0 password sessions; 2 addresses barred", nil
+	case "account.say", "account.notice":
+		if !a.accounts[at].InLobby {
+			return nil, fmt.Errorf("the account %s is not in the lobby", in["name"])
+		}
+	case "account.letter", "account.ban-address", "account.testban", "challenge.set", "event.greet", "team.set", "start":
+	case "challenges":
+		return []map[string]any{{"name": "remix_a", "title": "Challenge A", "event": "Event A"}, {"name": "remix_b", "title": "Challenge B", "event": "Event B"}}, nil
 	case "account.silence", "account.unsilence", "account.rename", "account.border", "account.comp-suspend", "account.comp-unsuspend":
 	default:
 		return nil, fmt.Errorf("the act %q is not on the agent's list", name)

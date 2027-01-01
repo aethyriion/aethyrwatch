@@ -6,6 +6,7 @@
 	import EditProfile from '#lib/EditProfile.svelte';
 	import Head from '#lib/Head.svelte';
 	import Modal from '#lib/Modal.svelte';
+	import PlayerTools from '#lib/PlayerTools.svelte';
 	import { phone } from '#lib/phone.ts';
 	import { alike, byName, has } from '#lib/players.ts';
 	import { ban, create, gameAdmin, lift, password, remove, rename, silence, suspend, unsilence } from '#lib/questions.ts';
@@ -23,6 +24,7 @@
 	let shown = $state(step);
 	let chosen = $state('');
 	let editing = $state(false);
+	let more = $state(false);
 
 	$effect(() => {
 		void app.changes;
@@ -141,6 +143,7 @@
 				{@render item('Rename', 'Changes the name other players see.', 'Rename', () => rename(s, a.name))}
 				{@render item(a.admin ? 'Take game admin rights' : 'Make game admin', a.admin ? 'Takes the admin chat commands inside the game away.' : 'Gives them the admin chat commands inside the game.', 'Set', () => gameAdmin(s, a))}
 			{/if}
+			{@render item('More', app.admin ? 'Messages, letters, single items, challenges, starting a map.' : 'Messages, letters and avoided teammates.', 'Open', () => (more = true))}
 			{@render item('Silence', 'Takes chat and team voice away for a time.', 'Silence', () => silence(s, a.name))}
 			{@render item('Lift a silence', 'The server does not tell the panel who is silenced.', 'Lift', () => unsilence(s, a.name))}
 			{#if !a.banned && !suspended(a)}{@render item('Suspend', 'Keeps them out for a time.', 'Suspend', () => suspend(s, a.name))}{/if}
@@ -156,6 +159,7 @@
 {/snippet}
 {#if account && s}{@render drawer(s, account)}{/if}
 {#if account && s && app.admin && editing}{#key account.name}<EditProfile server={s} account={account.name} close={() => (editing = false)} />{/key}{/if}
+{#if account && s && more}{#key account.name}<PlayerTools server={s} {account} close={() => (more = false)} />{/key}{/if}
 
 <style>
 	.tools {

@@ -135,6 +135,12 @@ var actions = map[string]action{
 		return c, nil
 	}},
 
+	"message":       {wire.Moderator, tell},
+	"letter":        {wire.Moderator, letter},
+	"unavoid":       {wire.Moderator, unavoid},
+	"ban-addresses": {wire.Admin, banAddresses},
+	"ban-address":   {wire.Admin, banAddress},
+
 	"rename": {wire.Admin, func(in *input, _ *hub.View) (*call, error) {
 		if !newName.MatchString(in.To) {
 			return nil, errName
@@ -185,6 +191,17 @@ var actions = map[string]action{
 	"economy":          rules(setEconomy),
 	"reward-create":    rules(createCode),
 	"reward-revoke":    rules(revokeCode),
+
+	"challenge": rules(setChallenge),
+	"greet": rules(func(in *input) (*call, error) {
+		return act("event.greet", map[string]string{"account": in.Name}, "Let the event greet "+in.Name+" again", ""), account(in.Name)
+	}),
+	"item": rules(oneItem),
+	"side": rules(setSide),
+	"test-ban": rules(func(in *input) (*call, error) {
+		return act("account.testban", map[string]string{"name": in.Name}, "Tried a ban out on "+in.Name, ""), account(in.Name)
+	}),
+	"start": rules(startFor),
 
 	"limit": {wire.Admin, func(in *input, v *hub.View) (*call, error) {
 		if in.Limit < 0 || in.Limit > 100000 {
