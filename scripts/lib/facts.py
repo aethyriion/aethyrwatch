@@ -88,7 +88,11 @@ def read(server):
     }
 
     protocol = _text(server / "docs/ADMIN-PROTOCOL.md")
-    declared = set(re.findall(r'\bact\("([a-z.-]+)"', _text(code / "app/actdocs.go") or ""))
+    # Each act's description in the source: from its name to the next one, or to the end of the list.
+    declared = {}
+    for path in _go(code / "app"):
+        for name, about in re.findall(r'^\tact\("([a-z.-]+)"(.*?)(?=^\tact\(|^\}|\Z)', _text(path) or "", re.M | re.S):
+            declared[name] = about
     acts = {}
     for name in acts_used():
         section = re.search(rf"^### `{re.escape(name)}`.*?(?=^##|\Z)", protocol or "", re.M | re.S)
@@ -97,7 +101,8 @@ def read(server):
         elif name not in declared:
             acts[name] = "gone"
         else:
-            acts[name] = hashlib.sha256(section[0].encode()).hexdigest()[:12] if section else None
+            # The server's page leaves some acts out. Their description says at least which arguments they take.
+            acts[name] = hashlib.sha256((section[0] if section else declared[name]).encode()).hexdigest()[:12]
 
     entry = _text(server / "cmd/openwatch/docker_entry.go")
     everything = "\n".join(_text(p) or "" for p in _go(code) + _go(server / "cmd"))
