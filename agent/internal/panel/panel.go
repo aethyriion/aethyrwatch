@@ -34,6 +34,7 @@ const (
 	maxIncoming   = 256 << 10
 	maxOutgoing   = 8 << 20
 	reportEvery   = 10 * time.Second
+	freshBackup   = 15 * time.Minute // how old the backup before a change of every account may be
 	pingEvery     = 25 * time.Second // Cloudflare ends a quiet connection after 100 s
 	writeTimeout  = 30 * time.Second
 	ticketTimeout = time.Minute
@@ -67,6 +68,7 @@ type Agent struct {
 	Accounts   Accounts
 	Operations Operations
 	Backup     func(ctx context.Context) (backup.File, error)
+	Made       func() time.Time // when the newest backup was made; zero: there is none
 	Report     func(ctx context.Context) status.Report
 	Erase      func() // erases what the server leaves of deleted accounts
 	Rank       func(name string) (profile.Rank, error)
@@ -429,6 +431,14 @@ func (a *Agent) act(ctx context.Context, by Actor, raw json.RawMessage) (any, er
 			return nil, errors.New("no account can be deleted until the running operation is over")
 		}
 		defer a.Erase() // also after an error: the act can fail after it set the profile aside
+	}
+	if policy.ForAll(in.Act) {
+		if a.Operations.Busy() { // a rollback would bring the old values back
+			return nil, errors.New("nothing can be set for every account until the running operation is over")
+		}
+		if age := time.Since(a.Made()); age < 0 || age > freshBackup {
+			return nil, errors.New("make a backup first: this overwrites a value of every account, and there is no other way back")
+		}
 	}
 	// The secrets are read before anything that could show them, and before one is replaced, since the log keeps the old one.
 	if _, err := a.learn(ctx); err != nil && !errors.Is(err, openwatch.ErrNoServer) {

@@ -147,6 +147,10 @@ func run(c config, log *slog.Logger) error {
 	agent.Rank = func(name string) (profile.Rank, error) { return profile.ReadRank(conf, name) }
 	agent.Players = (&profile.Reader{Config: conf}).Stats
 	agent.Erase = func() { erase(store, log) }
+	agent.Made = func() time.Time {
+		made, _ := store.Newest()
+		return made.Created
+	}
 
 	// First of all: an earlier run may have left sign-ins blocked.
 	recovered := ops.Recover(ctx)

@@ -19,7 +19,7 @@ flowchart LR
 | Package | What it does |
 |---|---|
 | `internal/panel` | the connection, and the check of each request against the role |
-| `internal/policy` | the list of OpenWatch admin acts that may pass, per role |
+| `internal/policy` | the list of OpenWatch admin acts that may pass, per role, and why the others may not. A test compares both with the server's source |
 | `internal/redact` | takes the sign-up code and the relay switches out of everything but the admin-only read, and who wrote or talked to whom out of the server's log |
 | `internal/openwatch` | the server's admin surface and sign-in port |
 | `internal/operation` | update, restart, first start: a journal on the volume, so that a crash in the middle is finished or undone at the next start |
@@ -27,6 +27,19 @@ flowchart LR
 | `internal/host` | Docker, the image's label and signature, the data pack |
 | `internal/upkeep` | deletes old match files; gives the server its first settings |
 | `internal/status` | what the panel sees every few seconds |
+
+## Which acts it refuses
+
+`internal/policy` allows what staff need. The rest is in `Refused` there, each with its reason:
+
+| Acts | Why not |
+|---|---|
+| `mode-var`, `mode-state`, `mode-pass` | They write into the running mode's script by number, and a wrong one breaks the match |
+| `account.create`, `account.password`, `account.set` | Passwords go through the agent's own actions, so that none gets into a log |
+| `switch.set`, `switches`, `audit.head`, `acts` | Another act does the same, with more checks |
+| `game.*`, `games`, `addon.*`, `addons` | They are about programs on the server's own machine |
+| `map.collision`, `map.objects`, `map.routes`, `map.volumes` | Raw geometry for map viewers |
+| `integrity.*`, `aimstats.recent` | What players' own computers report, and their statistics from single matches. The privacy notice would have to say so first |
 
 ## Test
 

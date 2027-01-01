@@ -35,7 +35,8 @@ type fake struct {
 	passwords []string
 	busy      bool
 	noList    bool
-	erased    int // how many acts had run when the leftovers were erased
+	made      time.Time // the newest backup
+	erased    int       // how many acts had run when the leftovers were erased
 }
 
 func (f *fake) Call(_ context.Context, act string, args map[string]string) (json.RawMessage, error) {
@@ -104,6 +105,7 @@ func connect(t *testing.T, f *fake) (*panel, *Agent) {
 	a := &Agent{URL: "ws" + strings.TrimPrefix(srv.URL, "http"), Token: token, Server: "chicago", Version: "test", Acts: f, Accounts: f, Operations: f,
 		Backup: func(context.Context) (backup.File, error) { return backup.File{Name: "b"}, nil },
 		Report: func(context.Context) status.Report { return status.Report{} },
+		Made:   func() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.made },
 		Erase:  func() { f.mu.Lock(); defer f.mu.Unlock(); f.erased = len(f.acts) },
 		Players: func() (profile.Players, error) {
 			return profile.Players{Players: []profile.Player{{Account: "Alpha", Level: 7}}, Unread: 1}, nil
@@ -302,6 +304,33 @@ func TestDeletedAccountsAreErased(t *testing.T) {
 	f.busy = true
 	if got := p.ask(policy.Admin, "act", ask); got.OK || len(f.acts) != 1 {
 		t.Error("an account was deleted under an operation, which may roll back")
+	}
+}
+
+func TestEveryAccountNeedsAFreshBackup(t *testing.T) {
+	f := &fake{}
+	p, _ := connect(t, f)
+	level, sr := obj{"act": "level.all", "args": obj{"level": "5"}}, obj{"act": "sr.all", "args": obj{"queue": "all", "sr": "2500"}}
+	set := func(at time.Time) { f.mu.Lock(); defer f.mu.Unlock(); f.made = at }
+	for name, at := range map[string]time.Time{"none": {}, "an old one": time.Now().Add(-16 * time.Minute), "one from the future": time.Now().Add(time.Hour)} {
+		set(at)
+		if got := p.ask(policy.Admin, "act", level); got.OK || !strings.Contains(got.Error, "backup") {
+			t.Errorf("with %s: %s", name, got.raw)
+		}
+		if got := p.ask(policy.Admin, "act", sr); got.OK {
+			t.Errorf("with %s: %s", name, got.raw)
+		}
+	}
+	set(time.Now().Add(-time.Minute))
+	if got := p.ask(policy.Moderator, "act", level); got.OK || len(f.acts) != 0 {
+		t.Errorf("a moderator: %s, ran %v", got.raw, f.acts)
+	}
+	if got := p.ask(policy.Admin, "act", level); !got.OK {
+		t.Errorf("with a fresh one: %s", got.raw)
+	}
+	f.busy = true
+	if got := p.ask(policy.Admin, "act", sr); got.OK || len(f.acts) != 1 {
+		t.Error("every rank was set under an operation, which may roll back")
 	}
 }
 
