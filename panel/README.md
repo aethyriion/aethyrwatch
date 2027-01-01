@@ -57,11 +57,24 @@ The invite code is only in the answer to an admin's "Reveal", which is written i
 
 Two accounts can have names that differ only in capitals. The game server keeps a password for each and takes them for one player. The list shows them together, every action goes to the exact name that was chosen, and the page says which ones count for the player all the same.
 
+## What an agent may use
+
+Whoever takes over a game server has its token. So each server has a limit for everything that an agent makes the panel keep or pay for, far above what a healthy one needs (`internal/hub/use.go`): messages and bytes, operations, entries in the audit log, uploads of backups (4 new files at once and one more every 6 hours, 512 MiB each), and images to look up. Past a limit the agent waits or is refused, and the other servers notice nothing. A backup or an update that an admin starts always has room for its own file. Of each server the panel keeps the newest 20 operations.
+
+## When an update and the rollback both failed
+
+The server's page says so until it runs a healthy version again, also after another try that failed. "Go back to the previous version" asks the agent for the version from before the update, with its accounts. A newest version that failed there is named and not offered; one that was published after it is.
+
 ## The audit log
+
+Besides every change it has each sign-in, each refused one (of people who have an Authentik account and are in neither group; at most 20 at once and one more every 30 minutes), and each look at a server's log. An entry has the person's ID in Authentik beside the name, because a name can change.
+
 
 Each entry is signed together with the one before it (HMAC-SHA-256 with `AUDIT_KEY`), and a trigger refuses changes. "Check for tampering" goes through all of them: it notices an entry that was changed, removed or added by someone with the database but without the key. It cannot notice that the newest entries were cut off while the panel was stopped, so the end is also in the panel's own log at each start.
 
 ## The public status
+
+It shows only the servers that an admin put there: Settings, "Agent tokens", "Show". A new server is not public. For any other name the answer is 404, as if there were no such server.
 
 `GET /api/public/status` gives `{"servers": […]}`, and `GET /api/public/status/<server>` one of them:
 
