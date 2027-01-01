@@ -95,6 +95,30 @@ export function ban(s: Server, account: string) {
 	});
 }
 
+export function banAddresses(s: Server, account: string) {
+	app.ask({
+		title: `Ban ${account} and their addresses?`,
+		body: () => `${account} can no longer sign in, and neither can anybody else from the addresses they signed in from. That can be their whole home, or strangers who share an address with them.`,
+		danger: true,
+		reason: 'For staff only. The player does not see it.',
+		button: 'Ban with addresses',
+		run: async (v) => {
+			if (await app.act(s, 'ban-addresses', { name: account, reason: v.reason }, `${account} was being banned. The ban may have worked`, list)) app.toast('good', `${account} is banned with their addresses`, 'They cannot sign in any more.');
+		}
+	});
+}
+
+export function testBan(s: Server, account: string) {
+	app.ask({
+		title: `Try out a ban on ${account}?`,
+		body: () => `They are signed out now, and their next sign-in is refused as if they were banned. The one after that works again.${cancelled(s, account) ? ` ${cancelled(s, account)}.` : ''}`,
+		button: 'Try it out',
+		run: async () => {
+			if (await app.act(s, 'test-ban', { name: account }, `a ban was being tried out on ${account}. It may have worked`)) app.toast('good', `${account} is banned for one sign-in`, '');
+		}
+	});
+}
+
 export function lift(s: Server, a: Account) {
 	const what = a.banned ? 'ban' : 'suspension';
 	app.ask({

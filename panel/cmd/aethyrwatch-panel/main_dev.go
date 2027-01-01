@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -24,10 +25,12 @@ import (
 	"github.com/aethyriion/aethyrwatch/panel/internal/wire"
 )
 
-const (
-	panelAddr   = "127.0.0.1:8080"
-	metricsAddr = "127.0.0.1:9090"
-	idpAddr     = "127.0.0.1:8081"
+// The ports are 8080, 8081 and 9090. DEV_SHIFT adds to them, so that several can run at once.
+var (
+	shift, _    = strconv.Atoi(os.Getenv("DEV_SHIFT"))
+	panelAddr   = fmt.Sprintf("127.0.0.1:%d", 8080+shift)
+	idpAddr     = fmt.Sprintf("127.0.0.1:%d", 8081+shift)
+	metricsAddr = fmt.Sprintf("127.0.0.1:%d", 9090+shift)
 )
 
 type tickets struct{}

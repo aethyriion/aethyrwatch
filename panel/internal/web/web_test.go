@@ -231,11 +231,15 @@ var everyone = map[string]struct {
 	role wire.Role
 	body string
 }{
-	"GET /api/me":                        {role: wire.Moderator},
-	"GET /api/live":                      {role: wire.Moderator},
-	"POST /api/logout":                   {role: wire.Moderator, body: `{}`},
-	"GET /api/servers/{server}/accounts": {role: wire.Moderator},
-	"GET /api/servers/{server}/settings": {role: wire.Admin},
+	"GET /api/me":                                            {role: wire.Moderator},
+	"GET /api/live":                                          {role: wire.Moderator},
+	"POST /api/logout":                                       {role: wire.Moderator, body: `{}`},
+	"GET /api/servers/{server}/accounts":                     {role: wire.Moderator},
+	"GET /api/servers/{server}/suspects":                     {role: wire.Moderator},
+	"GET /api/servers/{server}/accounts/{name}/avoids":       {role: wire.Moderator},
+	"GET /api/servers/{server}/accounts/{name}/items/{hero}": {role: wire.Admin},
+	"GET /api/servers/{server}/player-options":               {role: wire.Admin},
+	"GET /api/servers/{server}/settings":                     {role: wire.Admin},
 
 	"GET /api/servers/{server}/queues":        {role: wire.Admin},
 	"GET /api/servers/{server}/queues/{card}": {role: wire.Admin},
@@ -265,6 +269,17 @@ var everyone = map[string]struct {
 	"ban":              {role: wire.Moderator, body: `{"name":"vael","reason":"x"}`},
 	"unban":            {role: wire.Moderator, body: `{"name":"vael"}`},
 	"end-match":        {role: wire.Moderator, body: `{"id":"%s"}`},
+	"message":          {role: wire.Moderator, body: `{"name":"pike","kind":"notice","text":"hello"}`},
+	"letter":           {role: wire.Moderator, body: `{"name":"pike","kind":"chat"}`},
+	"unavoid":          {role: wire.Moderator, body: `{"name":"pike"}`},
+	"ban-addresses":    {role: wire.Admin, body: `{"name":"halden","reason":"x"}`},
+	"ban-address":      {role: wire.Admin, body: `{"name":"bracken","value":"203.0.113.9"}`},
+	"challenge":        {role: wire.Admin, body: `{"name":"pike","value":"off"}`},
+	"greet":            {role: wire.Admin, body: `{"name":"pike"}`},
+	"item":             {role: wire.Admin, body: `{"name":"pike","value":"0x0250000000000001","on":true}`},
+	"side":             {role: wire.Admin, body: `{"name":"pike","value":"attack"}`},
+	"test-ban":         {role: wire.Admin, body: `{"name":"pike"}`},
+	"start":            {role: wire.Admin, body: `{"name":"pike","map":"practice"}`},
 	"rename":           {role: wire.Admin, body: `{"name":"pike","to":"Other"}`},
 	"game-admin":       {role: wire.Admin, body: `{"name":"pike","on":true}`},
 	"delete-account":   {role: wire.Admin, body: `{"name":"sable"}`},
@@ -333,7 +348,7 @@ func TestEveryRouteAndRole(t *testing.T) {
 		if pattern == "POST /api/logout" && who != "nobody" {
 			b = p.signIn(map[string]string{"moderator": "ivo", "admin": "mira"}[who])
 		}
-		res, text := b.do(method, p.url+strings.NewReplacer("{server}", server, "{name}", "pike", "{card}", "0x0630000000000001").Replace(path), body, b.ours())
+		res, text := b.do(method, p.url+strings.NewReplacer("{server}", server, "{name}", "pike", "{card}", "0x0630000000000001", "{hero}", "none").Replace(path), body, b.ours())
 		return res.StatusCode, text
 	}
 	role := func(pattern string) wire.Role {

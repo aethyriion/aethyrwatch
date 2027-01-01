@@ -23,7 +23,7 @@ This mode is only in a program built with `-tags dev`, which listens on 127.0.0.
 | `./test.sh` | Go, with a PostgreSQL and an S3 store of its own, and the real program from `../agent` (`-short` leaves that one out) |
 | `./test-authentik.sh` | the sign-in with a real Authentik and the blueprints in `../cluster/authentik`: about 4 minutes, in a network with no way out |
 | `cd ui && npm run check && npm run lint && npm test` | the site |
-| `node ui/tests/screens.mjs <folder>` | with `./dev.sh` running: every screen and the main flows in headless Chromium, with pictures (`CHROMIUM` names the browser) |
+| `./screens.sh <folder>` | every screen and the main flows in headless Chromium, with pictures: about 2 minutes (`CHROMIUM` names the browser) |
 
 ## Settings
 
@@ -47,9 +47,9 @@ Port 8080 has the site, the API and the agents. Port 9090 has `/healthz`, `/read
 
 ## Who may do what
 
-`internal/web` decides, for every request; the agent decides again. Moderators see servers, players, matches and accounts, and kick, silence, suspend, ban and end matches. Everything else is for admins.
+`internal/web` decides, for every request; the agent decides again. Moderators see servers, players, matches and accounts, and kick, silence, suspend, ban and end matches. They also message one player, give them a letter of the game, end who they avoid as teammates, and see why somebody looks like a cheater. Everything else is for admins.
 
-The pages under **Game** are for admins: how many players start a match, the maps of each queue, the Arcade, the season, XP, loot boxes and reward codes, and a list of all that differs from a fresh server. They need agent 0.4.0. With an older one the panel says so and sends nothing. The number of players counts everybody in the match, not each team: 2 is one against one, and 0 means full teams.
+The pages under **Game** are for admins: how many players start a match, the maps of each queue, the Arcade, the season, XP, loot boxes and reward codes, and a list of all that differs from a fresh server. They need agent 0.4.0. With an older one the panel says so and sends nothing. Single items, hero challenges and starting a map for one player need it too. The number of players counts everybody in the match, not each team: 2 is one against one, and 0 means full teams.
 
 A sign-in lasts 12 hours at most, or 2 without use, and never longer than Authentik's access token (`access_token_validity` of the provider; with less than `hours=12`, people sign in again that much earlier).
 
