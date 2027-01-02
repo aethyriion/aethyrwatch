@@ -144,7 +144,7 @@ Game servers send to `ingest.aethyrwatch.gg`. There `vmauth` takes one token per
 
 ## Alerts
 
-Grafana sends them to one Discord channel. Rules and dashboards are files in `monitoring/`; what somebody changes in Grafana's site is gone when its pod is.
+Grafana sends them to one Discord channel. Rules and dashboards are files in `monitoring/`; what somebody changes in Grafana's site is gone when its pod is. News goes there too, once for each version: a pull request with a new OpenWatch version is open, and an update is ready to install.
 
 ## Updates
 
