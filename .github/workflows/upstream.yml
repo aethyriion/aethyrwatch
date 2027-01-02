@@ -1,0 +1,112 @@
+# Looks for a new OpenWatch version and keeps one pull request with it: the branch import/openwatch. It merges nothing. What comes
+# from outside is read in a job that may write nothing; the job that writes takes one commit from it, and only to server/.
+name: upstream
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: upstream
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BRANCH: import/openwatch
+
+jobs:
+  look:
+    name: Look for a new version
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.import.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: import
+        name: Import it, if a maintainer signed one that is not here yet
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          scripts/import-openwatch --branch "$BRANCH" --report "$RUNNER_TEMP/report.md"
+          git rev-parse --verify --quiet "refs/heads/$BRANCH" >/dev/null || exit 0
+          version() { git show "$1:release/import.json" 2>/dev/null | jq -r .version; }
+          new=$(version "refs/heads/$BRANCH")
+          if [ "$new" = "$(version "refs/remotes/origin/$BRANCH")" ]; then
+            echo "$new has its pull request already."
+            exit 0
+          fi
+          git bundle create "$RUNNER_TEMP/import.bundle" "origin/main..$BRANCH"
+          echo "version=$new" >>"$GITHUB_OUTPUT"
+      - if: steps.import.outputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: import
+          path: |
+            ${{ runner.temp }}/import.bundle
+            ${{ runner.temp }}/report.md
+          if-no-files-found: error
+          retention-days: 7
+
+  propose:
+    name: Open or renew the pull request
+    needs: look
+    if: needs.look.outputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # the branch import/openwatch; main is closed to it by the ruleset
+      pull-requests: write # the one pull request
+      actions: write # to start ci: GitHub starts nothing for what a workflow pushes
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: import
+          path: ${{ runner.temp }}/import
+      - name: Check that it is one commit on main, to server/ and its record alone
+        run: |
+          [[ $VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git fetch --quiet "$RUNNER_TEMP/import/import.bundle" "refs/heads/$BRANCH:refs/heads/$BRANCH"
+          test "$(git rev-list --count "origin/main..$BRANCH")" = 1
+          git merge-base --is-ancestor "$BRANCH^" origin/main
+          if git diff --name-only "$BRANCH^" "$BRANCH" -- ':!server' ':!release/import.json' | grep .; then
+            echo "::error::The import changes more than server/ and release/import.json"
+            exit 1
+          fi
+        env:
+          VERSION: ${{ needs.look.outputs.version }}
+      - name: Push it, and open or renew the pull request
+        run: |
+          old=$(git rev-parse --verify --quiet "refs/remotes/origin/$BRANCH") || old=
+          if [ -n "$old" ] && git log --format=%ae "origin/main..$old" | grep -vqxF '41898282+github-actions[bot]@users.noreply.github.com'; then
+            echo "::warning title=OpenWatch $VERSION is out too::Somebody committed to $BRANCH, so it stays as it is. Merge it, or delete the branch and run this again."
+            exit 0
+          fi
+          gh auth setup-git
+          git push --force-with-lease="$BRANCH:$old" origin "$BRANCH:$BRANCH"
+          title="chore(server): import OpenWatch $VERSION" body=$RUNNER_TEMP/import/report.md
+          number=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --title "$title" --body-file "$body"
+          else
+            gh pr create --head "$BRANCH" --base main --title "$title" --body-file "$body"
+          fi
+          gh workflow run ci.yml --ref "$BRANCH"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.look.outputs.version }}
