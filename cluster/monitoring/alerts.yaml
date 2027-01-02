@@ -299,3 +299,18 @@ groups:
           - refId: C
             datasourceUid: __expr__
             model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [0] } }] }
+      - uid: test-server
+        title: The test server outlives its time
+        condition: C
+        for: 0s
+        noDataState: OK
+        execErrState: Error
+        annotations: { summary: "It costs money. Run scripts/test-server down, and look at the job test-server-end in the namespace otf: a plan that waits in OTF holds it up." }
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: vm
+            model: { refId: A, instant: true, expr: "(time() - (last_over_time(aethyrwatch_test_server_end_timestamp_seconds[3d]) > 0)) / 60" }
+          - refId: C
+            datasourceUid: __expr__
+            model: { refId: C, type: threshold, expression: A, conditions: [{ evaluator: { type: gt, params: [45] } }] }

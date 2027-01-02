@@ -40,6 +40,7 @@ VARIABLES = [  # name, category, HCL, secret, what it is
     ("registry_username", "terraform", False, False, "Only for private packages: a GitHub account that may read them and nothing else"),
     ("registry_token", "terraform", False, True, "its classic token with read:packages alone"),
 ]
+# test_server is not here: scripts/test-server sets it for a few hours.
 OPTIONAL = {"telemetry_tokens", "tester_cidrs", "registry_username", "registry_token"}  # the first may wait; the others are needed only until the repository is public
 
 

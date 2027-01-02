@@ -68,7 +68,7 @@ jobs:
     permissions:
       contents: write # the branch import/openwatch; main is closed to it by the ruleset
       pull-requests: write # the one pull request
-      actions: write # to start ci: GitHub starts nothing for what a workflow pushes
+      actions: write # to start ci and test-image: GitHub starts nothing for what a workflow pushes
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -107,6 +107,7 @@ jobs:
             gh pr create --head "$BRANCH" --base main --title "$title" --body-file "$body"
           fi
           gh workflow run ci.yml --ref "$BRANCH"
+          gh workflow run test-image.yml --ref "$BRANCH"
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.look.outputs.version }}

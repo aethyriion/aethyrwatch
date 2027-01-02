@@ -1,0 +1,38 @@
+# Deletes the test server when its time is over (scripts/test-server), so that a forgotten one does not go on costing money. The image
+# is one the node has anyway, for its python3. It approves nothing in OTF but the end of the test server; the script checks the plan.
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: test-server-end }
+spec:
+  schedule: "*/15 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 0 # the next one comes soon
+      activeDeadlineSeconds: 1800
+      template:
+        metadata: { labels: { app: test-server-end } }
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            seccompProfile: { type: RuntimeDefault }
+          containers:
+            - name: test-server-end
+              image: ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar:v0.16.0@sha256:c669259e20ed1e11fad821f735c396c19d929985aa05b9544b13ecc8b5a386d0
+              command: [python3, -I, /script/test-server, end]
+              env:
+                - { name: OTF_URL, value: "http://otf.otf.svc.cluster.local:8080" }
+                - { name: METRICS_URL, value: "http://victoria-metrics.monitoring.svc.cluster.local:8428" }
+                - { name: OTF_TOKEN, valueFrom: { secretKeyRef: { name: otf-env, key: OTF_SITE_TOKEN } } }
+              securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+              resources: { requests: { cpu: 5m, memory: 32Mi }, limits: { memory: 64Mi } }
+              volumeMounts: [{ name: script, mountPath: /script }]
+          volumes:
+            - { name: script, configMap: { name: test-server } }
