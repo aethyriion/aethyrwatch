@@ -168,10 +168,11 @@ jobs:
           go-version-file: server/go.mod
           cache: false
       - run: go vet ./...
-      # SKIP: a check of Windows paths in the launcher, which fails on Linux in upstream's v1.0.8 as well. We do not run a launcher.
+      # SKIP: two checks of Windows paths in the launcher, which fail on Linux upstream as well: since v1.0.8, and since a version up to
+      # v1.0.25. We do not run a launcher.
       - run: go test -skip "$SKIP" ./...
         env:
-          SKIP: ^TestLaunchRequiresPreparedRelayBuildAndEnablesSettingsRedirectByDefault$
+          SKIP: ^(TestLaunchRequiresPreparedRelayBuildAndEnablesSettingsRedirectByDefault|TestLaunchWrapsLoadLibrarySentinel)$
 
   image:
     name: The server's image builds
