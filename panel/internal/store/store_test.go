@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
@@ -206,7 +207,7 @@ func TestTidy(t *testing.T) {
 	s := open(t, testdb.New(t))
 	began := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
 	for _, server := range []string{"chicago", "frankfurt"} {
-		if err := s.AddServer(t.Context(), server, server, []byte(server)); err != nil {
+		if _, err := s.AddServer(t.Context(), server, server, []byte(server), false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -241,5 +242,43 @@ func TestTidy(t *testing.T) {
 	}
 	if _, err := s.SaveOperation(t.Context(), "chicago", &store.Operation{Operation: wire.Operation{ID: "op130", Phase: wire.Finished}}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Catches: an address of the panel that leads to another server, or nowhere, after a start of the panel or a new label.
+func TestServerIDs(t *testing.T) {
+	url := testdb.New(t)
+	s, ids := open(t, url), map[string]string{}
+	for _, name := range []string{"chicago", "chicago-2"} {
+		id, err := s.AddServer(t.Context(), name, "Chicago", []byte(name), false)
+		if err != nil || !regexp.MustCompile("^[0-9a-f]{12}$").MatchString(id) {
+			t.Fatal(id, err)
+		}
+		ids[name] = id
+	}
+	if ids["chicago"] == ids["chicago-2"] {
+		t.Fatal("two servers have one ID")
+	}
+	label, yes := "Chicago, big", true
+	if err := s.Describe(t.Context(), "chicago", store.Describe{Label: &label}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Describe(t.Context(), "chicago", store.Describe{Temporary: &yes}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Describe(t.Context(), "nowhere", store.Describe{Label: &label}); !errors.Is(err, store.ErrNone) {
+		t.Error("a server that is not there:", err)
+	}
+	list, err := open(t, url).Servers(t.Context()) // the schema runs again
+	if err != nil || len(list) != 2 {
+		t.Fatal(list, err)
+	}
+	for _, v := range list {
+		if v.ID != ids[v.Name] {
+			t.Errorf("%s had the ID %s and has %s", v.Name, ids[v.Name], v.ID)
+		}
+		if first := v.Name == "chicago"; (v.Label == label) != first || v.Temporary != first || v.Public {
+			t.Errorf("%+v", v)
+		}
 	}
 }

@@ -16,11 +16,14 @@ type Sample struct {
 	Value  float64
 }
 
-// Samples gives every server's figures, those of one name together. A server that does not answer has only agent_connected.
+// Samples gives every server's figures but the temporary ones', those of one name together. A server that does not answer has only agent_connected.
 func (h *Hub) Samples() []Sample {
 	now := time.Now()
 	var list []Sample
 	for _, s := range h.List() {
+		if s.Temporary { // its end is no alert, and its figures are nobody's history
+			continue
+		}
 		put := func(name string, v float64, labels ...[2]string) {
 			list = append(list, Sample{Name: name, Server: s.Name, Labels: labels, Value: v})
 		}

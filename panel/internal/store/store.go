@@ -83,19 +83,21 @@ func Hash(secret string) []byte {
 
 // Server is a game server as the panel knows it.
 type Server struct {
-	Name      string
-	Label     string
+	ID        string // in the panel's addresses; it never changes
+	Name      string // what its agent signs in with, and what OTF, the backups and the metrics call it; it never changes either
+	Label     string // what people see
 	TokenHash []byte
 	TokenMade time.Time
 	Status    *wire.Status
 	StatusAt  time.Time // zero: its agent never connected
 	Accounts  *int
 	Public    bool // on the public page
+	Temporary bool // it comes and goes, as the test server
 }
 
 // Servers lists all servers by label.
 func (s *Store) Servers(ctx context.Context) ([]Server, error) {
-	rows, err := s.pool.Query(ctx, `SELECT name, label, token_hash, token_made, status, status_at, accounts, public FROM servers ORDER BY label, name`)
+	rows, err := s.pool.Query(ctx, `SELECT id, name, label, token_hash, token_made, status, status_at, accounts, public, temporary FROM servers ORDER BY label, name`)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +105,7 @@ func (s *Store) Servers(ctx context.Context) ([]Server, error) {
 		var v Server
 		var raw []byte
 		var at *time.Time
-		if err := row.Scan(&v.Name, &v.Label, &v.TokenHash, &v.TokenMade, &raw, &at, &v.Accounts, &v.Public); err != nil {
+		if err := row.Scan(&v.ID, &v.Name, &v.Label, &v.TokenHash, &v.TokenMade, &raw, &at, &v.Accounts, &v.Public, &v.Temporary); err != nil {
 			return v, err
 		}
 		if at != nil {
@@ -117,13 +119,13 @@ func (s *Store) Servers(ctx context.Context) ([]Server, error) {
 	})
 }
 
-// AddServer makes a server that has not connected yet.
-func (s *Store) AddServer(ctx context.Context, name, label string, tokenHash []byte) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO servers (name, label, token_hash) VALUES ($1, $2, $3)`, name, label, tokenHash)
+// AddServer makes a server that has not connected yet, and gives its ID.
+func (s *Store) AddServer(ctx context.Context, name, label string, tokenHash []byte, temporary bool) (id string, err error) {
+	err = s.pool.QueryRow(ctx, `INSERT INTO servers (name, label, token_hash, temporary) VALUES ($1, $2, $3, $4) RETURNING id`, name, label, tokenHash, temporary).Scan(&id)
 	if e, ok := errors.AsType[*pgconn.PgError](err); ok && e.Code == "23505" {
-		return ErrExists
+		return "", ErrExists
 	}
-	return err
+	return id, err
 }
 
 // SetToken replaces a server's token.
@@ -135,9 +137,17 @@ func (s *Store) SetToken(ctx context.Context, name string, tokenHash []byte) err
 	return err
 }
 
-// SetPublic puts a server on the public page, or takes it off.
-func (s *Store) SetPublic(ctx context.Context, name string, public bool) error {
-	tag, err := s.pool.Exec(ctx, `UPDATE servers SET public = $2 WHERE name = $1`, name, public)
+// Describe changes what staff say of a server. nil leaves a thing as it is.
+type Describe struct {
+	Label     *string `json:"label"`
+	Public    *bool   `json:"public"`
+	Temporary *bool   `json:"temporary"`
+}
+
+// Describe changes a server's label, or whether it is public or temporary.
+func (s *Store) Describe(ctx context.Context, name string, d Describe) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE servers SET label = coalesce($2, label), public = coalesce($3, public), temporary = coalesce($4, temporary) WHERE name = $1`,
+		name, d.Label, d.Public, d.Temporary)
 	if err == nil && tag.RowsAffected() == 0 {
 		return ErrNone
 	}

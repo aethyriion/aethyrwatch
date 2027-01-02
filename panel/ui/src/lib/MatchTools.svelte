@@ -6,7 +6,7 @@
 	/** The tools for one running match. Each is for one player, or for a bot that was added for a player. */
 	let { server: s, id: match, players }: { server: Server; id: string; players: MatchPlayer[] } = $props();
 	const id = $props.id();
-	const path = $derived(`/api/servers/${s.name}/matches/${match}/tools`);
+	const path = $derived(`/api/servers/${s.id}/matches/${match}/tools`);
 	const tools = load<Tools>(() => path);
 	const stances = [
 		['enemy', 'Enemy'],

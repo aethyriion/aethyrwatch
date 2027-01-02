@@ -5,8 +5,8 @@
 	import type { Seasons } from '#lib/types.ts';
 
 	const s = $derived(app.server);
-	const name = $derived(s?.name);
-	const seasons = load<Seasons>(() => name && `/api/servers/${name}/season`);
+	const id = $derived(s?.id);
+	const seasons = load<Seasons>(() => id && `/api/servers/${id}/season`);
 	const now = $derived(seasons.value);
 	const can = $derived((now?.choices ?? []).filter((c) => c.record !== 'none'));
 	const missing = $derived((now?.choices ?? []).length - can.length);
@@ -27,7 +27,7 @@
 			{#if missing}{missing} more cannot be chosen: this server does not have their data.{/if}
 		</p>
 	</section>
-	<p class="small">The event for everybody is in <a href="/settings">Settings</a>.</p>
+	<p class="small">The event for everybody is in <a href="/servers/{s.id}/settings">Settings</a>.</p>
 {/if}
 
 <style>

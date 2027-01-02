@@ -99,7 +99,7 @@ func TestRealAgent(t *testing.T) {
 	defer r2.Close()
 	p := startWith(t, &backups.Bucket{Store: config.BackupStore{Endpoint: r2.URL, Bucket: "backups", KeyID: "AKID", Key: "bucket-key-hidden"}, HTTP: r2.Client(), Now: time.Now})
 	token := auth.Random()
-	if err := p.hub.Add(t.Context(), "chicago", "Chicago", token); err != nil {
+	if err := p.hub.Add(t.Context(), "chicago", "Chicago", token, false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -137,7 +137,7 @@ func TestRealAgent(t *testing.T) {
 	roots := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: r2.Certificate().Raw})
 	for name, text := range map[string]string{
 		"bin/docker": docker, "agent.json": string(conf), "token": token, "roots.pem": string(roots), "label": label, "signature-" + strings.TrimPrefix(next, "sha256:"): signature,
-		"config/local/admin.json": string(address), "config/local/accounts.json": "[]", "config/logs/openwatch.log": "",
+		"config/local/admin.json": string(address), "config/local/accounts.json": "[]", "config/local/operator.json": `{"settings":{"OW174_SIGNUP_CODE":"` + inviteCode + `"}}`, "config/logs/openwatch.log": "",
 		"agent/image.env": "OPENWATCH_IMAGE=" + fake.Image("a41f2c9") + "\nOPENWATCH_PACK=" + pack + "\n", "running": fake.Image("a41f2c9"), "started": "1",
 		"packs/" + pack + "/pack/pack.json":             `{"format":1,"build":1,"rigVersion":1,"collisionVersion":1,"navigationVersion":1,"graphs":"graphs-1-d8-x.json.gz","models":"models.gz"}`,
 		"packs/" + pack + "/client_profile.json":        `{"version":1}`,

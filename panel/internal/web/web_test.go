@@ -12,6 +12,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -113,7 +114,7 @@ func startWith(t *testing.T, uploads hub.Tickets) *panel {
 func (p *panel) agent(name string) *fake.Agent {
 	p.t.Helper()
 	token := auth.Random()
-	if err := p.hub.Add(p.t.Context(), name, strings.ToUpper(name[:1])+name[1:], token); err != nil {
+	if err := p.hub.Add(p.t.Context(), name, strings.ToUpper(name[:1])+name[1:], token, false); err != nil {
 		p.t.Fatal(err)
 	}
 	a := fake.NewAgent("wss"+strings.TrimPrefix(p.url, "https")+"/api/agent/v1/connect", token, name, 37, 2, 60, 10, 10, 6, 5)
@@ -192,7 +193,28 @@ func (p *panel) signIn(who string) *person {
 	return b
 }
 
+var named = regexp.MustCompile(`/api/(servers|tokens)/([a-z0-9-]+)`)
+
+// do sends a request. The tests write a server's name in an address, and the panel gets its ID.
 func (b *person) do(method, address, body string, headers map[string]string) (*http.Response, string) {
+	b.p.t.Helper()
+	return b.send(method, named.ReplaceAllStringFunc(address, func(s string) string {
+		part := named.FindStringSubmatch(s)
+		return "/api/" + part[1] + "/" + b.p.id(part[2])
+	}), body, headers)
+}
+
+// id gives the ID of a server, and the name itself when there is no such server.
+func (p *panel) id(name string) string {
+	for _, v := range p.hub.Tokens() {
+		if v.Name == name {
+			return v.ID
+		}
+	}
+	return name
+}
+
+func (b *person) send(method, address, body string, headers map[string]string) (*http.Response, string) {
 	b.p.t.Helper()
 	req, err := http.NewRequest(method, address, strings.NewReader(body))
 	if err != nil {
@@ -262,7 +284,7 @@ var everyone = map[string]struct {
 	"GET /api/tokens":                     {role: wire.Admin},
 	"POST /api/tokens":                    {role: wire.Admin, body: `{"name":"tokyo","label":"Tokyo"}`},
 	"POST /api/tokens/{server}":           {role: wire.Admin, body: `{}`},
-	"POST /api/tokens/{server}/public":    {role: wire.Admin, body: `{"public":true}`},
+	"POST /api/tokens/{server}/details":   {role: wire.Admin, body: `{"public":true}`},
 	"POST /api/servers/{server}/actions/": {},
 
 	"kick":             {role: wire.Moderator, body: `{"name":"kesk"}`},
@@ -404,7 +426,7 @@ func TestEveryRouteAndRole(t *testing.T) {
 		}
 	}
 	// The admin may do all of it. What changes the server for good comes last.
-	last := []string{"tokens/{server}", "tokens/{server}/public", "actions/cancel", "actions/update", "actions/restart"}
+	last := []string{"tokens/{server}", "tokens/{server}/details", "actions/cancel", "actions/update", "actions/restart"}
 	place := func(r string) int {
 		return slices.IndexFunc(last, func(s string) bool { return strings.HasSuffix(r, s) })
 	}
@@ -676,6 +698,85 @@ func TestModeratorsView(t *testing.T) {
 	}
 }
 
+// Catches: a server whose address changes with its name, and two servers of one name that are taken for each other.
+func TestServerIDs(t *testing.T) {
+	p := start(t)
+	p.agent("chicago")
+	p.agent("chicago-2")
+	mira, ivo, id := p.signIn("mira"), p.signIn("ivo"), p.id("chicago")
+	get := func(server string) int {
+		res, _ := mira.send("GET", p.url+"/api/servers/"+server+"/accounts", "", nil)
+		return res.StatusCode
+	}
+	if v := p.view("chicago"); v.ID != id || id == p.id("chicago-2") || get(id) != 200 {
+		t.Fatalf("the ID is %q, the view has %q", id, v.ID)
+	}
+	for _, other := range []string{"chicago", "Chicago", strings.ToUpper(id) + "0", "nowhere"} {
+		if code := get(other); code != 404 {
+			t.Errorf("%s: %d", other, code)
+		}
+	}
+	for _, body := range []string{`{}`, `{"label":""}`, `{"label":"a\nb"}`, `{"label":"` + strings.Repeat("a", 41) + `"}`, `{"label":"A","public":true}`, `{"name":"other"}`, `{"id":"other"}`} {
+		if code, text := mira.post("/api/tokens/chicago/details", body); code != 400 {
+			t.Errorf("%s: %d %s", body, code, text)
+		}
+	}
+	if code, _ := ivo.post("/api/tokens/chicago/details", `{"label":"Ours"}`); code != 403 {
+		t.Error("a moderator renamed a server:", code)
+	}
+	if code, text := mira.post("/api/tokens/chicago/details", `{"label":"Chicago-2"}`); code != 200 { // as the other one
+		t.Fatal(code, text)
+	}
+	if v := p.view("chicago"); v.Label != "Chicago-2" || v.ID != id || get(id) != 200 {
+		t.Errorf("%q, %q", v.Label, v.ID)
+	}
+	if _, text := mira.get("/api/audit"); !strings.Contains(text, "Renamed the server to Chicago-2") {
+		t.Error(text)
+	}
+}
+
+// Catches: alerts, an offer to update or a place in the players' history for a server that is deleted after some hours.
+func TestTemporaryServer(t *testing.T) {
+	p := start(t)
+	p.agent("chicago")
+	mira := p.signIn("mira")
+	if code, text := mira.post("/api/tokens", `{"name":"test","label":"Test","temporary":true}`); code != 200 {
+		t.Fatal(code, text)
+	}
+	for _, v := range p.hub.Tokens() {
+		if v.Temporary != (v.Name == "test") {
+			t.Errorf("%+v", v)
+		}
+	}
+	metrics := func() string {
+		w := httptest.NewRecorder()
+		p.internal.ServeHTTP(w, httptest.NewRequest("GET", "/metrics", nil))
+		return w.Body.String()
+	}
+	if strings.Contains(metrics(), `server="test"`) {
+		t.Error("a temporary server has figures, which set off alerts")
+	}
+	if code, text := mira.post("/api/tokens/chicago/details", `{"temporary":true}`); code != 200 {
+		t.Fatal(code, text)
+	}
+	if v := p.view("chicago"); v == nil || !v.Temporary || v.Update != nil || strings.Contains(metrics(), `server="chicago"`) {
+		t.Errorf("%+v", v)
+	}
+	if code, text := mira.post("/api/servers/chicago/actions/kick", `{"name":"kesk"}`); code != 200 {
+		t.Error("it cannot be managed:", code, text)
+	}
+}
+
+// Catches: the "<set>" of an agent from before 0.4.1 shown as the invite code.
+func TestMaskedInvite(t *testing.T) {
+	p := start(t)
+	p.agent("chicago").Masked = true
+	mira := p.signIn("mira")
+	if code, text := mira.post("/api/servers/chicago/invite", `{}`); code < 400 || strings.Contains(text, "set>") || !strings.Contains(text, "Replace it") {
+		t.Error(code, text)
+	}
+}
+
 func TestPublicStatus(t *testing.T) {
 	p := start(t)
 	p.agent("chicago")
@@ -688,14 +789,14 @@ func TestPublicStatus(t *testing.T) {
 		}
 	}
 	for path, want := range map[string]int{"chicago": 200, "nowhere": 404} {
-		if code, text := mira.post("/api/tokens/"+path+"/public", `{"public":true}`); code != want {
+		if code, text := mira.post("/api/tokens/"+path+"/details", `{"public":true}`); code != want {
 			t.Error(path, code, text)
 		}
 	}
-	if code, _ := mira.post("/api/tokens/chicago/public", `{}`); code != 400 {
+	if code, _ := mira.post("/api/tokens/chicago/details", `{}`); code != 400 {
 		t.Error("nothing was said, and something was done:", code)
 	}
-	if err := p.hub.Add(t.Context(), "hidden", "Never connected", auth.Random()); err != nil {
+	if err := p.hub.Add(t.Context(), "hidden", "Never connected", auth.Random(), false); err != nil {
 		t.Fatal(err)
 	}
 	b := p.signIn("")
@@ -716,7 +817,7 @@ func TestPublicStatus(t *testing.T) {
 	if h.Get("Access-Control-Allow-Origin") != "https://site.example" || h.Get("Cache-Control") != "public, max-age=15" || h.Get("Set-Cookie") != "" || h.Get("Access-Control-Allow-Credentials") != "" {
 		t.Error(h)
 	}
-	if code, text := mira.post("/api/tokens/chicago/public", `{"public":false}`); code != 200 {
+	if code, text := mira.post("/api/tokens/chicago/details", `{"public":false}`); code != 200 {
 		t.Error(code, text)
 	}
 	if _, text := b.do("GET", p.url+"/api/public/status", "", nil); text != `{"servers":[]}` {
@@ -757,7 +858,7 @@ func TestPages(t *testing.T) {
 func TestInternalPort(t *testing.T) {
 	p := start(t)
 	p.agent("chicago")
-	if err := p.hub.Add(t.Context(), "silent", "Silent", auth.Random()); err != nil {
+	if err := p.hub.Add(t.Context(), "silent", "Silent", auth.Random(), false); err != nil {
 		t.Fatal(err)
 	}
 	get := func(path string) string {
@@ -801,7 +902,7 @@ func TestAgentEndpoint(t *testing.T) {
 	good := auth.Random()
 	other := auth.Random()
 	for name, token := range map[string]string{"chicago": good, "frankfurt": other} {
-		if err := p.hub.Add(t.Context(), name, name, token); err != nil {
+		if err := p.hub.Add(t.Context(), name, name, token, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -914,7 +1015,7 @@ func TestOffline(t *testing.T) {
 	if v := p.view("chicago"); v.Players != 37 || v.Machine.CPUs != 8 {
 		t.Error("the last known values are gone")
 	}
-	if err := p.hub.SetPublic(t.Context(), "chicago", true); err != nil {
+	if err := p.hub.Describe(t.Context(), "chicago", store.Describe{Public: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	if pub := p.hub.Public(""); pub[0].Live || pub[0].Players != nil {
@@ -1010,7 +1111,7 @@ func TestUpdateRules(t *testing.T) {
 		_, text := mira.get("/api/audit?who=agent")
 		return strings.Contains(text, "Update to c52e8f0 finished")
 	})
-	if err := p.hub.SetPublic(t.Context(), "chicago", true); err != nil {
+	if err := p.hub.Describe(t.Context(), "chicago", store.Describe{Public: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	if pub := p.hub.Public(""); pub[0].Updated == nil {

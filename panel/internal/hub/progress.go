@@ -22,7 +22,7 @@ const (
 // keep has the players' history written for the servers that it is time for.
 func (h *Hub) keep(now time.Time) {
 	for _, s := range h.List() {
-		if !s.answers(now) || !s.Status.Server.Up || !s.agent.Tells() {
+		if !s.answers(now) || !s.Status.Server.Up || !s.agent.Tells() || s.Temporary {
 			continue
 		}
 		if now.Sub(s.listsAt) >= listsEvery {
@@ -82,7 +82,7 @@ func (h *Hub) progress(c *conn, name string) error {
 func (h *Hub) online(ctx context.Context, c *conn, name string, players []Player) error {
 	h.mu.Lock()
 	s := h.servers[name]
-	if !s.agent.Tells() || time.Since(s.onlineAt) < onlineEvery-time.Second {
+	if !s.agent.Tells() || s.Temporary || time.Since(s.onlineAt) < onlineEvery-time.Second {
 		h.mu.Unlock()
 		return nil
 	}
@@ -109,7 +109,7 @@ func (h *Hub) online(ctx context.Context, c *conn, name string, players []Player
 func (h *Hub) Changed(ctx context.Context, name, account, text string, deleted bool) {
 	h.mu.Lock()
 	s := h.servers[name]
-	if s == nil {
+	if s == nil || s.Temporary {
 		h.mu.Unlock()
 		return
 	}

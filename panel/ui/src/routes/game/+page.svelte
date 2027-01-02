@@ -8,8 +8,8 @@
 	import type { Queue, Queues } from '#lib/types.ts';
 
 	const s = $derived(app.server);
-	const name = $derived(s?.name);
-	const game = load<Queues>(() => name && `/api/servers/${name}/queues`);
+	const id = $derived(s?.id);
+	const game = load<Queues>(() => id && `/api/servers/${id}/queues`);
 	let typed = $state<number | null>(null);
 	let map = $state('');
 	let all = $state(false);
@@ -17,7 +17,7 @@
 	let open = $state('');
 
 	$effect(() => {
-		void name; // what was typed was meant for the other server
+		void id; // what was typed was meant for the other server
 		typed = null;
 		map = open = find = '';
 	});

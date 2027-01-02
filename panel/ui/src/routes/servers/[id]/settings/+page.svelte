@@ -1,12 +1,15 @@
 <script lang="ts">
+	import { page } from '$app/state';
+	import About from '#lib/About.svelte';
 	import Alerts from '#lib/Alerts.svelte';
 	import { answers, app } from '#lib/app.svelte.ts';
 	import Banner from '#lib/Banner.svelte';
 	import { count, words } from '#lib/format.ts';
 	import Head from '#lib/Head.svelte';
+	import { load } from '#lib/load.svelte.ts';
 	import { phone } from '#lib/phone.ts';
 	import { announce, chatWords, event, invite, limit, perCore } from '#lib/questions.ts';
-	import Tokens from '#lib/Tokens.svelte';
+	import type { Token } from '#lib/types.ts';
 
 	interface Settings {
 		code_set: boolean;
@@ -17,12 +20,15 @@
 	}
 	const longest = 512; // characters in an announcement
 
-	const s = $derived(app.server);
+	const id = $derived(page.params.id);
+	const s = $derived(app.servers?.find((v) => v.id === id));
 	const up = $derived(!!s && answers(s));
-	// The server is a new object with every live message. Its name is not, so what depends on the name is not read again each time.
-	const name = $derived(s?.name);
-	let set = $state.raw<Settings | null>(null);
-	let error = $state('');
+	const read = load<Settings>(() => (app.admin && up ? `/api/servers/${id}/settings` : null));
+	const set = $derived(read.value);
+	/** What the panel has of every server, also of one that never connected. */
+	const all = load<{ tokens: Token[] }>(() => (app.admin ? '/api/tokens' : null));
+	const about = $derived(all.value?.tokens.find((t) => t.id === id));
+	const label = $derived(s?.label ?? about?.label);
 	let code = $state('');
 	let codeError = $state('');
 	let places = $state<number | null>(null);
@@ -30,20 +36,7 @@
 	let text = $state('');
 
 	$effect(() => {
-		void app.changes;
-		if (!app.admin || !name || !up) return;
-		const asked = name;
-		app.get(`/api/servers/${asked}/settings`).then(
-			(r) => {
-				if (name !== asked) return;
-				set = r;
-				error = '';
-			},
-			(e) => (error = e.message)
-		);
-	});
-	$effect(() => {
-		void name; // another server has another code
+		void id; // another server has another code
 		code = codeError = '';
 	});
 	$effect(() => {
@@ -57,7 +50,7 @@
 			return;
 		}
 		try {
-			code = (await app.post(`/api/servers/${s!.name}/invite`)).code;
+			code = (await app.post(`/api/servers/${id}/invite`)).code;
 		} catch (e) {
 			codeError = (e as Error).message;
 		}
@@ -68,13 +61,21 @@
 	const length = $derived([...text].length);
 </script>
 
-<Head title="Settings" choose />
+{#if label}
+	<Head title="Settings" trail={[{ name: 'Servers', href: '/' }, { name: label, href: `/servers/${id}` }]} />
+{:else}
+	<Head title={all.value || !app.admin ? 'No such server' : 'Settings'} trail={[{ name: 'Servers', href: '/' }]} />
+{/if}
 {#if app.admin}
+	{#if phone.current && label}<p>Of {label} alone</p>{/if}
 	{#if s && !up}<Alerts server={s} />{/if}
 	{#if up && set && !set.code_set}
 		<Banner tone="warning" title="No invite code is set">Nobody new can make an account by themselves. Set a code to open sign-ups.</Banner>
 	{/if}
-	{#if error && up}<p class="help error" role="alert">{error}</p>{/if}
+	{#each [read.error, all.error].filter(Boolean) as text (text)}<p class="help error" role="alert">{text}</p>{/each}
+	{#if about && !s}
+		<Banner tone="info" title={about.seen ? `${about.label} is gone` : `${about.label} has never connected`}>Its other settings show up here while its agent is connected.</Banner>
+	{/if}
 	<div class="columns">
 		<div class="column">
 			{#if s}
@@ -122,7 +123,7 @@
 				<p class="small">More matches at once make skipped ticks likelier. The server still refuses a match when memory is short.</p>
 			</section>
 			{/if}
-			<div class="six"><Tokens /></div>
+			{#if about}<div class="six">{#key id}<About server={about} />{/key}</div>{/if}
 		</div>
 		{#if s}
 			<div class="column">
@@ -229,9 +230,6 @@
 	}
 	.field:disabled {
 		color: var(--aw-dim);
-	}
-	.columns :global(.six .panel) {
-		width: 100%;
 	}
 	@media (max-width: 999px) {
 		.columns {

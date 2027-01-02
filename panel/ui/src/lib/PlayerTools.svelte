@@ -33,7 +33,7 @@
 	type Options = { challenges: { name: string; title: string }[] | null; maps: { guid: string; name: string; modes: { mode: string; name: string }[] }[] | null };
 	type Item = { guid: string; name: string; rarity: string; owned: boolean; kind: string };
 
-	const at = $derived(`/api/servers/${s.name}`);
+	const at = $derived(`/api/servers/${s.id}`);
 	const rules = $derived(!!app.admin && !!s.game);
 	const avoids = load<{ avoids: Avoid[] | null; avoided_by: Avoid[] | null }>(() => `${at}/accounts/${encodeURIComponent(a.name)}/avoids`);
 	const options = load<Options>(() => (rules ? `${at}/player-options` : null));

@@ -68,6 +68,22 @@ The invite code is only in the answer to an admin's "Reveal", which is written i
 
 Two accounts can have names that differ only in capitals. The game server keeps a password for each and takes them for one player. The list shows them together, every action goes to the exact name that was chosen, and the page says which ones count for the player all the same.
 
+## Servers, their IDs and their settings
+
+A server has three names:
+
+| | | |
+|---|---|---|
+| ID | 12 random characters | in the panel's addresses and its API: `/servers/<id>`, `/api/servers/<id>/…`. It never changes |
+| Name in OTF | such as `chicago` | what the agent signs in with. The backups, the metrics, the audit log and the public status go by it, so it never changes either |
+| Name that people see | such as "Chicago" | an admin can change it at any time. Two servers may have the same one |
+
+**Every setting belongs to one server**: the server's page, "Settings". There are the invite code, the sign-in limit, the matches per core, the event, announcements, chat words, the name that people see, the public page and the agent's token. "Add a server" is on the page Servers, and so are the servers that are not connected yet.
+
+**A test server** comes and goes (`../infra/servers/README.md`, "A test server for a few hours"). An admin ticks it when adding the server, or changes it in its settings. Such a server has no metrics and so sets off no alert, its players get no history, no update is offered, and it leaves the list ten minutes after its last answer. Everything else works as on a real one.
+
+"Reveal" needs agent 0.4.1. OpenWatch says only that there is an invite code, and older agents pass that on. With one of those, replace the code to have one that you know.
+
 ## What an agent may use
 
 Whoever takes over a game server has its token. So each server has a limit for everything that an agent makes the panel keep or pay for, far above what a healthy one needs (`internal/hub/use.go`): messages and bytes, operations, entries in the audit log, uploads of backups (4 new files at once and one more every 6 hours, 512 MiB each), and images to look up. Past a limit the agent waits or is refused, and the other servers notice nothing. A backup or an update that an admin starts always has room for its own file. Of each server the panel keeps the newest 20 operations.
@@ -84,7 +100,7 @@ Each entry is signed together with the one before it (HMAC-SHA-256 with `AUDIT_K
 
 ## The public status
 
-It shows only the servers that an admin put there: Settings, "Agent tokens", "Show". A new server is not public. For any other name the answer is 404, as if there were no such server.
+It shows only the servers that an admin put there: the server's Settings, "This server", "Show". A new server is not public. For any other name the answer is 404, as if there were no such server.
 
 `GET /api/public/status` gives `{"servers": […]}`, and `GET /api/public/status/<server>` one of them:
 

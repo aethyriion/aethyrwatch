@@ -10,6 +10,9 @@ CREATE TABLE IF NOT EXISTS servers (
   accounts        integer
 );
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS public boolean NOT NULL DEFAULT false; -- on the public page
+-- What the panel's addresses have: it never changes, and says nothing of the region or the name. Each row gets its own.
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS id text NOT NULL UNIQUE DEFAULT left(replace(gen_random_uuid()::text, '-', ''), 12);
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS temporary boolean NOT NULL DEFAULT false; -- it comes and goes, as the test server
 
 CREATE TABLE IF NOT EXISTS sessions (
   id_hash  bytea PRIMARY KEY, -- SHA-256 of the cookie

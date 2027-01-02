@@ -7,7 +7,6 @@
 {#if app.admin}
 	<nav class="panel" aria-label="More pages">
 		<a href="/game">Game</a>
-		<a href="/settings">Settings</a>
 		<a href="/audit">Audit log</a>
 	</nav>
 {/if}

@@ -24,7 +24,7 @@ func TestBackupRetry(t *testing.T) {
 	defer store.Close()
 	p := startWith(t, &backups.Bucket{Store: config.BackupStore{Endpoint: store.URL, Bucket: "backups", KeyID: "AKID", Key: "x"}, HTTP: store.Client(), Now: time.Now})
 	token := auth.Random()
-	if err := p.hub.Add(t.Context(), "chicago", "Chicago", token); err != nil {
+	if err := p.hub.Add(t.Context(), "chicago", "Chicago", token, false); err != nil {
 		t.Fatal(err)
 	}
 	ws, _, err := websocket.Dial(t.Context(), "wss"+strings.TrimPrefix(p.url, "https")+"/api/agent/v1/connect", &websocket.DialOptions{HTTPClient: client(nil),

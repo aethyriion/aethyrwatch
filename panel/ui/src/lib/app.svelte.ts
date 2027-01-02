@@ -53,6 +53,7 @@ class App {
 	/** The panel's own connection to the browser. */
 	connected = $state(false);
 	now = $state(Date.now());
+	/** The IDs of the server that the lists are about, and of the one whose update is asked about. */
 	chosen = $state('');
 	question = $state.raw<Question | null>(null);
 	updating = $state('');
@@ -63,8 +64,8 @@ class App {
 	changes = $state(0);
 
 	admin = $derived(this.me?.role === 'admin');
-	/** The server that the lists and the settings are about. */
-	server = $derived(this.servers?.find((s) => s.name === this.chosen) ?? this.servers?.[0] ?? null);
+	/** The server that the lists are about. */
+	server = $derived(this.servers?.find((s) => s.id === this.chosen) ?? this.servers?.[0] ?? null);
 
 	#skew = 0;
 	#wait = 1000;
@@ -150,7 +151,7 @@ class App {
 	/** act changes something on a server. what says it for a lost answer: "kesk was being kicked". */
 	async act(server: Server, action: string, body: unknown, what: string, look = 'Look at the page before you try again.') {
 		try {
-			const res = await this.post(`/api/servers/${server.name}/actions/${action}`, body);
+			const res = await this.post(`/api/servers/${server.id}/actions/${action}`, body);
 			this.changes++;
 			return res;
 		} catch (e) {

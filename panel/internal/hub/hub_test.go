@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -91,6 +92,33 @@ func TestOutcome(t *testing.T) {
 	} {
 		if got := outcome(o); got != want {
 			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}
+
+// Catches: a test server that was deleted days ago and still says "offline" to the staff.
+func TestTemporaryServerGoes(t *testing.T) {
+	now := time.Now()
+	one := func(name string, temporary bool, silent time.Duration) *server {
+		return &server{Server: store.Server{ID: name, Name: name, Label: name, Temporary: temporary, StatusAt: now.Add(-silent)}}
+	}
+	h := &Hub{Location: time.UTC, servers: map[string]*server{}}
+	for _, s := range []*server{one("offline", false, 48*time.Hour), one("over", true, gone+time.Minute), one("restarts", true, time.Minute)} {
+		h.servers[s.Name] = s
+	}
+	var names []string
+	for _, v := range h.Views(wire.Admin) {
+		names = append(names, v.Name)
+	}
+	if want := []string{"offline", "restarts"}; !slices.Equal(names, want) {
+		t.Errorf("the staff see %v, want %v", names, want)
+	}
+	if len(h.Tokens()) != 3 {
+		t.Error("its token cannot be replaced any more")
+	}
+	for _, s := range h.Samples() {
+		if s.Server != "offline" {
+			t.Errorf("there is a figure of %s", s.Server)
 		}
 	}
 }

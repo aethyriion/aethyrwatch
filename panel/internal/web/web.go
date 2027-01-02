@@ -78,6 +78,9 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("GET /api/public/status", s.publicStatus)
 	mux.HandleFunc("GET /api/public/status/{server}", s.publicStatus)
 	for _, r := range s.routes() {
+		if strings.Contains(r.pattern, "{server}") {
+			r.handler = s.byID(r.handler)
+		}
 		mux.Handle(r.pattern, s.guard(r.role, r.handler))
 	}
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, _ *http.Request) {
@@ -135,7 +138,7 @@ func (s *Server) routes() []route {
 		{"GET /api/tokens", wire.Admin, s.tokens},
 		{"POST /api/tokens", wire.Admin, s.addServer},
 		{"POST /api/tokens/{server}", wire.Admin, s.rotate},
-		{"POST /api/tokens/{server}/public", wire.Admin, s.setPublic},
+		{"POST /api/tokens/{server}/details", wire.Admin, s.describe},
 	}
 	for name, a := range actions {
 		list = append(list, route{"POST /api/servers/{server}/actions/" + name, a.role, func(w http.ResponseWriter, r *http.Request, who *store.Session) error {
@@ -214,6 +217,19 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, _ *store.Session
 		return err
 	}
 	return reply(w, map[string]string{"next": next})
+}
+
+// byID finds the server of an address, which has its ID. The handler gets the name instead: the agents, the audit log and the
+// backups go by that.
+func (s *Server) byID(next signedIn) signedIn {
+	return func(w http.ResponseWriter, r *http.Request, who *store.Session) error {
+		name, ok := s.Hub.Name(r.PathValue("server"))
+		if !ok {
+			return problem{http.StatusNotFound, "there is no such server"}
+		}
+		r.SetPathValue("server", name)
+		return next(w, r, who)
+	}
 }
 
 // view finds a server that the staff can see.
@@ -425,6 +441,9 @@ func (s *Server) serverLog(w http.ResponseWriter, r *http.Request, who *store.Se
 	return reply(w, log)
 }
 
+// masked is what OpenWatch says in place of the invite code. Agents before 0.4.1 pass that on.
+const masked = "<set>"
+
 // invite shows the invite code to one admin. It goes into this one answer and nowhere else.
 func (s *Server) invite(w http.ResponseWriter, r *http.Request, who *store.Session) error {
 	v, err := s.view(r, who.Role)
@@ -441,7 +460,10 @@ func (s *Server) invite(w http.ResponseWriter, r *http.Request, who *store.Sessi
 		if json.Unmarshal(res.Result, &secrets) != nil {
 			return "", hub.AgentError("the server's answer is not valid")
 		}
-		code = secrets[setCode]
+		if code = secrets[setCode]; code == masked {
+			code = ""
+			return "", hub.AgentError("this server's agent is too old to read the code: OpenWatch only says that there is one. Replace it to have one that you know")
+		}
 		return "", nil
 	})
 	if err != nil {
@@ -523,8 +545,9 @@ func (s *Server) tokens(w http.ResponseWriter, _ *http.Request, _ *store.Session
 // addServer makes a server and its token. The answer is the only place that ever has the token.
 func (s *Server) addServer(w http.ResponseWriter, r *http.Request, who *store.Session) error {
 	var in struct {
-		Name  string `json:"name"`
-		Label string `json:"label"`
+		Name      string `json:"name"`
+		Label     string `json:"label"`
+		Temporary bool   `json:"temporary"`
 	}
 	if err := body(r, &in); err != nil {
 		return err
@@ -537,7 +560,7 @@ func (s *Server) addServer(w http.ResponseWriter, r *http.Request, who *store.Se
 	}
 	token := auth.Random()
 	err := s.record(who, in.Name, "add-server", "Added the server "+in.Label+" and made its agent token", "", func(ctx context.Context) (string, error) {
-		return "", s.Hub.Add(ctx, in.Name, in.Label, token)
+		return "", s.Hub.Add(ctx, in.Name, in.Label, token, in.Temporary)
 	})
 	if errors.Is(err, store.ErrExists) {
 		return problem{http.StatusConflict, err.Error()}
@@ -550,9 +573,6 @@ func (s *Server) addServer(w http.ResponseWriter, r *http.Request, who *store.Se
 
 func (s *Server) rotate(w http.ResponseWriter, r *http.Request, who *store.Session) error {
 	name, token := r.PathValue("server"), auth.Random()
-	if !wire.ServerName.MatchString(name) {
-		return problem{http.StatusNotFound, "there is no such server"}
-	}
 	err := s.record(who, name, "rotate-token", "Replaced the agent token", "", func(ctx context.Context) (string, error) {
 		return "", s.Hub.Rotate(ctx, name, token)
 	})
@@ -565,24 +585,34 @@ func (s *Server) rotate(w http.ResponseWriter, r *http.Request, who *store.Sessi
 	return reply(w, map[string]string{"token": token})
 }
 
-func (s *Server) setPublic(w http.ResponseWriter, r *http.Request, who *store.Session) error {
-	var in struct {
-		Public *bool `json:"public"`
-	}
+// describe changes one thing that staff say of a server: its label, whether it is on the public page, or whether it is temporary.
+func (s *Server) describe(w http.ResponseWriter, r *http.Request, who *store.Session) error {
+	var in store.Describe
 	if err := body(r, &in); err != nil {
 		return err
 	}
-	name, text := r.PathValue("server"), "Put the server on the public page"
-	if !wire.ServerName.MatchString(name) {
-		return problem{http.StatusNotFound, "there is no such server"}
+	name := r.PathValue("server")
+	var action, text string
+	given := 0
+	if in.Label != nil {
+		given++
+		if err := need("label", *in.Label, 40); err != nil {
+			return problem{http.StatusBadRequest, err.Error()}
+		}
+		action, text = "rename-server", "Renamed the server to "+*in.Label
 	}
-	if in.Public == nil {
+	if in.Public != nil {
+		given++
+		action, text = "public", map[bool]string{true: "Put the server on the public page", false: "Took the server off the public page"}[*in.Public]
+	}
+	if in.Temporary != nil {
+		given++
+		action, text = "temporary", map[bool]string{true: "Marked it as a test server", false: "Marked it as a real server"}[*in.Temporary]
+	}
+	if given != 1 {
 		return problem{http.StatusBadRequest, "the request is not valid"}
 	}
-	if !*in.Public {
-		text = "Took the server off the public page"
-	}
-	err := s.record(who, name, "public", text, "", func(ctx context.Context) (string, error) { return "", s.Hub.SetPublic(ctx, name, *in.Public) })
+	err := s.record(who, name, action, text, "", func(ctx context.Context) (string, error) { return "", s.Hub.Describe(ctx, name, in) })
 	if errors.Is(err, store.ErrNone) {
 		return problem{http.StatusNotFound, "there is no such server"}
 	}

@@ -5,8 +5,8 @@
 	import type { Changes } from '#lib/types.ts';
 
 	const s = $derived(app.server);
-	const name = $derived(s?.name);
-	const changes = load<Changes>(() => name && `/api/servers/${name}/changes`);
+	const id = $derived(s?.id);
+	const changes = load<Changes>(() => id && `/api/servers/${id}/changes`);
 	const now = $derived(changes.value);
 
 	const list = $derived.by(() => {
@@ -20,8 +20,8 @@
 		}
 		for (const a of now.arcade ?? []) rows.push({ what: `Arcade slot ${a.slot}`, is: a.name || 'empty', href: '/game/arcade' });
 		if (now.competitive_season) rows.push({ what: 'Competitive season', is: String(now.competitive_season), href: '/game/season' });
-		if (now.login_limit !== null) rows.push({ what: 'Sign-in limit', is: now.login_limit ? String(now.login_limit) : 'none', href: '/settings' });
-		if (now.settings?.length) rows.push({ what: 'Settings', is: now.settings.map((v) => v.name.replace(/^OW174_/, '').toLowerCase().replaceAll('_', ' ')).join(', '), href: '/settings' });
+		if (now.login_limit !== null) rows.push({ what: 'Sign-in limit', is: now.login_limit ? String(now.login_limit) : 'none', href: `/servers/${id}/settings` });
+		if (now.settings?.length) rows.push({ what: 'Settings', is: now.settings.map((v) => v.name.replace(/^OW174_/, '').toLowerCase().replaceAll('_', ' ')).join(', '), href: `/servers/${id}/settings` });
 		return rows;
 	});
 </script>

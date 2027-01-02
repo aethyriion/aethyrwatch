@@ -4,18 +4,24 @@
 	import { recent } from '#lib/audit.ts';
 	import Badge from '#lib/Badge.svelte';
 	import { forAdmin, forModerator, glance } from '#lib/facts.ts';
-	import { brief, count, minutes } from '#lib/format.ts';
+	import { ago, brief, count, minutes } from '#lib/format.ts';
 	import Head from '#lib/Head.svelte';
+	import { load } from '#lib/load.svelte.ts';
 	import { phone } from '#lib/phone.ts';
 	import ServerButtons from '#lib/ServerButtons.svelte';
 	import StateBadge from '#lib/StateBadge.svelte';
 	import Stats from '#lib/Stats.svelte';
-	import type { Entry } from '#lib/types.ts';
+	import TokenDialog from '#lib/TokenDialog.svelte';
+	import type { Entry, Token } from '#lib/types.ts';
 
 	const servers = $derived(app.servers ?? []);
 	const one = $derived(servers.length === 1 ? servers[0] : null);
 	const several = $derived(servers.length > 1);
 	let entries = $state.raw<Entry[]>([]);
+	let adding = $state(false);
+	/** Those that have a token and are not in the list: their agent never connected, or a test server is gone. */
+	const all = load<{ tokens: Token[] }>(() => (app.admin ? '/api/tokens' : null));
+	const absent = $derived((all.value?.tokens ?? []).filter((t) => !servers.some((s) => s.id === t.id)));
 
 	$effect(() => {
 		void app.changes;
@@ -28,18 +34,19 @@
 </script>
 
 <Head title="Servers" />
-{#each servers as s (s.name)}
+{#each servers as s (s.id)}
 	{#if one}<Alerts server={s} />{/if}
-	<section class="panel" aria-labelledby="server-{s.name}">
+	<section class="panel" aria-labelledby="server-{s.id}">
 		<div class={['top', { tall: one && app.admin }]}>
-			<h2 id="server-{s.name}"><a href="/servers/{s.name}">{s.label}</a></h2>
+			<h2 id="server-{s.id}"><a href="/servers/{s.id}">{s.label}</a></h2>
 			<StateBadge server={s} />
+			{#if s.temporary}<Badge>Test server</Badge>{/if}
 			{#if s.update && !phone.current}<Badge>Update ready: {s.update.id}</Badge>{/if}
 			{#if one && app.admin}<div class="strip push" aria-hidden="true"></div>{/if}
 			{#if app.admin && !phone.current}
 				<div class={one ? '' : 'push'}>
-					{#if s.operation}<a class="button" href="/servers/{s.name}/update">See progress</a>
-					{:else if !answers(s)}<a class="button" href="/servers/{s.name}">See details</a>
+					{#if s.operation}<a class="button" href="/servers/{s.id}/update">See progress</a>
+					{:else if !answers(s)}<a class="button" href="/servers/{s.id}">See details</a>
 					{:else}<ServerButtons server={s} />{/if}
 				</div>
 			{/if}
@@ -54,16 +61,9 @@
 {:else}
 	<section class="panel">
 		<h3 class="strong">No server has connected yet</h3>
-		<p class="reading">New servers are made in OTF. One shows up here when its agent first connects.{#if app.admin} Its token is made in <a class="link" href="/settings">Settings</a>.{/if}</p>
-	</section>
-{/each}
-
-{#if several && app.admin && !phone.current}
-	<section class="panel">
-		<h3 class="strong adding">Adding a region</h3>
 		<p class="reading">New servers are made in OTF. One shows up here when its agent first connects.</p>
 	</section>
-{/if}
+{/each}
 
 {#if app.admin && one && !phone.current}
 	<div class="columns">
@@ -87,6 +87,25 @@
 			</ul>
 		</section>
 	</div>
+{/if}
+
+{#if app.admin}
+	<section class="panel" aria-labelledby="add">
+		<div class="top">
+			<h2 id="add">Another server</h2>
+			<button class="button push" onclick={() => (adding = true)}>Add a server</button>
+		</div>
+		<p class="reading">It gets a token here and is made in OTF. It shows up above when its agent first connects.</p>
+		{#if absent.length}
+			<ul class="absent">
+				{#each absent as t (t.id)}
+					<li><div><b>{t.label}</b><p>{t.name}, {t.seen ? `last seen ${ago(t.seen, app.now)}` : 'never connected'}</p></div><a class="button little" href="/servers/{t.id}/settings">Settings<span class="sr"> of {t.label}</span></a></li>
+				{/each}
+			</ul>
+		{/if}
+		{#if all.error}<p class="help error" role="alert">{all.error}</p>{/if}
+	</section>
+	{#if adding}<TokenDialog close={() => (adding = false)} />{/if}
 {/if}
 
 {#if !app.admin}
@@ -133,12 +152,6 @@
 		height: 60px;
 		border-radius: 10px;
 		background: var(--aw-raise) url('#lib/art/strip.svg') center / 330px 60px no-repeat;
-	}
-	.adding {
-		margin-bottom: 4px;
-	}
-	.link {
-		text-decoration: underline;
 	}
 	.columns {
 		display: grid;
@@ -196,6 +209,24 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+	.absent {
+		margin-top: 14px;
+	}
+	.absent li {
+		align-items: center;
+		height: auto;
+		padding: 10px 0;
+	}
+	.absent li:last-child {
+		padding-bottom: 0;
+	}
+	.absent b {
+		font: var(--aw-text-data-strong);
+		color: var(--aw-bright);
+	}
+	.absent p {
+		font: var(--aw-text-small);
 	}
 	time {
 		color: var(--aw-bright);
