@@ -36,29 +36,29 @@ const aimCosSlack = 1e-9
 // aimScopeState is the state that scales the client's sensitivity while it is on: a scope (nodes' presentation states, AimSpeed).
 const aimScopeState = "STUStatescriptStateAimSpeed"
 
+// RawAim carries pre-clamp wire aim angles and HoldClick diagnostics for anti-cheat inspection
+// while gameplay uses the clamped command.
+type RawAim struct {
+	Command      commands.Command
+	HasClickInfo bool
+	ClickOff     float64
+	ClickHeld    bool
+	FrameGap     int
+}
+
 type aimPlayer struct {
-	collector *aimstat.Collector
-	name      string
-	hero      string
+	player        Combatant
+	collector     *aimstat.Collector
+	name          string
+	hero          string
+	prevSecondary bool
 	// mapOnly is the map of mapOf, the collision the last command's rays were cast in, without its objects (aimSee).
 	mapOf, mapOnly *collision.World
 	// walls are the map's triangles that last hid the enemies, by their place in the frame (aimSee): a hint, right or not.
 	walls [aimstat.MaxTargets]collision.Wall
 }
 
-// NoteClick counts a click for the player's statistics: how many degrees it lay off the crosshair's way, and whether its shot was put
-// back on it (commands.Command.HoldClick). A player's first command has made no collector yet and is not counted.
-func (c *Combat) NoteClick(p Combatant, off float64, held bool) {
-	if ap := c.aim[p.Slot()]; ap != nil {
-		ap.collector.Click(off, held)
-	}
-}
-
-// probeAim feeds one command of a player to its collector.
-func (c *Combat) probeAim(p Combatant, command commands.Command) {
-	if sideOf(p) != "client" {
-		return
-	}
+func (c *Combat) aimPlayerOf(p Combatant) *aimPlayer {
 	slot := p.Slot()
 	ap := c.aim[slot]
 	if ap == nil {
@@ -69,11 +69,58 @@ func (c *Combat) probeAim(p Combatant, command commands.Command) {
 		if c.aim == nil {
 			c.aim = map[int]*aimPlayer{}
 		}
-		ap = &aimPlayer{collector: aimstat.New(cfg)}
+		ap = &aimPlayer{player: p}
+		if c.cfg.OnAimViolation != nil {
+			cfg.OnViolation = func(v aimstat.LiveViolation) {
+				c.cfg.OnAimViolation(ap.player, v)
+			}
+		}
+		ap.collector = aimstat.New(cfg)
 		c.aim[slot] = ap
 	}
+	ap.player = p
 	ap.name = p.Name()
+	return ap
+}
+
+// BreakAim resets a player's aim continuity and active detection window (on death, respawn, hero switch, or teleport).
+func (c *Combat) BreakAim(p Combatant) {
+	if c == nil || p == nil {
+		return
+	}
+	if ap := c.aim[p.Slot()]; ap != nil {
+		ap.prevSecondary = false
+		ap.collector.Break()
+	}
+}
+
+// BreakAimAll resets every tracked player's aim continuity (e.g. when a match pauses).
+func (c *Combat) BreakAimAll() {
+	if c == nil {
+		return
+	}
+	for _, ap := range c.aim {
+		ap.prevSecondary = false
+		ap.collector.Break()
+	}
+}
+
+// NoteClick counts a click for the player's statistics: how many degrees it lay off the crosshair's way, and whether its shot was put
+// back on it (commands.Command.HoldClick). A player's first command has made no collector yet and is not counted.
+func (c *Combat) NoteClick(p Combatant, off float64, held bool) {
+	if ap := c.aim[p.Slot()]; ap != nil {
+		ap.collector.Click(off, held)
+	}
+}
+
+// probeAim feeds one command of a player to its collector, preserving raw pre-clamp click angles and wire pitch.
+func (c *Combat) probeAim(p Combatant, command commands.Command, raw RawAim) {
+	if sideOf(p) != "client" {
+		return
+	}
+	ap := c.aimPlayerOf(p)
 	if !p.HasBody() || c.IsDead(p) {
+		ap.prevSecondary = false
 		ap.collector.Break()
 		return
 	}
@@ -81,9 +128,18 @@ func (c *Combat) probeAim(p Combatant, command commands.Command) {
 		c.aimTick, c.aimTargets = c.tick, c.appendTargets(c.aimTargets[:0]) // read here alone
 	}
 	aimYaw, aimPitch := command.Aim()
+	if raw.Command.HasClick {
+		aimYaw, aimPitch = raw.Command.ClickYaw, raw.Command.ClickPitch
+	}
+	// Count rising-edge secondary presses so rapid secondary-fire attacks are observed
+	// without counting continuously held secondary abilities (e.g. barriers, beams, or scopes).
+	secondaryHeld := command.Buttons&commands.Secondary != 0
+	secondaryTap := secondaryHeld && !ap.prevSecondary
+	ap.prevSecondary = secondaryHeld
 	f := &c.aimFrame
-	f.Number, f.Yaw, f.Pitch, f.Fire, f.N = command.Frame, aimYaw, aimPitch, command.Buttons&commands.Fire != 0, 0
-	f.HasClick, f.ViewYaw, f.ViewPitch = command.HasClick, command.Yaw, command.Pitch
+	f.Number, f.Yaw, f.Pitch, f.Fire, f.N = command.Frame, aimYaw, aimPitch, (command.Buttons&commands.Fire != 0) || secondaryTap, 0
+	f.HasClick, f.ViewYaw, f.ViewPitch = raw.Command.HasClick, command.Yaw, command.Pitch
+	f.RawPitch, f.HasRawPitch = raw.Command.Pitch, true
 	f.Scoped = false
 	if script := steeredScript(p); script != nil {
 		_, f.Scoped = script.ActiveState(aimScopeState)
@@ -109,6 +165,9 @@ func (c *Combat) probeAim(p Combatant, command commands.Command) {
 		f.N++
 	}
 	ap.collector.Add(f)
+	if raw.HasClickInfo {
+		ap.collector.ClickFrame(raw.ClickOff, raw.ClickHeld, raw.FrameGap)
+	}
 }
 
 // aimToward is the unit direction from the eye to the middle of a target's capsule and the distance.

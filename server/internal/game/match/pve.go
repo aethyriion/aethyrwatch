@@ -67,8 +67,13 @@ func (m *Match) missionRoster(team int) []uint64 {
 	if m.waves == nil || m.waves.mission.AllHeroes {
 		return nil
 	}
-	if rule, ok := m.teamRules[team]; ok && rule.HeroClass == "STUGameModeAvailableHeroesSpecific" {
-		return append([]uint64{}, rule.Heroes...)
+	if rule, ok := m.teamRules[team]; ok {
+		switch rule.HeroClass {
+		case "STUGameModeAvailableHeroesSpecific":
+			return append([]uint64{}, rule.Heroes...)
+		case "STUGameModeAvailableHeroesNotSpecific", "STUGameModeAvailableHeroesAll":
+			return nil
+		}
 	}
 	if m.deps.Graphs != nil {
 		if mode, ok := m.deps.Graphs.Mode(m.maps.ModeGUID); ok {
@@ -133,14 +138,17 @@ func (p *Player) npc() bool {
 	return p.bot != nil && !playable
 }
 
-// startWaves sets up the mission of a match of a mission's mode, from its queue card: its waves, and the heroes it offers (an
-// All Heroes card offers every hero, the story the map's list for the mode).
+// startWaves sets up the mission of a match of a mission's mode, from its queue card or its custom game's mode settings: its waves,
+// and the heroes it offers (All Heroes offers every hero, the story the map's list for the mode).
 func (m *Match) startWaves() {
 	host, ok := archives.HostOf(m.maps.ModeGUID)
 	if !ok {
 		return
 	}
 	mission := host.Of(m.card)
+	if m.custom.On {
+		mission = host.Room(m.custom.ModeRules)
+	}
 	m.waves = &waveRun{mission: mission, host: host, told: map[*Player]bool{}, survived: -1}
 	m.logf("mission %X: difficulty %d, all heroes %v", m.maps.ModeGUID, mission.Difficulty, mission.AllHeroes)
 }
@@ -472,7 +480,7 @@ func across(a, b [3]float64) float64 { return math.Hypot(a[0]-b[0], a[2]-b[2]) }
 // from the message's success parameter 0x3AE (0x100B n95; 0x105C n3 sends it true as the players leave in the dropship, n100
 // false), true for the players (team 0), false for the Talon side. DATA for the flow; a mission's graph names no team itself.
 func (m *Match) nameMissionWinner() {
-	if m.waves == nil || m.winner.IsSet() {
+	if m.waves == nil || m.winner.IsSet() || m.mode == nil {
 		return
 	}
 	// the instance that keeps the stage keeps the result too: 0x100B's own, Storm Rising's common script 0x197B (its 0x71B entry

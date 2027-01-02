@@ -192,6 +192,59 @@ func (m *Match) changeTeam(p *Player, team int) error {
 	case m.isAITeam(team) || m.teamPlayers(team, p) >= m.maps.TeamSizes[team]:
 		return gamehost.ErrTeamFull // a team the card gives to the AI has no player seat (matchmaker.QueueRules.HumanSizes)
 	}
+	m.putOnTeam(p, team)
+	switch {
+	case !p.hasBody:
+		p.mover = p.newMover()
+	case m.combat.IsDead(p):
+		// the respawn asks for the new team's point (the spawn manager answers by the asker's team), or comes at p.spawn
+	case p.RespawnFromGraph():
+		m.deliver(p.body, guidname.MessageComeBack, nil, GameModeEntity)
+	default:
+		at := p.spawn
+		m.switchHeroAt(p, p.hero, &at)
+	}
+	m.logf("%s changed team", p.Describe())
+	return nil
+}
+
+// ForceTeam implements server.TeamChanger: an admin's .team and .forcejoin put the player on a team, or with gamehost.OtherTeam on the
+// one it is not on, whatever room the team has. A living hero gets a new body where it stands, with the health and the ultimate charge it
+// had: its clients take a body's team from its create.
+func (m *Match) ForceTeam(sp server.Player, team int) (int, error) {
+	p := m.playerOf(sp)
+	switch {
+	case p == nil || p.bot != nil || p.gone:
+		return 0, gamehost.ErrNotPlaying
+	case m.maps.FreeForAll || p.spectator():
+		return 0, gamehost.ErrNoTeam
+	case team == gamehost.OtherTeam:
+		team = 1 - p.team
+	}
+	if team == p.team {
+		return team, nil
+	}
+	m.record(map[string]any{"t": "forceteam", "p": p.name, "k": m.tick, "team": team})
+	m.putOnTeam(p, team)
+	switch {
+	case !p.hasBody:
+		p.mover = p.newMover()
+	case !m.combat.IsDead(p):
+		lost := 0.0
+		if v := m.combat.VitalsOf(p); v != nil {
+			lost = v.MostTotal() - v.Total()
+		}
+		m.switchHero(p, p.hero)
+		if v := m.combat.VitalsOf(p); v != nil && lost > 0 {
+			v.Damage(min(lost, v.Total()-1))
+		}
+	}
+	m.logf("%s is put on the team", p.Describe())
+	return team, nil
+}
+
+// putOnTeam puts the player on the team of the match in all but its body.
+func (m *Match) putOnTeam(p *Player, team int) {
 	if m.hasTeamParticipantSlots() {
 		p.teamSlot = m.nextTeamParticipantSlot(team)
 	}
@@ -218,26 +271,13 @@ func (m *Match) changeTeam(p *Player, team int) error {
 			viewer.out.QueueReliable(messages.GameStructID, m.gameStructMessage(viewer))
 		}
 	}
-	switch {
-	case !p.hasBody:
-		p.mover = p.newMover()
-	case m.combat.IsDead(p):
-		// the respawn finds the new team's place, by its request or from p.spawn
-	case p.RespawnFromGraph():
-		m.deliver(p.body, guidname.MessageComeBack, nil, GameModeEntity)
-	default:
-		at := p.spawn
-		m.switchHeroAt(p, p.hero, &at)
-	}
-	m.logf("%s changed team", p.Describe())
-	return nil
 }
 
 // teamPlayers is how many players the team has besides p, without the hero bots and those who left.
 func (m *Match) teamPlayers(team int, p *Player) int {
 	n := 0
 	for _, q := range m.players {
-		if q != p && !q.gone && q.bot == nil && q.team == team {
+		if q != p && !q.gone && q.bot == nil && q.with == 0 && q.team == team {
 			n++
 		}
 	}

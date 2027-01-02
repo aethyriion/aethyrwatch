@@ -19,7 +19,6 @@ import (
 	"openwatch/internal/admin"
 	"openwatch/internal/cleanpolicy"
 	"openwatch/internal/game/aimstat"
-	"openwatch/internal/game/guidname"
 	"openwatch/internal/lobby"
 	"openwatch/internal/logx"
 	"openwatch/internal/paths"
@@ -78,6 +77,42 @@ func resolveIntegrity(cfg Config) (Config, error) {
 	} else if cfg.IntegrityPoll < 0 {
 		return cfg, fmt.Errorf("integrity poll %v: must not be negative", cfg.IntegrityPoll)
 	}
+	cfg.IntegrityAutoBan = strings.ToLower(strings.TrimSpace(cfg.IntegrityAutoBan))
+	if cfg.IntegrityAutoBan == "" {
+		if cfg.IntegrityMode == lobby.IntegrityEnforce {
+			cfg.IntegrityAutoBan = AutoBanEnforce
+		} else {
+			cfg.IntegrityAutoBan = AutoBanOff
+		}
+	}
+	switch cfg.IntegrityAutoBan {
+	case AutoBanEnforce, AutoBanOff:
+	default:
+		return cfg, fmt.Errorf("integrity autoban %q: use enforce or off", cfg.IntegrityAutoBan)
+	}
+	cfg.IntegrityDLLManifest = strings.TrimSpace(cfg.IntegrityDLLManifest)
+	if cfg.IntegrityDLLManifest != "" {
+		if _, _, err := parseDLLManifestSpec(cfg.IntegrityDLLManifest); err != nil {
+			return cfg, fmt.Errorf("integrity dll manifest: %w", err)
+		}
+	}
+	if len(cfg.BanFeeds) > 0 {
+		clean := make([]string, 0, len(cfg.BanFeeds))
+		for _, spec := range cfg.BanFeeds {
+			spec = strings.TrimSpace(spec)
+			if spec == "" {
+				continue
+			}
+			if _, err := parseBanFeedSpec(spec); err != nil {
+				return cfg, fmt.Errorf("ban feed %q: %w", spec, err)
+			}
+			clean = append(clean, spec)
+		}
+		if len(clean) > signon.MaxSubscribedFeeds {
+			return cfg, fmt.Errorf("%d ban feeds exceeds maximum %d", len(clean), signon.MaxSubscribedFeeds)
+		}
+		cfg.BanFeeds = clean
+	}
 	return cfg, nil
 }
 
@@ -93,7 +128,7 @@ func openIntegrity(p paths.Paths, log logx.Logger) (*telemetry.Log, error) {
 	}, time.Now)
 }
 
-func buildIntegrityDisclosure(cfg Config, hasCleanPolicy bool, policyHash string) *signon.IntegrityDisclosure {
+func buildIntegrityDisclosure(cfg Config, hasCleanPolicy bool, policyHash string, hasDeviceStore bool) *signon.IntegrityDisclosure {
 	if cfg.IntegrityMode == "" || cfg.IntegrityMode == lobby.IntegrityOff {
 		return nil
 	}
@@ -101,6 +136,7 @@ func buildIntegrityDisclosure(cfg Config, hasCleanPolicy bool, policyHash string
 	if poll <= 0 {
 		poll = lobby.DefaultIntegrityPollInterval
 	}
+	autoBan := cfg.IntegrityMode == lobby.IntegrityEnforce && cfg.IntegrityAutoBan == AutoBanEnforce
 	d := &signon.IntegrityDisclosure{
 		Version: signon.IntegrityDisclosureVersion,
 		Mode:    cfg.IntegrityMode,
@@ -112,6 +148,8 @@ func buildIntegrityDisclosure(cfg Config, hasCleanPolicy bool, policyHash string
 			Attestation:  true,
 			Handles:      cfg.IntegrityHandles && len(cfg.IntegrityDenylist) > 0,
 			WindowHashes: len(cfg.IntegrityWindowRules) > 0,
+			AutoBan:      autoBan,
+			DeviceTokens: hasDeviceStore,
 		},
 		PollSeconds:   int(poll.Seconds()),
 		RetentionDays: integrityDays,
@@ -149,21 +187,16 @@ func (srv *Server) lookupIntegrityConsent(expectedDigest string) func(account st
 	}
 }
 
-// enforceIntegrity kicks a session on a confirmed integrity detection when IntegrityMode is "enforce".
-// It never automatically bans or permanently sanctions accounts; every kick is appended to the audit log.
+// enforceIntegrity applies tiered anti-cheat enforcement on a confirmed integrity detection when IntegrityMode is "enforce".
 func (srv *Server) enforceIntegrity(sess *lobby.Session, reason string) {
-	acc := sess.Account()
-	if acc == nil {
-		sess.Kick(guidname.TextKickedByAdmin)
-		return
-	}
-	srv.log.Warnf("[integrity] Enforcing kick on %s: %s", acc.Name, reason)
-	if srv.security != nil {
-		if err := srv.security.record("integrity", "integrity.kick", map[string]string{"name": acc.Name, "reason": reason}); err != nil {
-			srv.log.Warnf("[integrity] Audit record failed for kick on %s: %v", acc.Name, err)
+	account := ""
+	if sess != nil {
+		if acc := sess.Account(); acc != nil {
+			account = acc.Name
 		}
 	}
-	srv.kick(acc.Name, guidname.TextKickedByAdmin)
+	tier := lobby.IntegrityDetectionTier(reason)
+	srv.enforceAntiCheat(account, reason, tier, sess)
 }
 
 // updateIntegrityPolicyHash populates PolicyHash on the active signon disclosure once the clean policy is ready.
@@ -189,6 +222,7 @@ type integrityModuleRow struct {
 
 type integrityStatusReply struct {
 	Mode              string                      `json:"mode"`
+	AutoBanMode       string                      `json:"auto_ban_mode,omitempty"`
 	Enabled           bool                        `json:"enabled"`
 	PollSeconds       int                         `json:"poll_seconds,omitempty"`
 	StrictDLL         bool                        `json:"strict_dll"`
@@ -245,6 +279,7 @@ func (srv *Server) registerIntegrityActs(a *admin.Server) {
 		}
 		reply := integrityStatusReply{
 			Mode:            mode,
+			AutoBanMode:     srv.autoBanMode(),
 			Enabled:         mode == lobby.IntegrityLog || mode == lobby.IntegrityEnforce,
 			StrictDLL:       srv.cfg.IntegrityStrictDLL,
 			Handles:         srv.cfg.IntegrityHandles,
@@ -355,6 +390,8 @@ func (srv *Server) registerIntegrityActs(a *admin.Server) {
 		}
 		return aimStatsRecentReply{Matches: rows}, nil
 	}, "limit", "review_only", "player")
+
+	srv.registerAntiCheatActs(a)
 }
 
 func readIntegrityDetections(dir, account string, limit int) ([]integrityDetectionRow, error) {
@@ -443,17 +480,17 @@ func isStoredIntegrityDetection(id uint32, name string, rawValue json.RawMessage
 	var val map[string]any
 	parsed := json.Unmarshal(rawValue, &val) == nil
 	if id == 38202 {
-		if parsed {
-			if b, ok := val["selfTest"].(bool); ok && b {
-				return false
-			}
-			if check, ok1 := val["check"].(float64); ok1 && int(check) == 115 {
-				if code, ok2 := val["code"].(float64); ok2 && (int(code) == 0 || int(code) == 2) {
-					return false
-				}
-			}
+		if !parsed {
+			return false
 		}
-		return true
+		if b, ok := val["detection"].(bool); ok && b {
+			return true
+		}
+		if check, ok := val["check"].(float64); ok && check >= 0 {
+			_, known := lobby.IntegrityCheckKind(uint64(check))
+			return known
+		}
+		return false
 	}
 	if !parsed {
 		return false

@@ -49,16 +49,20 @@ func (c *Component) recent(at int) bool { return at != 0 && at >= c.Frame }
 
 // underTold runs fn, as a told run when told says so and none is on yet.
 func (c *Component) underTold(told bool, fn func()) {
-	if told && !c.told {
-		mark := func(on bool) {
-			if c.Mark != nil {
-				c.Mark(on)
-			}
-			c.told = on
-		}
-		mark(true)
-		defer mark(false)
+	if !told || c.told {
+		fn()
+		return
 	}
+	if c.Mark != nil {
+		c.Mark(true)
+	}
+	c.told = true
+	defer func() {
+		if c.Mark != nil {
+			c.Mark(false)
+		}
+		c.told = false
+	}()
 	fn()
 }
 

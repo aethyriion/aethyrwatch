@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"openwatch/internal/game/aimstat"
 	"openwatch/internal/game/bots"
 	"openwatch/internal/game/clientconst"
 	"openwatch/internal/game/commands"
@@ -140,4 +141,132 @@ func TestClampCommandAimRespectsViewLockAndSteer(t *testing.T) {
 	if gotBare.ClickPitch != -16202 || gotBare.Pitch != -16202 {
 		t.Fatalf("bare mover clamp: got Pitch=%d ClickPitch=%d, want -16202", gotBare.Pitch, gotBare.ClickPitch)
 	}
+}
+
+func TestCommandRawPreservesImpossiblePitchBeforeClamp(t *testing.T) {
+	t.Parallel()
+	shooter := &aimProbePlayer{told: newTold(0, 0x301), team: 0, feet: Vec{0, 0, 0}, mv: testCombatMover()}
+	arena := &aimProbeArena{players: []Combatant{shooter}}
+	var violations []aimstat.LiveViolation
+	c := &Combat{
+		cfg: Config{
+			Arena: arena,
+			OnAimViolation: func(_ Combatant, v aimstat.LiveViolation) {
+				violations = append(violations, v)
+			},
+		},
+		tick:       100,
+		vitals:     map[uint32]*Vitals{},
+		aimTargets: []Target{},
+		aimTick:    100,
+	}
+
+	for frame := uint32(1); frame <= 10; frame++ {
+		c.Command(shooter, commands.Command{Frame: frame, Yaw: 0, Pitch: 20000, Subframe: commands.NoSubframe})
+	}
+	if len(violations) != 1 || violations[0].Tier != aimstat.TierA || violations[0].Reason != aimstat.ReasonImpossiblePitch {
+		t.Fatalf("impossible wire pitch violations = %+v, want 1 Tier A %q", violations, aimstat.ReasonImpossiblePitch)
+	}
+}
+
+func TestSuppressOutgoingBlanksDamageAndRestores(t *testing.T) {
+	t.Parallel()
+	shooter := &aimProbePlayer{told: newTold(0, 0x401), team: 0, feet: Vec{0, 0, 0}}
+	victim := &aimProbePlayer{told: newTold(1, 0x402), team: 1, feet: Vec{10, 0, 0}}
+	shooter.told.script, victim.told.script = nil, nil
+	suppressed := true
+	arena := &aimProbeArena{players: []Combatant{shooter, victim}}
+	vVictim := NewVitals(victim.Body(), 200, 0, 0)
+	vShooter := NewVitals(shooter.Body(), 200, 0, 0)
+	c := &Combat{
+		cfg: Config{
+			Arena:            arena,
+			Movers:           mover.NewMovers(nil, mover.Config{Constants: clientconst.Default(), Roles: roles.Default()}),
+			NoMods:           true,
+			NoAuras:          true,
+			SuppressOutgoing: func(s Combatant) bool { return suppressed && s.Slot() == shooter.Slot() },
+		},
+		tick: 100,
+		vitals: map[uint32]*Vitals{
+			victim.Body():  vVictim,
+			shooter.Body(): vShooter,
+		},
+	}
+	targetVictim := Target{Entity: victim.Body(), Team: victim.Team(), Player: victim, Feet: victim.Feet(), Height: 1.8, Radius: 0.45, Eye: 1.6}
+	targetSelf := Target{Entity: shooter.Body(), Team: shooter.Team(), Player: shooter, Feet: shooter.Feet(), Height: 1.8, Radius: 0.45, Eye: 1.6}
+
+	// While suppressed, outgoing enemy damage is dropped as blanks.
+	c.damage(shooter, targetVictim, 50, false, Package{}, 100, false)
+	if vVictim.Total() != 200 {
+		t.Fatalf("victim health dropped to %.1f while attacker was suppressed, want 200", vVictim.Total())
+	}
+
+	// Self-damage is not suppressed.
+	c.damage(shooter, targetSelf, 25, false, Package{}, 100, false)
+	if vShooter.Total() != 175 {
+		t.Fatalf("self-damage was unexpectedly suppressed: health=%.1f, want 175", vShooter.Total())
+	}
+
+	// Once suppression expires, outgoing damage applies normally again.
+	suppressed = false
+	c.damage(shooter, targetVictim, 50, false, Package{}, 101, false)
+	if vVictim.Total() != 150 {
+		t.Fatalf("victim health after suppression cleared = %.1f, want 150", vVictim.Total())
+	}
+}
+
+// TestSecondaryFireTapsCaughtWhileHeldSecondaryIgnored verifies that rapid secondary-fire taps
+// (e.g. Genji/Roadhog/Torb/Zarya/Mei/Zen/Echo right-click attacks) feed Fire into aimstat so
+// secondary-only spinbots cannot evade detection, while continuously held secondary abilities
+// (e.g. Reinhardt shield, Mercy beam, D.Va matrix) are ignored after the initial press.
+func TestSecondaryFireTapsCaughtWhileHeldSecondaryIgnored(t *testing.T) {
+	t.Parallel()
+
+	run := func(t *testing.T, heldContinuously bool) []aimstat.LiveViolation {
+		t.Helper()
+		shooter := &aimProbePlayer{told: newTold(0, 0x501), team: 0, feet: Vec{0, 0, 0}, mv: testCombatMover()}
+		arena := &aimProbeArena{players: []Combatant{shooter}}
+		var violations []aimstat.LiveViolation
+		c := &Combat{
+			cfg: Config{
+				Arena: arena,
+				OnAimViolation: func(_ Combatant, v aimstat.LiveViolation) {
+					violations = append(violations, v)
+				},
+			},
+			tick:       100,
+			vitals:     map[uint32]*Vitals{},
+			aimTargets: []Target{},
+			aimTick:    100,
+		}
+		yaw := 0
+		for frame := uint32(1); frame <= 1200; frame++ {
+			yaw = (yaw + 11000) & 0xFFFF // ~60.4 deg/frame across all 16 yaw bins
+			buttons := 0
+			if heldContinuously {
+				buttons = commands.Secondary
+			} else if pos := int((frame - 1) % 256); pos == 20 || pos == 120 || pos == 200 {
+				// 3 distinct rising-edge secondary-fire taps per 256-frame window.
+				buttons = commands.Secondary
+			}
+			c.Command(shooter, commands.Command{
+				Frame: frame, Yaw: yaw, Pitch: 0, Buttons: buttons, Subframe: commands.NoSubframe,
+			})
+		}
+		return violations
+	}
+
+	t.Run("repeated secondary-fire taps trigger Tier A spinbot", func(t *testing.T) {
+		got := run(t, false)
+		if len(got) != 1 || got[0].Tier != aimstat.TierA || got[0].Reason != aimstat.ReasonSpinbot {
+			t.Fatalf("secondary-fire tap spinbot violations = %+v, want 1 Tier A %q", got, aimstat.ReasonSpinbot)
+		}
+	})
+
+	t.Run("continuously held secondary button never triggers spinbot", func(t *testing.T) {
+		got := run(t, true)
+		if len(got) != 0 {
+			t.Fatalf("continuously held secondary while spinning triggered %+v, want none", got)
+		}
+	})
 }

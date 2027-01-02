@@ -371,6 +371,26 @@ func (s *Server) ChangeTeam(ctx context.Context, account uint64, team int) error
 	return err
 }
 
+// ForceTeam implements gamehost.GameHost, for the player that ChangeTeam moves.
+func (s *Server) ForceTeam(ctx context.Context, account uint64, team int) (int, error) {
+	if team != 0 && team != 1 && team != gamehost.OtherTeam {
+		return 0, gamehost.ErrNoTeam
+	}
+	return call2(ctx, s, func() (int, error) {
+		err := gamehost.ErrNotPlaying
+		s.onPlayer(account, nil, connected, func(r *runner, m Match, p Player) {
+			changer, ok := m.(TeamChanger)
+			if !ok {
+				err = gamehost.ErrNoTeam
+				return
+			}
+			r.safely("recording", func() { r.recordCall(m, RecordedCall{Name: "force_team", Account: account, Team: &team}) })
+			team, err = changer.ForceTeam(p, team)
+		})
+		return team, err
+	})
+}
+
 // ChooseSide implements gamehost.GameHost: the match of the account's connected player puts it on the team of that side.
 func (s *Server) ChooseSide(ctx context.Context, account uint64, side gamehost.Side) (gamehost.SideChoice, error) {
 	return call2(ctx, s, func() (gamehost.SideChoice, error) {

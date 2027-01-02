@@ -269,14 +269,17 @@ func (m *Match) stepHeroBots(tick int) {
 				c := m.heroCommand(p, tick)
 				m.runTactics(p, &c, tick)
 				m.heroGraphInput(p, &c, tick)
+				straight := false
 				if !p.bot.graphWalk.ownsMove || p.bot.press.until > tick || m.goesToRevive(p) || p.bot.pocket {
-					m.drive(p, &c, tick)
+					straight = m.drive(p, &c, tick)
 				}
-				m.keepApart(p, &c)
+				if !straight {
+					m.keepApart(p, &c)
+				}
 				m.travel(p, &c, tick)
 				m.steer(p, &c, tick)
 				m.holdBurst(p, &c)
-				if p.bobFalls() {
+				if p.bobFalls() || m.ridesShip(p) {
 					c.Forward, c.Right, c.Buttons = 0, 0, 0
 				}
 				keepBurst(p)

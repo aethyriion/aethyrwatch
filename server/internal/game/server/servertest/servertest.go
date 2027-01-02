@@ -148,6 +148,13 @@ func (m *Match) ChangeTeam(p server.Player, team int) error {
 	return nil
 }
 
+func (m *Match) ForceTeam(p server.Player, team int) (int, error) {
+	if team == gamehost.OtherTeam {
+		team = 1 - p.(*Player).spec.Team
+	}
+	return team, m.ChangeTeam(p, team)
+}
+
 func (m *Match) SwitchHero(p server.Player, hero uint64, _ ...gamehost.Difficulty) {
 	p.(*Player).hero = hero
 }

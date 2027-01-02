@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"openwatch/internal/bnet/protocol"
+	"openwatch/internal/cleanpolicy"
 	"openwatch/internal/jamframe"
 	"openwatch/internal/jamgroups"
 	"openwatch/internal/jamhandshake"
@@ -1142,5 +1144,145 @@ func TestFormatServerSourceMasksHiddenHosts(t *testing.T) {
 	}
 	if got := formatServerSource("https://example.org/openwatch"); got != "https://example.org/openwatch" {
 		t.Errorf("formatServerSource(public) = %q", got)
+	}
+}
+
+func TestSummarizeCleanPolicyErrorFormatsReadableDiffs(t *testing.T) {
+	ve := &cleanpolicy.VerifyError{
+		Diffs: []string{
+			"changed: data/casc/data/000000003c.idx",
+			"changed: data/casc/data/010000003d.idx",
+			"changed: data/casc/data/0200000040.idx",
+			"changed: data/casc/data/030000003e.idx",
+			"changed: data/casc/data/0400000040.idx",
+			"changed: data/casc/data/050000003d.idx",
+			"missing: data/casc/data/data.033",
+		},
+	}
+	summary, lines := summarizeCleanPolicyError(ve)
+	if !strings.Contains(summary, "7 differences") || !strings.Contains(summary, "missing: data/casc/data/data.033") || !strings.Contains(summary, "extra or modified data archives") {
+		t.Fatalf("unexpected CASC summary: %q", summary)
+	}
+	if len(lines) != 7 || !strings.Contains(lines[6], "... and 1 more") {
+		t.Fatalf("unexpected sample lines: %v", lines)
+	}
+
+	strayInsideData := &cleanpolicy.VerifyError{
+		Diffs: []string{"stray executable, not part of the game: data/casc/data/cheat.dll"},
+	}
+	straySummary, _ := summarizeCleanPolicyError(strayInsideData)
+	if strings.Contains(straySummary, "extra or modified data archives") {
+		t.Fatalf("stray executable in data/casc/data must not be classified as CASC data only: %q", straySummary)
+	}
+}
+
+func TestIsCASCDataOnlyMismatch(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{
+			name: "glorp-style idx and missing data archive",
+			err: &cleanpolicy.VerifyError{Diffs: []string{
+				"changed: data/casc/data/000000003c.idx",
+				"changed: data/casc/data/data.032 (100 bytes, should be 200)",
+				"missing: data/casc/data/data.033",
+				"not part of the game (extra data file): data/casc/data/data.034",
+			}},
+			want: true,
+		},
+		{
+			name: "stray dll inside data/casc/data rejected",
+			err:  &cleanpolicy.VerifyError{Diffs: []string{"stray executable, not part of the game: data/casc/data/cheat.dll"}},
+			want: false,
+		},
+		{
+			name: "data-prefixed dll rejected",
+			err:  &cleanpolicy.VerifyError{Diffs: []string{"changed: data/casc/data/data.cheat.dll"}},
+			want: false,
+		},
+		{
+			name: "optional file rejected",
+			err:  &cleanpolicy.VerifyError{Diffs: []string{"changed: data/casc/data/data.033 (an optional file, but not the game's copy)"}},
+			want: false,
+		},
+		{
+			name: "nested path inside data/casc/data rejected",
+			err:  &cleanpolicy.VerifyError{Diffs: []string{"changed: data/casc/data/sub/data.000"}},
+			want: false,
+		},
+		{
+			name: "game exe diff rejected",
+			err:  &cleanpolicy.VerifyError{Diffs: []string{"changed: data/casc/data/000000003c.idx", "changed: _retail_/Overwatch.exe"}},
+			want: false,
+		},
+		{
+			name: "build mismatch rejected",
+			err:  &cleanpolicy.VerifyError{Diffs: []string{"build 1.74.0.0.100000, the policy plays 1.74.0.0.104319"}},
+			want: false,
+		},
+		{
+			name: "plain io error rejected",
+			err:  errors.New("disk read failed"),
+			want: false,
+		},
+	} {
+		if got := isCASCDataOnlyMismatch(tc.err); got != tc.want {
+			t.Errorf("%s: isCASCDataOnlyMismatch = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestShouldAllowCleanPolicyMismatch(t *testing.T) {
+	cascErr := &cleanpolicy.VerifyError{Diffs: []string{
+		"changed: data/casc/data/000000003c.idx",
+		"missing: data/casc/data/data.033",
+	}}
+	exeErr := &cleanpolicy.VerifyError{Diffs: []string{"changed: _retail_/Overwatch.exe"}}
+	ioErr := errors.New("read error")
+
+	enforceWelcome := signon.Welcome{
+		ServerProtocol: signon.CurrentServerProtocol,
+		Integrity:      &signon.IntegrityDisclosure{Mode: "enforce"},
+	}
+	if allow, _ := shouldAllowCleanPolicyMismatch(enforceWelcome, cascErr); allow {
+		t.Fatal("enforced server must still block CASC data mismatch")
+	}
+	if allow, _ := shouldAllowCleanPolicyMismatch(enforceWelcome, exeErr); allow {
+		t.Fatal("enforced server must still block executable mismatch")
+	}
+
+	logWelcome := signon.Welcome{
+		ServerProtocol: signon.CurrentServerProtocol,
+		Integrity:      &signon.IntegrityDisclosure{Mode: "log"},
+	}
+	if allow, _ := shouldAllowCleanPolicyMismatch(logWelcome, exeErr); !allow {
+		t.Fatal("log-mode server should warn and continue")
+	}
+
+	modernNoIntegrity := signon.Welcome{
+		ServerProtocol: signon.CurrentServerProtocol,
+		Integrity:      nil,
+	}
+	if allow, _ := shouldAllowCleanPolicyMismatch(modernNoIntegrity, cascErr); !allow {
+		t.Fatal("modern server without integrity checks should allow CASC data-only mismatch")
+	}
+	if allow, _ := shouldAllowCleanPolicyMismatch(modernNoIntegrity, exeErr); allow {
+		t.Fatal("modern server without integrity checks must still block executable mismatch")
+	}
+
+	legacyWelcome := signon.Welcome{
+		ServerProtocol: 0,
+		Integrity:      nil,
+	}
+	if allow, _ := shouldAllowCleanPolicyMismatch(legacyWelcome, cascErr); !allow {
+		t.Fatal("legacy server without integrity checks must allow CASC data mismatch")
+	}
+	if allow, _ := shouldAllowCleanPolicyMismatch(legacyWelcome, exeErr); !allow {
+		t.Fatal("legacy server without integrity checks should allow VerifyError mismatch")
+	}
+	if allow, _ := shouldAllowCleanPolicyMismatch(legacyWelcome, ioErr); allow {
+		t.Fatal("non-VerifyError I/O errors must still fail")
 	}
 }

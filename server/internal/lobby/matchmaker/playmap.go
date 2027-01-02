@@ -98,7 +98,7 @@ func (m *Matchmaker) PlayMap(p Player, req MapRequest) (string, error) {
 	for _, member := range ticket.Members {
 		delete(m.found, member.Account.ID) // no 20600 follows its "Game Found!": sendToGame frees that seat
 	}
-	m.sendToGame(entries, handoffs, game.Name, game.MapGUID)
+	m.sendToGame(entries, handoffs, game.Name, game.MapGUID, req.Card == 0 && game.MapGUID == catalog.PracticeRange.MapGUID)
 	note := ""
 	if game.Loose {
 		note = " (loose: no proper match data for it, scripts, spawns and collision may be missing)"

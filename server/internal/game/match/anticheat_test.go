@@ -4,9 +4,13 @@
 package match
 
 import (
+	"math"
+	"math/rand"
 	"testing"
+	"time"
 
 	"openwatch/internal/catalog"
+	"openwatch/internal/game/aimstat"
 	"openwatch/internal/game/combat"
 	"openwatch/internal/game/commands"
 	"openwatch/internal/game/guidname"
@@ -296,4 +300,324 @@ func TestAntiCheatGameMessageFallbackRateLimit(t *testing.T) {
 		t.Fatalf("after 1s refill refused.total = %d, want %d", p.refused.total, gameMessageBurst+30)
 	}
 	var _ server.Player = p
+}
+
+// TestAntiCheatHoldClickNeutralizesAndDetectsPSilent verifies the HoldClick -> aimstat ordering fix:
+// raw >= 45 deg silent-aim clicks are neutralized in gameplay by HoldClick while aimstat still sees
+// the raw pre-clamp click angles (incrementing PSilent) and triggers Tier A blatant_psilent after 5
+// consecutive-frame hits in PvP (and records stats without firing callbacks in Practice Range / Custom).
+func TestAntiCheatHoldClickNeutralizesAndDetectsPSilent(t *testing.T) {
+	type alert struct {
+		account uint32
+		tier    string
+		reason  string
+		detail  string
+	}
+	runMode := func(t *testing.T, modeGUID uint64, custom bool) ([]alert, aimstat.Summary) {
+		t.Helper()
+		var alerts []alert
+		s := newSceneTuned(t, [2]int{1, 1}, func(d *Deps) {
+			d.OnAntiCheat = func(accountID uint32, tier, reason, detail string) {
+				alerts = append(alerts, alert{accountID, tier, reason, detail})
+			}
+		}, sceneHero{"SilentCheater", strikeHero, 0})
+		s.a.m.maps.ModeGUID = modeGUID
+		s.a.m.custom.On = custom
+		p := s.order[0]
+		frame := uint32(s.a.tick + 1)
+		send := func(cmd commands.Command) {
+			cmd.Frame = frame
+			p.TakeCommands([]commands.Command{cmd})
+			frame++
+			s.a.step()
+		}
+		// 5 consecutive-frame silent-aim hits ~55 deg (10000 units) off crosshair yaw=1000.
+		for i := range 5 {
+			send(commands.Command{Yaw: 1000, Pitch: 0, Subframe: commands.NoSubframe})
+			send(commands.Command{
+				Yaw: 1000, Pitch: 0,
+				Buttons: commands.Fire | 0x10000, Subframe: 128,
+				HasClick: true, ClickYaw: 11000, ClickPitch: 0,
+			})
+			if got := p.lastCommand.ClickYaw; got != 1000 {
+				t.Fatalf("hit %d: HoldClick did not neutralize gameplay ClickYaw: got %d, want 1000", i+1, got)
+			}
+			if i < 4 && len(alerts) != 0 {
+				t.Fatalf("hit %d: Tier A triggered early before 5th hit: %+v", i+1, alerts)
+			}
+		}
+		all := s.a.m.combat.AimSummaries()
+		if len(all) != 1 {
+			t.Fatalf("got %d aim summaries, want 1", len(all))
+		}
+		return alerts, all[0]
+	}
+
+	t.Run("PvP neutralizes click, counts psilent, and triggers Tier A on 5th hit", func(t *testing.T) {
+		alerts, sum := runMode(t, guidname.ModeControl, false)
+		if sum.PSilent != 5 {
+			t.Fatalf("PSilent = %d, want 5 (HoldClick must not blind aimstat)", sum.PSilent)
+		}
+		if sum.OffWay != 5 || sum.Clicks != 5 {
+			t.Fatalf("OffWay=%d Clicks=%d, want 5/5", sum.OffWay, sum.Clicks)
+		}
+		if len(alerts) != 1 || alerts[0].account != 1 || alerts[0].tier != aimstat.TierA || alerts[0].reason != aimstat.ReasonBlatantPSilent {
+			t.Fatalf("PvP alerts = %+v, want 1 Tier A %q for account 1", alerts, aimstat.ReasonBlatantPSilent)
+		}
+	})
+
+	t.Run("Practice Range records stats without live enforcement callback", func(t *testing.T) {
+		alerts, sum := runMode(t, guidname.ModePracticeRange, false)
+		if sum.PSilent != 5 || sum.OffWay != 5 {
+			t.Fatalf("Practice Range stats not recorded: PSilent=%d OffWay=%d", sum.PSilent, sum.OffWay)
+		}
+		if len(alerts) != 0 {
+			t.Fatalf("Practice Range fired live enforcement callback: %+v", alerts)
+		}
+	})
+
+	t.Run("Custom Game records stats without live enforcement callback", func(t *testing.T) {
+		alerts, sum := runMode(t, guidname.ModeControl, true)
+		if sum.PSilent != 5 || sum.OffWay != 5 {
+			t.Fatalf("Custom Game stats not recorded: PSilent=%d OffWay=%d", sum.PSilent, sum.OffWay)
+		}
+		if len(alerts) != 0 {
+			t.Fatalf("Custom Game fired live enforcement callback: %+v", alerts)
+		}
+	})
+}
+
+// TestAntiCheatImpossibleWirePitchInMatch verifies that raw wire pitch > 16500 triggers Tier A
+// after 10 frames in a PvP match even though ClampCommand clamps Pitch to +-89 deg before combat.
+func TestAntiCheatImpossibleWirePitchInMatch(t *testing.T) {
+	var tier, reason string
+	var account uint32
+	count := 0
+	s := newSceneTuned(t, [2]int{1, 1}, func(d *Deps) {
+		d.OnAntiCheat = func(accountID uint32, tr, rsn, _ string) {
+			account, tier, reason = accountID, tr, rsn
+			count++
+		}
+	}, sceneHero{"PitchCheater", strikeHero, 0})
+	s.a.m.maps.ModeGUID = guidname.ModeControl
+	p := s.order[0]
+
+	frame := uint32(s.a.tick + 1)
+	for i := range 10 {
+		p.TakeCommands([]commands.Command{{Frame: frame, Yaw: 0, Pitch: 17500, Subframe: commands.NoSubframe}})
+		frame++
+		s.a.step()
+		if i < 9 && count != 0 {
+			t.Fatalf("impossible_pitch triggered early on frame %d", i+1)
+		}
+	}
+	if count != 1 || account != 1 || tier != aimstat.TierA || reason != aimstat.ReasonImpossiblePitch {
+		t.Fatalf("got count=%d account=%d tier=%q reason=%q, want 1 / 1 / A / %q",
+			count, account, tier, reason, aimstat.ReasonImpossiblePitch)
+	}
+}
+
+// TestAntiCheatSuppressPlayerBlanksDamageAndRestores verifies that SuppressPlayer causes an
+// attacker's outgoing shots against another player to deal zero damage for its duration,
+// without breaking match state, and restores normal damage once the suppression expires.
+func TestAntiCheatSuppressPlayerBlanksDamageAndRestores(t *testing.T) {
+	a, shooter, victim := soldierFacing(t, [3]float64{0, 0, 10}, nil)
+	hp := func() float64 { return a.m.combat.Vitals(victim.body).Total() }
+
+	// Baseline: attacker deals damage before suppression.
+	before := hp()
+	a.aimed(shooter, commands.Fire, 0, 10)
+	afterBaseline := hp()
+	if !(afterBaseline < before) {
+		t.Fatalf("baseline shot did not hurt victim: before=%.1f after=%.1f", before, afterBaseline)
+	}
+
+	// Engage 5s suppression: outgoing shots become blanks.
+	acct := uint32(shooter.Account())
+	a.m.SuppressPlayer(acct, 5*time.Second)
+	if !a.m.IsSuppressed(acct) {
+		t.Fatal("IsSuppressed = false immediately after SuppressPlayer")
+	}
+	a.aimed(shooter, commands.Fire, 0, 15)
+	if got := hp(); got != afterBaseline {
+		t.Fatalf("suppressed attacker still dealt damage: hp=%.1f, want %.1f", got, afterBaseline)
+	}
+
+	// Advance match clock past the 5s window: suppression expires automatically.
+	a.run(5.2)
+	if a.m.IsSuppressed(acct) {
+		t.Fatal("IsSuppressed still true after 5.2s elapsed")
+	}
+
+	// After expiry, outgoing damage works normally again.
+	hpBeforeRestore := hp()
+	a.aimed(shooter, commands.Fire, 0, 10)
+	if got := hp(); !(got < hpBeforeRestore) {
+		t.Fatalf("damage did not restore after suppression expired: before=%.1f after=%.1f", hpBeforeRestore, got)
+	}
+}
+
+// TestAntiCheatTierCAlertsOnceWithoutSuppressionAndTierASuppresses verifies that:
+//  1. Tier C soft_aim alerts OnAntiCheat at most ONCE per match in PvP and NEVER engages outgoing
+//     damage suppression (manual review only; zero silent damage blanking on legit players).
+//  2. Tier A alerts immediately engage 5s outgoing damage suppression in PvP and expire cleanly.
+func TestAntiCheatTierCAlertsOnceWithoutSuppressionAndTierASuppresses(t *testing.T) {
+	t.Run("Tier C emits once per match and does not suppress outgoing damage", func(t *testing.T) {
+		var tier, reason string
+		count := 0
+		s := newSceneTuned(t, [2]int{1, 1}, func(d *Deps) {
+			d.OnAntiCheat = func(_ uint32, tr, rsn, _ string) {
+				tier, reason = tr, rsn
+				count++
+			}
+		}, sceneHero{"SoftCheater", strikeHero, 0})
+		s.a.m.maps.ModeGUID = guidname.ModeControl
+		p := s.order[0]
+		acct := uint32(p.Account())
+
+		rng := rand.New(rand.NewSource(7))
+		frame := uint32(s.a.tick + 1)
+		yawF := 0.0
+		// Run 5 epochs (all with snap-stops): Tier C must emit on epoch 3 and stay latched on epochs 4..5.
+		for range 5 {
+			for pos := range 256 {
+				buttons := 0
+				if pos == 40 || pos == 140 {
+					yawF += 5461 // 30 deg snap
+					buttons = commands.Fire
+				} else if pos == 41 || pos == 141 {
+					buttons = commands.Fire // dead-stop
+				} else {
+					yawF += (rng.Float64() - 0.5) * 40
+				}
+				yaw := int(math.Round(yawF)) & 0xFFFF
+				p.TakeCommands([]commands.Command{{Frame: frame, Yaw: yaw, Pitch: 0, Buttons: buttons, Subframe: commands.NoSubframe}})
+				frame++
+				s.a.step()
+			}
+		}
+
+		if count != 1 || tier != aimstat.TierC || reason != aimstat.ReasonSoftAim {
+			t.Fatalf("Tier C soft_aim alerts = count:%d tier:%q reason:%q, want 1 / C / %q",
+				count, tier, reason, aimstat.ReasonSoftAim)
+		}
+		if s.a.m.IsSuppressed(acct) {
+			t.Fatal("Tier C alert unexpectedly engaged outgoing damage suppression (must be manual-review-only)")
+		}
+	})
+
+	t.Run("Tier A immediately suppresses outgoing damage in PvP", func(t *testing.T) {
+		var tier, reason string
+		count := 0
+		a, shooter, victim := soldierFacing(t, [3]float64{0, 0, 10}, nil)
+		a.m.maps.ModeGUID = guidname.ModeControl
+		a.m.OnAntiCheat = func(_ uint32, tr, rsn, _ string) {
+			tier, reason = tr, rsn
+			count++
+		}
+		acct := uint32(shooter.Account())
+		hp := func() float64 { return a.m.combat.Vitals(victim.body).Total() }
+
+		// Trigger Tier A impossible_pitch via 10 out-of-range wire pitch commands.
+		frame := uint32(a.tick + 1)
+		if shooter.lastCommand != nil && shooter.lastCommand.Frame >= frame {
+			frame = shooter.lastCommand.Frame + 1
+		}
+		for range 10 {
+			shooter.TakeCommands([]commands.Command{{Frame: frame, Yaw: 0, Pitch: 17500, Subframe: commands.NoSubframe}})
+			frame++
+			a.step()
+		}
+
+		if count != 1 || tier != aimstat.TierA || reason != aimstat.ReasonImpossiblePitch {
+			t.Fatalf("Tier A alerts = count:%d tier:%q reason:%q, want 1 / A / %q",
+				count, tier, reason, aimstat.ReasonImpossiblePitch)
+		}
+		if !a.m.IsSuppressed(acct) {
+			t.Fatal("Tier A alert did not immediately engage outgoing damage suppression")
+		}
+		hpBefore := hp()
+		a.aimed(shooter, commands.Fire, 0, 10)
+		if got := hp(); got != hpBefore {
+			t.Fatalf("Tier A suppressed attacker dealt damage: hp=%.1f, want %.1f", got, hpBefore)
+		}
+		a.run(5.2)
+		if a.m.IsSuppressed(acct) {
+			t.Fatal("Tier A suppression did not expire after 5s")
+		}
+	})
+}
+
+// TestAntiCheatBreakPlayerAimClearsHoldClickBaselinePreventingFalsePSilent verifies that forced
+// facing resets (breakPlayerAim / breakAllAim) invalidate the HoldClick baseline without nil-ing
+// p.lastCommand, so an immediate post-snap click does not compare against stale pre-snap angles
+// and falsely trigger HoldClick or blatant_psilent.
+func TestAntiCheatBreakPlayerAimClearsHoldClickBaselinePreventingFalsePSilent(t *testing.T) {
+	alerts := 0
+	s := newSceneTuned(t, [2]int{1, 1}, func(d *Deps) {
+		d.OnAntiCheat = func(_ uint32, _, _, _ string) { alerts++ }
+	}, sceneHero{"Teleported", strikeHero, 0})
+	s.a.m.maps.ModeGUID = guidname.ModeControl
+	p := s.order[0]
+	frame := uint32(s.a.tick + 1)
+
+	for i := range 6 {
+		// Pre-snap command facing yaw=0.
+		p.TakeCommands([]commands.Command{{Frame: frame, Yaw: 0, Pitch: 0, Subframe: commands.NoSubframe}})
+		frame++
+		s.a.step()
+		if p.lastCommand == nil {
+			t.Fatalf("cycle %d: lastCommand was nil after normal command", i+1)
+		}
+
+		// Forced facing / teleport / respawn reset invalidates the HoldClick baseline while keeping lastCommand readable.
+		s.a.m.breakPlayerAim(p)
+		if !s.a.m.clickBroken[p] {
+			t.Fatalf("cycle %d: breakPlayerAim did not invalidate HoldClick baseline", i+1)
+		}
+		if p.lastCommand == nil {
+			t.Fatalf("cycle %d: breakPlayerAim nil'd p.lastCommand (breaks frame callers)", i+1)
+		}
+
+		// Immediate next-frame click at yaw=16384 (90 deg away from stale pre-snap yaw=0).
+		p.TakeCommands([]commands.Command{{
+			Frame: frame, Yaw: 0, Pitch: 0,
+			Buttons: commands.Fire | 0x10000, Subframe: 128,
+			HasClick: true, ClickYaw: 16384, ClickPitch: 0,
+		}})
+		frame++
+		s.a.step()
+		if got := p.lastCommand.ClickYaw; got != 16384 {
+			t.Fatalf("cycle %d: post-break click was falsely clamped by stale lastCommand: got %d, want 16384", i+1, got)
+		}
+	}
+
+	if alerts != 0 {
+		t.Fatalf("post-break clicks falsely triggered %d OnAntiCheat alerts, want 0", alerts)
+	}
+	all := s.a.m.combat.AimSummaries()
+	if len(all) != 1 {
+		t.Fatalf("got %d aim summaries, want 1", len(all))
+	}
+	if all[0].OffWay != 0 || all[0].Clicks != 0 {
+		t.Fatalf("post-break clicks counted against stale lastCommand: OffWay=%d Clicks=%d, want 0/0",
+			all[0].OffWay, all[0].Clicks)
+	}
+
+	// Once a post-break command re-establishes continuity, a subsequent off-crosshair click is still clamped.
+	p.TakeCommands([]commands.Command{{
+		Frame: frame, Yaw: 0, Pitch: 0,
+		Buttons: commands.Fire | 0x10000, Subframe: 128,
+		HasClick: true, ClickYaw: 16384, ClickPitch: 0,
+	}})
+	s.a.step()
+	if got := p.lastCommand.ClickYaw; got != 0 {
+		t.Fatalf("normal click after continuity resumed was not clamped: got %d, want 0", got)
+	}
+
+	// breakAllAim invalidates HoldClick baselines for all players.
+	s.a.m.breakAllAim()
+	if !s.a.m.clickBroken[p] {
+		t.Fatal("breakAllAim did not invalidate HoldClick baseline")
+	}
 }

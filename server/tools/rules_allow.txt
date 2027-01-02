@@ -22,3 +22,4 @@ heroes internal/game/match/boosts.go -- which hero's files hold each test boost'
 heroes internal/game/archives/retribution.go -- a mission's data: its queue cards' heroes, its units and their skins, in its own package
 heroes internal/game/archives/uprising.go -- a mission's data: its story ruleset's heroes and their forced skins, in its own package
 heroes internal/game/archives/storm_rising.go -- a mission's data: its story ruleset's heroes and their forced skins, in its own package
+binary cmd/openwatch/fonts/*.ttf -- embedded Google Noto fallback fonts (SIL OFL 1.1) for extended Latin, Arabic, and Thai launcher text

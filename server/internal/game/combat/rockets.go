@@ -982,6 +982,8 @@ func (c *Combat) rocketDamage(r *Rocket, best rocketHit, point Vec, explodes boo
 			c.reachAlly(r.Shooter, best.enemy, allyAmount(r.Direct, r.Direct.Amount), r.directPackage())
 			hit = meetsAlly(r.Direct)
 		}
+	} else if struck && !best.ally && c.suppresses(r.Shooter, best.enemy) {
+		// Outgoing enemy impact suppressed as a blank.
 	} else if struck && r.Direct != nil && r.Direct.Reach.Enemies && r.Direct.Unchanged.Enemies {
 		c.strikeUnchanged(r.Shooter, best.enemy, r.directPackage())
 		c.knockDirect(r.Shooter, best.enemy, r.Direct, r.directPackage(), r.Entity, &point)
@@ -1075,6 +1077,8 @@ func (c *Combat) blast(r *Rocket, point Vec, impact Target) bool {
 			own = append(own, t)
 		case ally:
 			c.reachAlly(r.Shooter, t, allyAmount(blast, blast.Amount*scalar), pkg)
+		case c.suppresses(r.Shooter, t):
+			// Outgoing enemy blast hit suppressed as a blank.
 		case blast.Unchanged.Enemies:
 			c.strikeUnchanged(r.Shooter, t, pkg)
 		case t.Entity == impactHolder && c.refuses(pkg, t.Entity):
@@ -1343,7 +1347,7 @@ func (c *Combat) knockAround(r *Rocket, point Vec, sight func(Target) bool) {
 			}
 			k.Scale = 1
 		default:
-			if !reach.Enemies {
+			if !reach.Enemies || c.suppresses(r.Shooter, t) {
 				continue
 			}
 			k.Scale = 1

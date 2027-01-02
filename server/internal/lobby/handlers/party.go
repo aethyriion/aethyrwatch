@@ -274,10 +274,10 @@ func joinGroupRequest(sess *lobby.Session, value jamcodec.Message) {
 	if group.HasMember(me) {
 		return
 	}
-	leader := group.Leader
+	leader, master := group.Leader, sess.Server.Social.GameMaster(me)
 	block, _ := leader.Profile.Settings[socialBlock].(jamcodec.Message)
 	openTo := jamcodec.UintAt(block, partyOpenTo)
-	if openTo != partyOpen && (openTo != partyFriends || !friendOf(leader, me)) {
+	if !master && openTo != partyOpen && (openTo != partyFriends || !friendOf(leader, me)) {
 		sess.Logf("[group] Join refused by %s's group privacy", leader.Name)
 		groupJoinUnavailable(sess)
 		return
@@ -286,7 +286,7 @@ func joinGroupRequest(sess *lobby.Session, value jamcodec.Message) {
 		sess.Send(jamgroups.Lobby, partyError, jamcodec.Message{"+0x78": cannotJoinFull})
 		return
 	}
-	if !services.CanJoin(group, me) {
+	if !master && !services.CanJoin(group, me) {
 		sess.Logf("[group] Join refused: outside %s's group endorsement or rating limits", leader.Name)
 		groupJoinUnavailable(sess)
 		return
@@ -304,7 +304,7 @@ func joinListedGroup(sess *lobby.Session, value jamcodec.Message) {
 		groupJoinUnavailable(sess)
 		return
 	}
-	if !services.CanJoin(group, sess.Account()) {
+	if !s.Social.GameMaster(sess.Account()) && !services.CanJoin(group, sess.Account()) {
 		sess.Logf("[group] Join refused: outside %s's group endorsement or rating limits", group.Leader.Name)
 		groupJoinUnavailable(sess)
 		return
@@ -424,6 +424,9 @@ func kickMember(sess *lobby.Session, value jamcodec.Message) {
 	}
 	if !party.HasMember(target) {
 		sess.Logf("[<<<] Kick for a player not in the group")
+		return
+	}
+	if staysAsMaster(sess, target) {
 		return
 	}
 	endPartySearch(sess, party)

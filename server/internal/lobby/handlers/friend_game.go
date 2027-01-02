@@ -50,7 +50,7 @@ func joinFriendGame(sess *lobby.Session, value jamcodec.Message, kind uint64, ac
 	}
 	me := sess.Account()
 	party := s.Social.RoomByID(uint64(id[0]))
-	if party == nil || roomLobby(party.Custom) != id || !openPlayingRoom(party, me) {
+	if party == nil || roomLobby(party.Custom) != id || !openPlayingRoom(s, party, me) {
 		refuse(roomJoinUnavailable)
 		return
 	}
@@ -89,8 +89,8 @@ func refuseFriendGame(sess *lobby.Session, id gamehost.MatchID, code uint64) {
 	sess.Send(jamgroups.Lobby, partyError, jamcodec.Message{"+0x78": code})
 }
 
-func openPlayingRoom(party *services.Party, viewer *accounts.Account) bool {
-	return roomAcceptsPlayers(party.Custom) && mayFind(party, viewer)
+func openPlayingRoom(s *lobby.Server, party *services.Party, viewer *accounts.Account) bool {
+	return roomAcceptsPlayers(party.Custom) && mayFind(s, party, viewer)
 }
 
 func roomAcceptsPlayers(room *services.CustomRoom) bool {
@@ -107,7 +107,7 @@ func friendInMatch(s *lobby.Server, viewer, target *accounts.Account, room *serv
 
 func friendGameDescriptor(s *lobby.Server, viewer, target *accounts.Account) content.Message {
 	party := roomParty(s, target)
-	if party == nil || !openPlayingRoom(party, viewer) || !friendInMatch(s, viewer, target, party.Custom) ||
+	if party == nil || !openPlayingRoom(s, party, viewer) || !friendInMatch(s, viewer, target, party.Custom) ||
 		roomParty(s, viewer) != nil || joinsWhileQueued(s, party.Custom, viewer) {
 		return nil
 	}

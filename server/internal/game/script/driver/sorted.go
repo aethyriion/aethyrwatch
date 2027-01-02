@@ -74,6 +74,42 @@ func sortedChanged[K ~[2]int, V any](snap, base Table[K, V], touched []K, room *
 	return out
 }
 
+// sortedChangedVars is sortedChanged for two snapshots' variables using WalkVars, skipping entire owner runs whose
+// segment fill stamp matches in both snapshots while still emitting any touched keys in those runs. For touched keys
+// inside a skipped run, changed is called with (k, nil, nil, true) and must not depend on now or was when touched is true.
+func sortedChangedVars(snap, base *Snapshot, touched []VarKey, room *keyLists[VarKey], changed func(k VarKey, now, was *SnapVar, touched bool) bool) []VarKey {
+	out := room.out[:0]
+	sorted := true
+	next := 0
+	left := func(k VarKey) {
+		if changed(k, nil, nil, true) {
+			out = append(out, k)
+			sorted = false
+		}
+	}
+	WalkVars(snap, base, func(k VarKey, now, was *SnapVar) {
+		for next < len(touched) && comparePair([2]int(touched[next]), [2]int(k)) < 0 {
+			left(touched[next]) // in neither table, or inside a skipped identical run
+			next++
+		}
+		isTouched := next < len(touched) && touched[next] == k
+		if isTouched {
+			next++
+		}
+		if changed(k, now, was, isTouched) {
+			out = append(out, k)
+		}
+	})
+	for ; next < len(touched); next++ {
+		left(touched[next])
+	}
+	if !sorted {
+		slices.SortFunc(out, func(a, b VarKey) int { return comparePair([2]int(a), [2]int(b)) })
+	}
+	room.out = out
+	return out
+}
+
 // touchedOf are the keys of one kind the unacknowledged chunks carried, sorted, in room, until the next.
 func touchedOf[K ~[2]int](touched Carried, kind KeyKind, room *keyLists[K]) []K {
 	// keys of two halves in [0, 2^32) sort as one number each, in the same order (the usual case: ids)

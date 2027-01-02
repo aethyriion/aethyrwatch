@@ -345,6 +345,15 @@ func (c *Combat) spared(target Target) bool {
 	return c.cfg.Spared != nil && !target.Pet && target.Player != nil && c.cfg.Spared(target.Player)
 }
 
+// suppresses reports whether outgoing offensive damage and hits from shooter against target are suppressed.
+// Self-damage is never suppressed.
+func (c *Combat) suppresses(shooter Combatant, target Target) bool {
+	if c.cfg.SuppressOutgoing == nil || shooter == nil || ownTarget(shooter, target) {
+		return false
+	}
+	return c.cfg.SuppressOutgoing(shooter)
+}
+
 // damage is a strike on a target: its amount under the dealer's and the target's combat modifiers (ModScale), the aura its
 // package carries put on the target, then the hit.
 func (c *Combat) damage(shooter Combatant, target Target, amount float64, critical bool, pkg Package, frame int, instakill bool) {
@@ -353,6 +362,9 @@ func (c *Combat) damage(shooter Combatant, target Target, amount float64, critic
 		return
 	}
 	if !instakill {
+		if c.suppresses(shooter, target) {
+			return
+		}
 		if c.phasedFrom(shooter, target) {
 			c.noteRefused(shooter, target, amount, refusedPhased)
 			return
@@ -1180,6 +1192,7 @@ func (c *Combat) killCam(killer, victim Combatant, seconds float64) int32 {
 // died: a player died: the notices, their body script's "died" (the kill feed line), and the respawn.
 func (c *Combat) died(killer, victim Combatant, critical bool, loadout uint64, damage float64, v *Vitals, tags []uint64) {
 	defer c.EndPush(victim.Body()) // the death took the push's credit (pushCredit, before the damage): the next life starts with none
+	c.BreakAim(victim)
 	label := c.cfg.Arena.Label()
 	c.cfg.Log.Infof("[game] %s: %s killed %s", label, killer.Name(), victim.Name())
 	victim.Stats().Died()

@@ -119,8 +119,8 @@ func TestActiveIntegrityProbingSends38300Cmd4AndNever20819(t *testing.T) {
 	}
 }
 
-// Catches: enforce mode falsely kicking innocent players on benign randomized 38202(115, 0|2) self-tests.
-func TestIntegrityEnforceIgnoresBenignSelfTests(t *testing.T) {
+// Catches: enforce mode falsely kicking on check 0 or unmapped future 38202 check identifiers.
+func TestIntegrityEnforceLogsUnmappedChecksWithoutKicking(t *testing.T) {
 	oldWait := integrityWait
 	integrityWait = func(ctx context.Context, _ time.Duration) bool {
 		<-ctx.Done()
@@ -142,11 +142,50 @@ func TestIntegrityEnforceIgnoresBenignSelfTests(t *testing.T) {
 
 	a := h.Login("Alpha")
 	a.Expect(jamgroups.InConnect, 20500)
-	a.Send(jamgroups.ClientReports, 38202, jamcodec.Message{"+0x78": uint64(115), "+0x7C": uint64(0), "+0x80": int64(992)})
-	a.Send(jamgroups.ClientReports, 38202, jamcodec.Message{"+0x78": uint64(115), "+0x7C": uint64(2), "+0x80": int64(42)})
+	a.Send(jamgroups.ClientReports, 38202, jamcodec.Message{"+0x78": uint64(0), "+0x7C": uint64(64), "+0x80": int64(0)})
+	a.Send(jamgroups.ClientReports, 38202, jamcodec.Message{"+0x78": uint64(999), "+0x7C": uint64(1), "+0x80": int64(42)})
 	time.Sleep(150 * time.Millisecond)
 	if kicked.Load() {
-		t.Fatal("enforce mode falsely kicked on benign 38202(115, 0|2) self-test")
+		t.Fatal("enforce mode falsely kicked on check 0 or unmapped 38202 check id")
+	}
+}
+
+// Catches: enforce mode failing to kick on confirmed debug watchpoint checks 38202(115, 0|1|2).
+func TestIntegrityEnforceKicksOnDebugWatchpointChecks(t *testing.T) {
+	oldWait := integrityWait
+	integrityWait = func(ctx context.Context, _ time.Duration) bool {
+		<-ctx.Done()
+		return false
+	}
+	t.Cleanup(func() { integrityWait = oldWait })
+
+	for _, code := range []uint64{0, 1, 2} {
+		enforced := make(chan string, 1)
+		h := lobbytest.NewWith(t, lobbytest.FindData(t), func(s *lobby.Server) {
+			mm := matchmaker.New(s.MatchEnv(), nil, nil, matchmaker.Settings{})
+			s.Matchmaker = mm
+			s.IntegrityConsent = func(string, uint64) (string, string, bool) { return "test-digest", "", true }
+			s.OnIntegrityEnforce = func(sess *lobby.Session, reason string) {
+				select {
+				case enforced <- reason:
+				default:
+				}
+				sess.Kick(0)
+			}
+			Register(s, mm)
+		}, lobby.Settings{IntegrityMode: lobby.IntegrityEnforce, IntegrityPollInterval: 5 * time.Second})
+
+		a := h.Login("Alpha")
+		a.Expect(jamgroups.InConnect, 20500)
+		a.Send(jamgroups.ClientReports, 38202, jamcodec.Message{"+0x78": uint64(115), "+0x7C": code, "+0x80": int64(6752)})
+		select {
+		case got := <-enforced:
+			if got != "integrity_check:debugWatchpoint" {
+				t.Fatalf("code %d enforce reason = %q, want integrity_check:debugWatchpoint", code, got)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("code %d: timed out waiting for enforce callback on 38202(115, %d)", code, code)
+		}
 	}
 }
 

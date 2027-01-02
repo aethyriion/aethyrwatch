@@ -37,6 +37,7 @@ import (
 	"time"
 
 	"openwatch/internal/casc"
+	"openwatch/internal/catalog"
 	"openwatch/internal/game/script/graph"
 	"openwatch/internal/game/stu/graphmap"
 	"openwatch/internal/game/stu/schema"
@@ -87,7 +88,19 @@ func Open(game, cacheDir, dataDir string) (*graph.Store, Made, error) {
 		return nil, made, err
 	}
 	store, err := graph.Parse(raw)
-	return store, made, err
+	if err != nil {
+		return nil, made, err
+	}
+	menus, err := catalog.LoadMenuMaps(dataDir)
+	if err != nil {
+		return nil, made, err
+	}
+	for _, menu := range menus {
+		if len(menu.Points) > 0 {
+			store.Borrow(menu.GUID, menu.Real, menu.Points)
+		}
+	}
+	return store, made, nil
 }
 
 // Graphs is the JSON graph.Parse reads, for the install the game path names, or from the newest file made earlier when

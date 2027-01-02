@@ -84,3 +84,42 @@ func TestLoginReportOnlySharesCounters(t *testing.T) {
 		}
 	}
 }
+
+func TestLoginReportIncludesPolicyStepsAndBoundsReport(t *testing.T) {
+	var report string
+	var lastStatus string
+	r := newLoginReport(false, false, func(status, text string) {
+		lastStatus = status
+		report = text
+	})
+	for _, step := range []joinStep{gameVerified, policyFetching, policyWaiting, policyVerifying, policyMismatchAllowed, policyVerified, integritySent} {
+		r.note(step, 0)
+	}
+	for _, want := range []string{
+		"Game executable verified.",
+		"Fetching server file policy.",
+		"Waiting for server to prepare file policy.",
+		"Verifying game files.",
+		"Game file check found differences (continuing).",
+		"Game files verified.",
+		"Integrity consent sent.",
+	} {
+		if !strings.Contains(report, want) {
+			t.Fatalf("missing %q in report:\n%s", want, report)
+		}
+	}
+	if lastStatus != "Integrity consent sent." {
+		t.Fatalf("lastStatus = %q, want Integrity consent sent.", lastStatus)
+	}
+
+	// Newlines in failure reasons must be flattened and total saved report must stay <= maxReportBytes.
+	r2 := newLoginReport(false, false, func(_, text string) { report = text })
+	r2.fail("first line\ninjected line\r\n" + strings.Repeat("x", 5000))
+	r2.finish(t.TempDir(), "")
+	if len(report) > maxReportBytes {
+		t.Fatalf("report length = %d, want <= %d", len(report), maxReportBytes)
+	}
+	if strings.Contains(report, "\ninjected line") {
+		t.Fatalf("newline injection was not sanitized:\n%s", report)
+	}
+}

@@ -120,7 +120,7 @@ func (m *Matchmaker) start(game catalog.GameMap, roster *Roster, card uint64) (g
 	if err != nil {
 		return gamehost.MatchID{}, err
 	}
-	m.sendToGame(entries, handoffs, game.Name, game.MapGUID)
+	m.sendToGame(entries, handoffs, game.Name, game.MapGUID, card == 0 && (roster.Custom || game.MapGUID == catalog.PracticeRange.MapGUID))
 	if len(handoffs) == 0 {
 		return gamehost.MatchID{}, nil
 	}
@@ -290,12 +290,12 @@ func (m *Matchmaker) gamePlayers(entries []entry, card uint64) ([]gamehost.Playe
 }
 
 // sendToGame sends the players' games to the match at once: what a player asked for, with no queue before it (a queue's match goes
-// through land).
-func (m *Matchmaker) sendToGame(entries []entry, handoffs []gamehost.Handoff, mapName string, mapGUID uint64) {
+// through land). general: they may stay in General chat there (enterGame).
+func (m *Matchmaker) sendToGame(entries []entry, handoffs []gamehost.Handoff, mapName string, mapGUID uint64, general bool) {
 	var found []Found
 	for i, e := range entries {
 		if i < len(handoffs) {
-			found = append(found, Found{e.player, e.ticket, handoffs[i], mapName, mapGUID, e.team})
+			found = append(found, Found{e.player, e.ticket, handoffs[i], mapName, mapGUID, e.team, general})
 		}
 	}
 	if m.leaveOtherGames(found) {
@@ -466,7 +466,12 @@ func (m *Matchmaker) freeSeat(h gamehost.Handoff) {
 	}
 }
 
-// enterGame takes the players out of General (a match has the team, match and group chats only), into the
+// GeneralSwitch is OW174_GENERAL_IN_MATCHES: `on` leaves players in General chat in the Practice Range and in custom games.
+// It is read when a player goes there. A queue's match never has it.
+const GeneralSwitch = "OW174_GENERAL_IN_MATCHES"
+
+// enterGame takes the players out of General (a match has the team, match and group chats only), unless the way there and
+// GeneralSwitch leave them in it, into the
 // match's chat channel and each into its team's (services.TeamChannel), then sends 20600.
 func (m *Matchmaker) enterGame(players []Found, mapName string) {
 	info, err := m.hostInfo()
@@ -480,13 +485,22 @@ func (m *Matchmaker) enterGame(players []Found, mapName string) {
 	}
 	match := players[0].Handoff.Match
 	id := [2]uint64{uint64(match[0]), uint64(match[1])}
+	general := players[0].general && m.GeneralStays != nil && m.GeneralStays()
+	wasOut := make([]bool, len(players))
+	for i, a := range accountList {
+		wasOut[i] = m.env.Social().SetMatchGeneral(a.ID, general)
+	}
 	channel := m.env.Social().OpenMatchChat(id, accountList)
 	teams := m.teamChats(id, players)
-	for _, f := range players {
+	for i, f := range players {
 		host := f.Player.Addrs()
 		social := m.env.Social()
-		ok := (!social.GeneralEnabled(f.Player.Account().ID) ||
-			f.Player.Send(jamgroups.ChatIn, 20404, content.Message{"+0x78": social.General})) &&
+		generalChange := uint32(20404)
+		if general {
+			generalChange = 20402
+		}
+		ok := (!social.GeneralEnabled(f.Player.Account().ID) || general && !wasOut[i] ||
+			f.Player.Send(jamgroups.ChatIn, generalChange, content.Message{"+0x78": social.General})) &&
 			f.Player.Send(jamgroups.ChatIn, 20402, content.Message{"+0x78": channel}) &&
 			(teams[f.Team] == nil || f.Player.Send(jamgroups.ChatIn, 20402, content.Message{"+0x78": teams[f.Team]})) &&
 			f.Player.Send(jamgroups.Handoff, 20600, HandoffMessage(f.Handoff, host, info.Port))

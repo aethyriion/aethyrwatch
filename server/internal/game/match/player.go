@@ -68,7 +68,7 @@ type Player struct {
 	npcFire        bool                             // the last command held the fire button in an NPC body (npcattack.go)
 	npcBlast       uint32                           // the NPC body the fire button told to blow up (npcattack.go)
 	npcPins        bool                             // the fire button holds the Assassin's pin button (npcattack.go)
-	given          uint64                           // the NPC SwitchHero gave it, until it plays a playable hero (pickable)
+	given          uint64                           // the hero SwitchHero gave it, until it plays another (pickable, commanded)
 	difficulties   map[uint64]gamehost.Difficulty   // the difficulty a command asked for each NPC it can play (difficultyOf)
 	npcBurst       *runtime.Instance                // the Heavy Assault's gun while its burst runs (npcattack.go)
 	npcReload      bool                             // the last command held the reload button in the Heavy Assault's body (npcattack.go)
@@ -244,6 +244,8 @@ type identity struct {
 	settings map[uint32]uint64
 	// untrained: the account has not completed hero switch training (gamehost.PlayerSpec.Untrained).
 	untrained bool
+	// with is the account an admin's .forcejoin put the player in the match with (gamehost.PlayerSpec.With); 0: none.
+	with uint64
 	// career is the player's career before the match in its category (gamehost.PlayerSpec.Career), for the end summary's
 	// career averages (careerAverages).
 	career map[uint64]map[uint64]float64
@@ -298,6 +300,8 @@ type bodyState struct {
 	// left is a pick whose body the controller's graph has still to make (select.go). Any new body clears it; if the graph
 	// fails before that, the match makes the body (dropControllers).
 	left optional[uint64]
+	// bodyDue is when the server makes the body of a player a command put in the match (stepJoined).
+	bodyDue optionalFloat
 	// lastKillCam is the last kill cam reel sent to the player, kept so a leave right after it saves it (leaveReel).
 	lastKillCam keptReel
 	killCamExit *deathKillCamExit
@@ -353,7 +357,7 @@ type board struct {
 	dropped, filed bool
 	// spared: the game server cancelled the match while the player was still in it (Match.Cancel), or the player left while the
 	// whole other team was gone (Leave), so its game files no result; the player whose leave caused the cancel is gone by then
-	// and keeps its leaver's result.
+	// and keeps its leaver's result. A player with no place of its own (with) is spared from the start.
 	spared       bool
 	rejoinFrom   *Player // the dropped seat whose stats a pending handoff can take
 	dropAt       optional[float64]
@@ -465,6 +469,7 @@ func newPlayer(m *Match, slot int, spec gamehost.PlayerSpec, hero catalog.GameHe
 		p.camera = p.body    // its first body's id: a spectator has no hero
 	}
 	p.fire.SetHero(hero.GUID)
+	p.with, p.spared = spec.With, spec.With != 0
 	p.card, p.ownTag = cardOf(spec), spec.OwnTag
 	p.cosmetics = spec.Cosmetics
 	p.intros = spec.Intros
@@ -524,7 +529,7 @@ func (p *Player) StepsByCommands() bool { return p.bot == nil && !p.gone && p.la
 // Gone implements server.Player: left the match, or its game never connected.
 func (p *Player) Gone() bool { return p.gone }
 
-// Spared reports whether the match was cancelled with this player still in it.
+// Spared reports whether the match was cancelled with this player still in it, or a command put it there.
 func (p *Player) Spared() bool { return p.spared }
 
 // Spawned implements server.Player.

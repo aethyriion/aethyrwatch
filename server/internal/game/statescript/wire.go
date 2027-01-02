@@ -314,25 +314,56 @@ func writeMaskOf(out *bits.Writer, set []bool, chosen int) {
 
 func isInteger(v float64) bool { return !math.IsInf(v, 0) && !math.IsNaN(v) && v == math.Trunc(v) }
 
+const (
+	maxWireDepth = 32
+	maxWireNodes = 4096
+)
+
 // ValueSendable reports whether WriteValue has a form for a variable's value: a map only when each key is one the client's
 // 16-bit key holds (mapKey: a small int; an identifier's low word only in a Workshop parameter, ClientValue's form, the client
 // keeping its own for every other identifier-keyed map: lineup.go) and none is 0 (writeMap's table has no empty slot), and no
-// array or map that holds a value with no form. A frame leaves such a value out; the client keeps what its own graphs set.
+// array or map that holds a value with no form or exceeds wire nesting or node limits. A frame leaves such a value out; the
+// client keeps what its own graphs set.
 func ValueSendable(value any) bool {
+	budget := maxWireNodes
+	return valueSendableBounded(value, 0, &budget)
+}
+
+func valueSendableBounded(value any, depth int, budget *int) bool {
+	if depth > maxWireDepth || *budget <= 0 {
+		return false
+	}
+	*budget--
 	switch v := value.(type) {
 	case expr.Map:
-		parameter := v.Get(expr.Asset{GUID: workshopValueKey}) != nil
+		if len(v.Items) > *budget/2 {
+			return false
+		}
+		parameter := false
 		for _, item := range v.Items {
+			if item.Key == (expr.Asset{GUID: workshopValueKey}) {
+				parameter = true
+				break
+			}
+		}
+		for _, item := range v.Items {
+			if *budget <= 0 {
+				return false
+			}
+			*budget--
 			if _, identifier := item.Key.(expr.Asset); identifier && !parameter {
 				return false
 			}
-			if k, ok := mapKey(item.Key); !ok || k == 0 || !ValueSendable(item.Value) {
+			if k, ok := mapKey(item.Key); !ok || k == 0 || !valueSendableBounded(item.Value, depth+1, budget) {
 				return false
 			}
 		}
 	case expr.Array:
+		if len(v) > *budget {
+			return false
+		}
 		for _, item := range v {
-			if !ValueSendable(item) {
+			if !valueSendableBounded(item, depth+1, budget) {
 				return false
 			}
 		}
@@ -342,9 +373,26 @@ func ValueSendable(value any) bool {
 
 // WriteValue is a tagged value, in the smallest tag that keeps its type.
 func WriteValue(out *bits.Writer, value any) error {
+	budget := maxWireNodes
+	return writeValueBounded(out, value, 0, &budget)
+}
+
+func writeValueBounded(out *bits.Writer, value any, depth int, budget *int) error {
+	if depth > maxWireDepth {
+		return errf("value nested more than %d levels", maxWireDepth)
+	}
+	if *budget <= 0 {
+		return errf("value exceeds %d wire nodes", maxWireNodes)
+	}
+	*budget--
+	if ct, ok := value.(*expr.ClientText); ok { // read as it is (not through STUConfigVarGetCGLogicValue, clientArg): the server's text
+		if ct == nil {
+			value = ""
+		} else {
+			value = ct.Text
+		}
+	}
 	switch v := value.(type) {
-	case *expr.ClientText: // read as it is (not through STUConfigVarGetCGLogicValue, clientArg): the server's text
-		return WriteValue(out, v.Text)
 	case nil:
 		out.Bits(15, 4)
 		out.Bits(3, 3)
@@ -366,8 +414,11 @@ func WriteValue(out *bits.Writer, value any) error {
 			out.Bits(uint64(f32bits(v)), 32)
 		}
 	case expr.Map:
-		return writeMap(out, v)
+		return writeMapBounded(out, v, depth, budget)
 	case expr.Array:
+		if len(v) > *budget {
+			return errf("array of %d items exceeds wire node limit", len(v))
+		}
 		out.Bits(15, 4)
 		out.Bits(6, 3) // an array, its count only
 		out.WU16(uint64(len(v)))
@@ -375,7 +426,7 @@ func WriteValue(out *bits.Writer, value any) error {
 		if len(v) > 0 {
 			out.Bit(false) // every element tagged
 			for _, item := range v {
-				if err := WriteValue(out, item); err != nil {
+				if err := writeValueBounded(out, item, depth+1, budget); err != nil {
 					return err
 				}
 			}
@@ -530,7 +581,10 @@ func sortedKeys[V any](m map[int]V) []int {
 // one with a presence bit, each a 16-bit key and a tagged value. The client keeps the slots as they come and looks a key up in
 // them as an open-addressed table (0xf683e0: slot key % count, then the next slots until the key or an empty slot, key 0). The
 // table goes full (count = items, placed by that probe), so slot 0 holds an item and no lookup meets an empty slot.
-func writeMap(out *bits.Writer, m expr.Map) error {
+func writeMapBounded(out *bits.Writer, m expr.Map, depth int, budget *int) error {
+	if len(m.Items) > *budget/2 {
+		return errf("map of %d items exceeds wire node limit", len(m.Items))
+	}
 	slots := mapSlots(m)
 	if slots == nil {
 		return errf("cannot send the map %v", m)
@@ -542,12 +596,16 @@ func writeMap(out *bits.Writer, m expr.Map) error {
 	if len(slots) > 0 {
 		out.Bit(false) // every value tagged
 		for i, item := range slots {
+			if *budget <= 0 {
+				return errf("value exceeds %d wire nodes", maxWireNodes)
+			}
+			*budget--
 			if i > 0 {
 				out.Bit(true) // present
 			}
 			k, _ := mapKey(item.Key)
 			out.Bits(uint64(k), 16)
-			if err := WriteValue(out, item.Value); err != nil {
+			if err := writeValueBounded(out, item.Value, depth+1, budget); err != nil {
 				return err
 			}
 		}

@@ -47,6 +47,25 @@ func TestTheLeastOfAListSkipsANaN(t *testing.T) {
 	}
 }
 
+func TestLeastBoundsSharedSliceDAG(t *testing.T) {
+	c := NewComponent(Config{Names: &expr.Names{}})
+	inst := &Instance{Comp: c, ID: 1, Initialized: true}
+	c.instances.set(1, inst)
+	var dag expr.Value = 7.0
+	for range 6 {
+		next := make(expr.Array, 100)
+		for i := range next {
+			next[i] = dag
+		}
+		dag = next
+	}
+	inst.Write(expr.VarRef{Scope: expr.InstanceScope, ID: 1}, true, dag)
+	ref := map[string]any{"$": "STUConfigVarDynamic", "m_global": 0, "m_identifier": 1}
+	if got := Least(expr.Config{"$": ClassLeast, "m_array": ref}, inst); !expr.Same(got, 7.0) {
+		t.Errorf("Least on DAG = %#v, want 7", got)
+	}
+}
+
 // An instance reads an Enumeration with a type and no id from the graph data's enumeration record: the first option's word
 func TestAnEnumerationReadsItsTypesRecord(t *testing.T) {
 	store, err := graph.Parse([]byte(`{"graphs": [], "bodies": {}, "records": {"0x0C8800000000001B": {"$": "STUEnumeration",

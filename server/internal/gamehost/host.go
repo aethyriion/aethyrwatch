@@ -151,6 +151,10 @@ type GameHost interface {
 	// hero comes back in the new team's spawn room, a dead one respawns there. ErrNotPlaying, ErrNoTeam, ErrTeamFull.
 	ChangeTeam(ctx context.Context, account uint64, team int) error
 
+	// ForceTeam puts the account's player on team 0 or 1 of its match, or with OtherTeam on the one it is not on, and returns the team. A
+	// living hero stays where it stands, and a full team or one with no place for players takes it too. ErrNotPlaying, ErrNoTeam.
+	ForceTeam(ctx context.Context, account uint64, team int) (int, error)
+
 	// ChooseSide moves a player to the team that attacks or defends now, at once: its hero, alive or dead, appears next at the
 	// new team's spawn. ErrTeamFull, ErrNoSides, ErrNotPlaying.
 	ChooseSide(ctx context.Context, account uint64, side Side) (SideChoice, error)

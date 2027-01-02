@@ -311,6 +311,13 @@ type BaseWorld struct {
 	Trained func() bool
 	// Instance is the instance byte of 20300 +0x78 (1 unranked, 9 ranked) for InstanceTypeClass; nil answers false.
 	Instance func() int
+
+	// Per-world ruleset default cache keyed by (Rules, Hero, Mode); cleared automatically if any of the three changes.
+	// BaseWorld must not be copied by value after Ruleset is called, or copies would alias cachedRulesets.
+	cachedRules    *rulesets.Table
+	cachedHero     uint64
+	cachedMode     uint64
+	cachedRulesets map[int]expr.Value
 }
 
 // HeroBody implements HeroRoster through Roster; a world without one does not know.
@@ -343,7 +350,25 @@ func (w *BaseWorld) Fact(string, uint32, expr.Config, *Instance) (expr.Value, bo
 	return nil, false
 }
 
-func (w *BaseWorld) Ruleset(key int) expr.Value { return w.Rules.Default(key, w.Hero, w.Mode) }
+func (w *BaseWorld) Ruleset(key int) expr.Value {
+	if w.Rules == nil {
+		return nil
+	}
+	if w.cachedRules != w.Rules || w.cachedHero != w.Hero || w.cachedMode != w.Mode {
+		w.cachedRules, w.cachedHero, w.cachedMode = w.Rules, w.Hero, w.Mode
+		if w.cachedRulesets == nil {
+			w.cachedRulesets = make(map[int]expr.Value, 8)
+		} else {
+			clear(w.cachedRulesets)
+		}
+	}
+	if v, ok := w.cachedRulesets[key]; ok {
+		return v
+	}
+	v := w.Rules.Default(key, w.Hero, w.Mode)
+	w.cachedRulesets[key] = v
+	return v
+}
 
 // RulesetFor is the ruleset default of key for another hero in the world's mode (0 = an entity without a hero: the mode's
 // schemas only), for InstanceContext.EntityRuleset.

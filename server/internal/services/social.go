@@ -66,6 +66,8 @@ type Social struct {
 	partyOrder   []uint64 // account ids in the order they first got a party
 	matchChats   map[uint64][2]uint64
 	matchChannel map[uint64]content.Message
+	// matchGeneral are the accounts whose match leaves them in General (SetMatchGeneral).
+	matchGeneral map[uint64]bool
 	teamChats    map[uint64]teamSeat
 	// teams is the team each account plays on in each match, as the game server pushes it (the lobby's
 	// SetMatchTeam from gamehost.Joined and TeamChanged, LeaveMatchTeam at gamehost.Left), seeded with the matchmaker's
@@ -132,7 +134,7 @@ func NewSocial(registry *accounts.Registry, c *content.Content, random io.Reader
 	s := &Social{
 		registry: registry, content: c, random: random, now: now,
 		sessions: map[uint64]Session{}, parties: map[uint64]*Party{},
-		matchChats: map[uint64][2]uint64{}, matchChannel: map[uint64]content.Message{},
+		matchChats: map[uint64][2]uint64{}, matchChannel: map[uint64]content.Message{}, matchGeneral: map[uint64]bool{},
 		teamChats: map[uint64]teamSeat{}, teams: map[[2]uint64]map[uint64]int{},
 	}
 	// General's and Staff's ids are the server's own, drawn once.

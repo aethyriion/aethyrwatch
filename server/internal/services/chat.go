@@ -75,11 +75,37 @@ func (s *Social) GeneralEnabled(account uint64) bool {
 	return !s.generalLeft[account]
 }
 
-// SetGeneral changes a menu player's General membership and reports a change.
+// outOfGeneralLocked reports whether a match keeps the account out of General.
+func (s *Social) outOfGeneralLocked(account uint64) bool {
+	return s.matchChannel[account] != nil && !s.matchGeneral[account]
+}
+
+// SetMatchGeneral says, before OpenMatchChat, whether the account stays in General in the match it goes to. It reports
+// whether a match kept the account out of General until now.
+func (s *Social) SetMatchGeneral(account uint64, stays bool) (wasOut bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	wasOut = s.outOfGeneralLocked(account)
+	if stays {
+		s.matchGeneral[account] = true
+	} else {
+		delete(s.matchGeneral, account)
+	}
+	return wasOut
+}
+
+// OutOfGeneral reports whether a match keeps the account out of General.
+func (s *Social) OutOfGeneral(account uint64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.outOfGeneralLocked(account)
+}
+
+// SetGeneral changes a player's General membership and reports a change; not in a match that keeps the player out of it.
 func (s *Social) SetGeneral(account uint64, join bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.sessions[account] == nil || s.matchChannel[account] != nil || join == !s.generalLeft[account] {
+	if s.sessions[account] == nil || s.outOfGeneralLocked(account) || join == !s.generalLeft[account] {
 		return false
 	}
 	if join {
@@ -105,7 +131,7 @@ func (s *Social) ChannelMembers(channel content.Message) []*accounts.Account {
 		defer s.mu.Unlock()
 		out := make([]*accounts.Account, 0, len(s.sessions)+1)
 		for id, sess := range s.sessions {
-			if !s.generalLeft[id] && s.matchChannel[id] == nil {
+			if !s.generalLeft[id] && !s.outOfGeneralLocked(id) {
 				out = append(out, sess.Account())
 			}
 		}
@@ -184,6 +210,7 @@ func (s *Social) LeaveMatchChat(account uint64, matchID *[2]uint64) content.Mess
 	}
 	delete(s.matchChats, account)
 	delete(s.matchChannel, account)
+	delete(s.matchGeneral, account)
 	s.gone = append(s.gone, leftChat{account, channel})
 	return channel
 }

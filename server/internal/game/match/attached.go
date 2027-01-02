@@ -328,6 +328,7 @@ func (m *Match) teleportOther(entity uint32, to expr.Vec3) bool {
 		p.mover.Discontinue()
 		p.teleported, p.teleportedAt = true, int(p.queue.LastFrame())
 		p.inputPosed = true
+		m.breakPlayerAim(p)
 		return true
 	}
 	for _, b := range m.bots {

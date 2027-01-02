@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"openwatch/internal/catalog"
+	"openwatch/internal/game/archives"
 	"openwatch/internal/game/guidname"
 	"openwatch/internal/gamehost"
 	"openwatch/internal/guid"
@@ -59,15 +60,23 @@ func (m *Matchmaker) ModeNameGUID(modeGUID uint64) uint64 { return m.maps.ModeNa
 
 // CustomHostable are the maps the server can host a custom game on: every map of the data that Find takes in one of its
 // modes, as StartCustom would (six against six, or free for all as a queue card plays the mode), in the data's order, but
-// the menu scenes and nameless event variants the editor would show twice (catalog.GameMaps.CustomGameMap).
-func (m *Matchmaker) CustomHostable() []uint64 {
+// the menu scenes and nameless event variants the editor would show twice (catalog.GameMaps.CustomGameMap). With anySetup
+// (services.Social.AnySetup) Find is not asked, and every menu scene that lists a mode is among them.
+func (m *Matchmaker) CustomHostable(anySetup bool) []uint64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.maps == nil {
+		return []uint64{guidname.MapPracticeRange}
+	}
 	cards := m.cardsInOrder()
 	var maps []uint64
 	for _, choice := range m.maps.Catalog() {
 		mapGUID, err := guid.Parse(choice.GUID)
-		if err != nil || mapGUID == catalog.PracticeRange.MapGUID || !m.maps.CustomGameMap(mapGUID) {
+		if err != nil || mapGUID == catalog.PracticeRange.MapGUID || !m.maps.CustomGameMap(mapGUID) && (!anySetup || len(m.maps.Modes(mapGUID)) == 0) {
+			continue
+		}
+		if anySetup {
+			maps = append(maps, mapGUID)
 			continue
 		}
 		for _, mode := range m.maps.Modes(mapGUID) {
@@ -85,6 +94,14 @@ func (m *Matchmaker) CustomHostable() []uint64 {
 	// The Practice Range map has a separate custom mode (05A.0C5). The stock mode stays hidden in the editor.
 	return append(maps, guidname.MapPracticeRange)
 }
+
+// PlaysMode is catalog.GameMaps.PlaysMode.
+func (m *Matchmaker) PlaysMode(mapGUID, modeGUID uint64) bool {
+	return m.maps.PlaysMode(mapGUID, modeGUID)
+}
+
+// MissionMap is catalog.GameMaps.MissionMap.
+func (m *Matchmaker) MissionMap(modeGUID uint64) uint64 { return m.maps.MissionMap(modeGUID) }
 
 // CustomChoice is a map the server can host a custom game on in one of its modes (as StartCustom would), with the mode's
 // ruleset from the first queue card that plays it (GUID 0 when none does) and the names the client's map list gives.
@@ -222,6 +239,7 @@ func (m *Matchmaker) customMatch(party *services.Party, mapGUID, modeGUID uint64
 	if room == nil {
 		return catalog.GameMap{}, nil, errors.New("the party has no custom game room")
 	}
+	modeGUID = archives.RoomMode(modeGUID, setup.ModeRules)
 	sizes := setup.TeamLimits()
 	ruleset, _ := m.rulesetOf(modeGUID, m.cardsInOrder())
 	teamSizes := sizes[:]
@@ -233,6 +251,9 @@ func (m *Matchmaker) customMatch(party *services.Party, mapGUID, modeGUID uint64
 		teamSizes = []int{seats}
 	}
 	game, ok := m.maps.Find(mapGUID, modeGUID, "Custom Game", ruleset.FreeForAll, teamSizes)
+	if m.env.Social().AnySetup(party) && (!ok || !m.maps.PlaysMode(mapGUID, modeGUID)) {
+		game, ok = m.maps.Loose(mapGUID, modeGUID, "Custom Game", ruleset.FreeForAll, teamSizes), true
+	}
 	if !ok {
 		return catalog.GameMap{}, nil, fmt.Errorf("map 0x%X cannot be hosted in mode 0x%X yet", mapGUID, modeGUID)
 	}
@@ -314,22 +335,23 @@ func (m *Matchmaker) JoinCustom(party *services.Party, account uint64, match gam
 	if place.Section == services.SectionSpectators {
 		team = gamehost.SpectatorTeam
 	}
-	return m.joinLocked(party, account, match, team)
+	return m.joinLocked(party, account, match, team, 0)
 }
 
 // JoinPlayer puts a connected player in a running match on a team, as JoinCustom does but with no room: the test act
-// match.join, which seats a second game of this PC in another account's match.
-func (m *Matchmaker) JoinPlayer(account uint64, match gamehost.MatchID, team int) error {
+// match.join, which seats a second game of this PC in another account's match, and .forcejoin, which says whose match it is (with:
+// gamehost.PlayerSpec.With).
+func (m *Matchmaker) JoinPlayer(account uint64, match gamehost.MatchID, team int, with uint64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	p := m.env.Player(account)
 	if p == nil {
 		return fmt.Errorf("player %X is not connected", account)
 	}
-	return m.joinLocked(m.env.Social().PartyOf(p.Account()), account, match, team)
+	return m.joinLocked(m.env.Social().PartyOf(p.Account()), account, match, team, with)
 }
 
-func (m *Matchmaker) joinLocked(party *services.Party, account uint64, match gamehost.MatchID, team int) error {
+func (m *Matchmaker) joinLocked(party *services.Party, account uint64, match gamehost.MatchID, team int, with uint64) error {
 	host := m.env.Game()
 	if host == nil {
 		return errors.New("the game server is off (--game-port 0)")
@@ -343,10 +365,11 @@ func (m *Matchmaker) joinLocked(party *services.Party, account uint64, match gam
 	if err != nil {
 		return err
 	}
+	specs[0].With = with
 	handoffs, err := host.JoinMatch(m.callContext(), match, specs)
 	if err != nil {
 		return fmt.Errorf("joining match %s: %w", match.Label(), err)
 	}
-	m.sendToGame(entries, handoffs, "Custom Game", 0)
+	m.sendToGame(entries, handoffs, "Custom Game", 0, true)
 	return nil
 }

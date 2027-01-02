@@ -89,8 +89,10 @@ func newGame(cfg Config, p paths.Paths, switches func(string) string, reports, i
 		return nil, nil, nil, err
 	}
 	deps.Messages = codec
-	deps.Workshop = workshopSource(cfg.Game)
-	if cfg.Game != "" {
+	words := filepath.Join(p.Data, workshop.WordsFile)
+	deps.Workshop = workshopSource(cfg.Game, words)
+	_, noWords := os.Stat(words)
+	if cfg.Game != "" || noWords == nil {
 		deps.Workshop.Warm(deps.Graphs, log) // the first custom game with a rule set does not open the install on the tick's path
 	}
 	newMatch := match.NewFactory(deps).NewMatch
@@ -181,10 +183,16 @@ func priority(switches func(string) string) func() string {
 }
 
 // workshopSource reads the Workshop's display names from the install of the game the server signs in (cfg.Game, also in
-// pack mode: a pack holds no string assets), opened at the first match that runs a text export (OW174_WORKSHOP).
-func workshopSource(game string) *match.WorkshopSource {
+// pack mode: a pack holds no string assets), opened at the first match that runs a text export (OW174_WORKSHOP). Without an
+// install they come from the words file (workshop.Words), when there is one.
+func workshopSource(game, words string) *match.WorkshopSource {
 	return &match.WorkshopSource{Open: func() (workshop.Opener, error) {
 		if game == "" {
+			if w, err := workshop.ReadWords(words); err == nil {
+				return w, nil
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return nil, err
+			}
 			return nil, errors.New("no game install is known (--game) to read the Workshop's names from")
 		}
 		root, err := casc.GameRoot(game)

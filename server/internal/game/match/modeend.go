@@ -77,12 +77,12 @@ func (m *Match) over() bool { return m.overAt.IsSet() }
 // The mode handles departures during loading. Ranked players can rejoin. A ranked match ends in endWithoutTeam.
 func (m *Match) teamEmptied(leaver *Player) bool {
 	if !m.worldSent || m.over() || m.card == 0 || m.IsCustom() || m.Ranked() ||
-		m.maps.FreeForAll || len(m.maps.AI) != 0 || m.controller.Mission || leaver.spectator() {
+		m.maps.FreeForAll || len(m.maps.AI) != 0 || m.controller.Mission || leaver.spectator() || leaver.with != 0 {
 		return false
 	}
 	opponents := false
 	for _, p := range m.players {
-		if p.gone || p.spectator() {
+		if p.gone || p.spectator() || p.with != 0 {
 			continue
 		}
 		if p.team == leaver.team {
@@ -110,7 +110,7 @@ func (m *Match) endWithoutTeam() {
 	var in, left [2]int
 	for _, p := range m.players {
 		switch {
-		case p.team != 0 && p.team != 1 || p.bot != nil: // a map's training dummy plays for no team, and ranked has no other bots
+		case p.team != 0 && p.team != 1 || p.bot != nil || p.with != 0: // a map's training dummy plays for no team, ranked has no other bots, and force-joined admins hold no seat
 		case !p.gone:
 			in[p.team]++
 		default:

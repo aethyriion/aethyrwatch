@@ -41,10 +41,14 @@ func (m *Matchmaker) searching(yield func(*Ticket) bool) {
 // Search puts the party in this queue (every member ready).
 func (m *Matchmaker) Search(party *services.Party, key content.Message, card uint64) {
 	var members []Member
+	forced := m.forcesAllRoles(card)
 	for _, p := range m.players(party) {
 		var roles []int
 		for _, r := range party.Roles[p.Account().ID] {
 			roles = append(roles, int(r))
+		}
+		if forced {
+			roles = slices.Clone(anyRole)
 		}
 		members = append(members, Member{p.Account(), roles})
 	}
@@ -153,11 +157,20 @@ func (m *Matchmaker) CanHost(card uint64) bool {
 // its slots of each role (2 tanks, 2 damage, 2 support), so three tank-only players never fit and would wait forever.
 func (m *Matchmaker) FitsATeam(card uint64, picks [][]int) bool {
 	slots := m.RulesOf(card).Roles
-	if len(slots) == 0 {
+	if len(slots) == 0 || m.forcesAllRoles(card) {
 		return true
 	}
 	_, ok := matchRoles(picks, slots)
 	return ok
+}
+
+// AllRolesSwitch is OW174_ALL_ROLES: `on` puts every player who searches a role queue in it for all roles, whatever they
+// picked. It is read when a search starts.
+const AllRolesSwitch = "OW174_ALL_ROLES"
+
+// forcesAllRoles says whether a search of the card is for all roles now.
+func (m *Matchmaker) forcesAllRoles(card uint64) bool {
+	return m.AllRoles != nil && m.AllRoles() && len(m.RulesOf(card).Roles) > 0
 }
 
 // RulesOf are the card's rules; a card the data does not know plays like Quick Play.
@@ -621,7 +634,7 @@ func (m *Matchmaker) popped(entries []entry, taken []*Ticket, handoffs []gamehos
 		if i >= len(handoffs) {
 			break
 		}
-		f := Found{e.player, e.ticket, handoffs[i], mapName, mapGUID, e.team}
+		f := Found{e.player, e.ticket, handoffs[i], mapName, mapGUID, e.team, false}
 		if slices.Contains(m.flying, e.ticket) && m.online(&f) {
 			players = append(players, f)
 			m.recordWait(e.ticket.Card, e.role, e.ticket.Since, e.ticket.Party != nil && e.ticket.Party.PassesTaken[e.player.Account().ID])

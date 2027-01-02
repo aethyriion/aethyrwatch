@@ -36,24 +36,6 @@ func (u *launcherUI) titleBar(gtx layout.Context) layout.Dimensions {
 			drag := clip.Rect(image.Rectangle{Max: bounds}).Push(gtx.Ops)
 			system.ActionInputOp(system.ActionMove).Add(gtx.Ops)
 			drag.Pop()
-			iconSize := gtx.Dp(18)
-			iconX := gtx.Dp(10)
-			iconY := (bounds.Y - iconSize) / 2
-			iconOff := op.Offset(image.Pt(iconX, iconY)).Push(gtx.Ops)
-			openWatchMarkWidget(18)(gtx)
-			iconOff.Pop()
-			labelX := iconX + iconSize + gtx.Dp(8)
-
-			// Measure the label at its natural height before centering it.
-			// A stretched label aligns its text to the top of its own box.
-			labelContext := gtx
-			labelContext.Constraints = layout.Constraints{Max: image.Pt(max(0, bounds.X-labelX), bounds.Y)}
-			record := op.Record(gtx.Ops)
-			label := u.label(12, "OpenWatch", launcherInk)(labelContext)
-			call := record.Stop()
-			offset := op.Offset(image.Pt(labelX, (bounds.Y-label.Size.Y)/2)).Push(gtx.Ops)
-			call.Add(gtx.Ops)
-			offset.Pop()
 			return layout.Dimensions{Size: bounds}
 		}),
 		layout.Rigid(u.windowButton(&u.minimizeWindow, "Minimize", system.ActionMinimize)),
@@ -81,21 +63,22 @@ func (u *launcherUI) sidebar(gtx layout.Context) layout.Dimensions {
 	var footerBtn layout.Widget
 	if u.session != nil {
 		footerBtn = u.sideButton(&u.signOut, "Sign out", false, u.signOutOfServer)
-	} else if u.server != "" {
-		footerBtn = u.sideButton(&u.openSignIn, "Sign in", false, func() { u.openAuthModalFrom(false, &u.openSignIn) })
 	}
 	return layout.Inset{Top: 16, Bottom: 14, Left: 12, Right: 12}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		children := []layout.FlexChild{
 			layout.Rigid(brand),
 			layout.Rigid(u.sideTab(&u.connectionTab, "Play", "Connection")),
 			layout.Rigid(layout.Spacer{Height: 4}.Layout),
-			layout.Rigid(u.sideTab(&u.settingsTab, "Settings", "Settings")),
+			layout.Rigid(u.sideTab(&u.modsTab, "Mods", "Mods")),
 			layout.Rigid(layout.Spacer{Height: 4}.Layout),
 			layout.Rigid(u.sideTab(&u.aboutTab, "About", "About")),
 			layout.Flexed(1, layout.Spacer{}.Layout),
+			layout.Rigid(u.sideTab(&u.settingsTab, "Settings", "Settings")),
 		}
 		if footerBtn != nil {
-			children = append(children, layout.Rigid(footerBtn))
+			children = append(children,
+				layout.Rigid(layout.Spacer{Height: 4}.Layout),
+				layout.Rigid(footerBtn))
 		}
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})

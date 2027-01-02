@@ -1312,69 +1312,87 @@ func (w *BodyWorld) Setting(key int) expr.Value {
 
 func (w *BodyWorld) Native(cfg expr.Config, instance *runtime.Instance) expr.Value {
 	class, _ := cfg["$"].(string)
-	switch {
-	case class == safePointClass && w.Safe != nil && instance != nil:
-		// STUConfigVarIsPositionOnMainPathIsland(m_posWS point) -> bool: the incapacitation graph 0x125E keeps the last ground it was true of (n6, n5)
-		// and puts a body that went down where it is false there (n86, n72, n80). Read as "no kill volume there" (INFERRED: the
-		// only places the mission's graphs move a body back from are the canals' kill volumes).
-		p, ok := instance.Evaluate(cfg["m_posWS"], nil).(expr.Vec3)
-		return ok && w.Safe([3]float64{p.X, p.Y, p.Z})
-	case class == aiFireClass && w.AIValues != nil && !w.Played:
-		// STUConfigVarIsEntityPlayerControlled (no fields): the AI's fire request, which the units' weapons wait on (Enforcer 0x13EB n1: !#7681 ?
-		// (#9134 || it) : it, before its button n2; Trooper 0x102E n85 keeps a burst while it holds). Read as the AI body's fire
-		// button (INFERRED: the client's AI fire control 0x993B1B10 (STUAITargetingComponent) is native). Unanswered it read null: no Enforcer fired (live
-		// round 22).
-		return w.CommandButtons&0x01 != 0
-	case class == difficultyPick && w.Difficulty > 0 && instance != nil:
-		return DifficultyPick(cfg, instance, w.Difficulty)
-	case class == expr.ResourceEntityClass && w.AI.Difficulty != 0:
-		return expr.Asset{GUID: w.AI.Difficulty}
-	case class == influenceVolumeClass && w.AI.Engine != nil:
-		// 0x0D43 places Sombra's way back in the volume. No value would pass that graph's own test (n2: #8740 >= 0) and hold her on a
-		// behaviour with no place to go.
-		at, ok := expr.Value(nil), false
-		if instance != nil {
-			at = instance.Evaluate(cfg["m_position"], nil)
+	switch class {
+	case safePointClass:
+		if w.Safe != nil && instance != nil {
+			// STUConfigVarIsPositionOnMainPathIsland(m_posWS point) -> bool: the incapacitation graph 0x125E keeps the last ground it was true of (n6, n5)
+			// and puts a body that went down where it is false there (n86, n72, n80). Read as "no kill volume there" (INFERRED: the
+			// only places the mission's graphs move a body back from are the canals' kill volumes).
+			p, ok := instance.Evaluate(cfg["m_posWS"], nil).(expr.Vec3)
+			return ok && w.Safe([3]float64{p.X, p.Y, p.Z})
 		}
-		q := VolumeQuery{MostEnemies: math.Inf(1), Advantage: math.Inf(-1)}
-		if q.At, ok = at.(expr.Vec3); !ok || w.AI.Volume == nil {
-			return -1
+	case aiFireClass:
+		if w.AIValues != nil && !w.Played {
+			// STUConfigVarIsEntityPlayerControlled (no fields): the AI's fire request, which the units' weapons wait on (Enforcer 0x13EB n1: !#7681 ?
+			// (#9134 || it) : it, before its button n2; Trooper 0x102E n85 keeps a burst while it holds). Read as the AI body's fire
+			// button (INFERRED: the client's AI fire control 0x993B1B10 (STUAITargetingComponent) is native). Unanswered it read null: no Enforcer fired (live
+			// round 22).
+			return w.CommandButtons&0x01 != 0
 		}
-		if most := instance.Evaluate(cfg["m_optMaxEnemyInfluence"], nil); most != nil {
-			q.MostEnemies = expr.Float(most)
+	case difficultyPick:
+		if w.Difficulty > 0 && instance != nil {
+			return DifficultyPick(cfg, instance, w.Difficulty)
 		}
-		if least := instance.Evaluate(cfg["m_optMinAllyAdvantage"], nil); least != nil {
-			q.Advantage = expr.Float(least)
+	case expr.ResourceEntityClass:
+		if w.AI.Difficulty != 0 {
+			return expr.Asset{GUID: w.AI.Difficulty}
 		}
-		q.PackBonus = expr.Float(instance.Evaluate(cfg["m_optHealthPackInVolumeDistSqReduction"], nil))
-		q.MainIsland = expr.Truthy(instance.Evaluate(cfg["m_mainIslandOnly"], nil))
-		q.NoSpawns = expr.Truthy(instance.Evaluate(cfg["m_ignoreSpawnAreaVolumes"], nil))
-		return w.AI.Volume(q)
-	case class == nextSpawnClass && w.AI.Engine != nil:
-		// shortcut: the server's own regroup waits for the team (match, planRegroup), so no ally is ever about to spawn; with the respawn
-		// clock, 0x0778 waits near the spawn for one due within 4 s. No value would pass that test (n1) and hold every bot there.
-		return 9999.0
-	case class == seenByClass && w.AI.SeenBy != nil && instance != nil:
-		q := SeenByQuery{Entity: expr.ToEntity(instance.Evaluate(cfg["m_observedEntity"], nil)), Within: math.Inf(1)}
-		q.Allies = expr.Truthy(instance.Evaluate(cfg["m_includeAllies"], nil))
-		q.Enemies = expr.Truthy(instance.Evaluate(cfg["m_includeEnemies"], nil))
-		q.ExcludeDead = expr.Truthy(instance.Evaluate(cfg["m_excludeDead"], nil))
-		if within := instance.Evaluate(cfg["m_withinRange"], nil); within != nil {
-			q.Within = expr.Float(within)
+	case influenceVolumeClass:
+		if w.AI.Engine != nil {
+			// 0x0D43 places Sombra's way back in the volume. No value would pass that graph's own test (n2: #8740 >= 0) and hold her on a
+			// behaviour with no place to go.
+			at, ok := expr.Value(nil), false
+			if instance != nil {
+				at = instance.Evaluate(cfg["m_position"], nil)
+			}
+			q := VolumeQuery{MostEnemies: math.Inf(1), Advantage: math.Inf(-1)}
+			if q.At, ok = at.(expr.Vec3); !ok || w.AI.Volume == nil {
+				return -1
+			}
+			if most := instance.Evaluate(cfg["m_optMaxEnemyInfluence"], nil); most != nil {
+				q.MostEnemies = expr.Float(most)
+			}
+			if least := instance.Evaluate(cfg["m_optMinAllyAdvantage"], nil); least != nil {
+				q.Advantage = expr.Float(least)
+			}
+			q.PackBonus = expr.Float(instance.Evaluate(cfg["m_optHealthPackInVolumeDistSqReduction"], nil))
+			q.MainIsland = expr.Truthy(instance.Evaluate(cfg["m_mainIslandOnly"], nil))
+			q.NoSpawns = expr.Truthy(instance.Evaluate(cfg["m_ignoreSpawnAreaVolumes"], nil))
+			return w.AI.Volume(q)
 		}
-		if n, ok := w.AI.SeenBy(q); ok {
-			return n
+	case nextSpawnClass:
+		if w.AI.Engine != nil {
+			// shortcut: the server's own regroup waits for the team (match, planRegroup), so no ally is ever about to spawn; with the respawn
+			// clock, 0x0778 waits near the spawn for one due within 4 s. No value would pass that test (n1) and hold every bot there.
+			return 9999.0
 		}
-	case w.AI.Navigation != nil && IsNavigationClass(class):
-		// the navigation facts of an AI controller's graphs (ai_nav.go)
-		if v, ok := NavigationAnswer(class, cfg, instance, w.AI.Navigation); ok {
-			return v
+	case seenByClass:
+		if w.AI.SeenBy != nil && instance != nil {
+			q := SeenByQuery{Entity: expr.ToEntity(instance.Evaluate(cfg["m_observedEntity"], nil)), Within: math.Inf(1)}
+			q.Allies = expr.Truthy(instance.Evaluate(cfg["m_includeAllies"], nil))
+			q.Enemies = expr.Truthy(instance.Evaluate(cfg["m_includeEnemies"], nil))
+			q.ExcludeDead = expr.Truthy(instance.Evaluate(cfg["m_excludeDead"], nil))
+			if within := instance.Evaluate(cfg["m_withinRange"], nil); within != nil {
+				q.Within = expr.Float(within)
+			}
+			if n, ok := w.AI.SeenBy(q); ok {
+				return n
+			}
 		}
-	case (class == PathFindFailuresClass || class == PathFollowFailuresClass) && w.AI.Engine != nil && instance != nil:
-		// the counts of failed ways of the AI controller this world runs (AIEngine.PathFailures); another entity is not known
-		if expr.ToEntity(instance.Evaluate(cfg["m_controllerEntity"], nil)) == w.AI.Controller {
-			v, _ := PathFailureAnswer(class, w.AI.Engine)
-			return v
+	case PathFindFailuresClass, PathFollowFailuresClass:
+		if w.AI.Engine != nil && instance != nil {
+			// the counts of failed ways of the AI controller this world runs (AIEngine.PathFailures); another entity is not known
+			if expr.ToEntity(instance.Evaluate(cfg["m_controllerEntity"], nil)) == w.AI.Controller {
+				v, _ := PathFailureAnswer(class, w.AI.Engine)
+				return v
+			}
+		}
+	default:
+		if w.AI.Navigation != nil && IsNavigationClass(class) {
+			// the navigation facts of an AI controller's graphs (ai_nav.go)
+			if v, ok := NavigationAnswer(class, cfg, instance, w.AI.Navigation); ok {
+				return v
+			}
 		}
 	}
 	if class == teamClass || class == filterClass || class == bareFilterClass {
@@ -1394,94 +1412,118 @@ func (w *BodyWorld) Native(cfg expr.Config, instance *runtime.Instance) expr.Val
 	if v, ok := EntityStep(cfg, instance, w); ok { // the death camera's target steps (entitystep.go)
 		return v
 	}
-	switch {
-	case class == StartPosition && w.Origin != nil:
-		eye := w.Eye
-		if eye <= 0 {
-			eye = eyeHeight
+	switch class {
+	case StartPosition:
+		if w.Origin != nil {
+			eye := w.Eye
+			if eye <= 0 {
+				eye = eyeHeight
+			}
+			return expr.Vec3{X: w.Origin.X, Y: expr.F32(w.Origin.Y + eye), Z: w.Origin.Z}
 		}
-		return expr.Vec3{X: w.Origin.X, Y: expr.F32(w.Origin.Y + eye), Z: w.Origin.Z}
-	case class == "STUConfigVarGetLocalPlayerPossessedView":
+	case "STUConfigVarGetLocalPlayerPossessedView":
 		if w.Viewed != nil {
 			if body, held := w.Viewed(); held {
 				return expr.Entity{ID: body}
 			}
 		}
 		return expr.Entity{ID: w.body}
-	case class == "STUConfigVarGetThrottle": // GetThrottle: the command's throttle bytes * f32(1/127)
+	case "STUConfigVarGetThrottle": // GetThrottle: the command's throttle bytes * f32(1/127)
 		forward, right := w.Throttles[0], w.Throttles[1]
 		return expr.Vec3{X: expr.F32(float64(right) * throttleUnit()), Y: expr.F32(float64(forward) * throttleUnit())}
-	case class == ViewDirection && w.View != nil:
-		return *w.View
-	case class == settingsClass && w.Settings != 0:
-		if e, ok := w.settingsBox.(expr.Entity); !ok || e.ID != w.Settings {
-			w.settingsBox = expr.Entity{ID: w.Settings}
+	case ViewDirection:
+		if w.View != nil {
+			return *w.View
 		}
-		return w.settingsBox
-	case w.Listeners != nil && instance != nil && class == instance.Comp.Names().Everyone():
-		return w.everyone(cfg)
-	case class == hiddenFromClass && w.HiddenFrom != nil && instance != nil:
-		// Eval 0xccbf90 -> 0xc1db00 -> 0xc1db30 walks the Set Invisible states (STUStatescriptStateInvisible registry 0x2de0ad8) of m_entity
-		// and tests them against m_viewer (the C++ server's docs/ barriers.md 7): "m_entity is hidden from m_viewer"
-		a := expr.ToEntity(instance.Evaluate(cfg["m_entity"], nil))
-		b := expr.ToEntity(instance.Evaluate(cfg["m_viewer"], nil))
-		if hidden, known := w.HiddenFrom(a, b); known {
-			return hidden
+	case settingsClass:
+		if w.Settings != 0 {
+			if e, ok := w.settingsBox.(expr.Entity); !ok || e.ID != w.Settings {
+				w.settingsBox = expr.Entity{ID: w.Settings}
+			}
+			return w.settingsBox
 		}
-	case class == "STUConfigVarGetGameMode": // GetGameMode: the match's mode (what component 114 announces)
+	case hiddenFromClass:
+		if w.HiddenFrom != nil && instance != nil {
+			// Eval 0xccbf90 -> 0xc1db00 -> 0xc1db30 walks the Set Invisible states (STUStatescriptStateInvisible registry 0x2de0ad8) of m_entity
+			// and tests them against m_viewer (the C++ server's docs/ barriers.md 7): "m_entity is hidden from m_viewer"
+			a := expr.ToEntity(instance.Evaluate(cfg["m_entity"], nil))
+			b := expr.ToEntity(instance.Evaluate(cfg["m_viewer"], nil))
+			if hidden, known := w.HiddenFrom(a, b); known {
+				return hidden
+			}
+		}
+	case "STUConfigVarGetGameMode": // GetGameMode: the match's mode (what component 114 announces)
 		if a, ok := w.modeBox.(expr.Asset); !ok || a.GUID != w.Mode {
 			w.modeBox = expr.Asset{GUID: w.Mode}
 		}
 		return w.modeBox
-	case class == "STUConfigVarIsGameModeLegacy": // its evaluator always answers false
+	case "STUConfigVarIsGameModeLegacy": // its evaluator always answers false
 		return false
-	case class == belongsQuestion:
+	case belongsQuestion:
 		return w.belongsTo(cfg, instance)
-	case class == filterClass: // the words, the condition and the tags left it open
+	case filterClass: // the words, the condition and the tags left it open
 		w.Warn.Once(class, "entity filters (STUConfigVarGetEntityPassesFilter) answer false")
 		return false
-	case class == "STUConfigVarDoesEntityHaveTag":
+	case "STUConfigVarDoesEntityHaveTag":
 		if carries, ok := w.carriesTag(cfg, instance); ok {
 			return carries
 		}
-	case class == HostileClass:
+	case HostileClass:
 		if hostile, ok := w.hostile(cfg, instance); ok {
 			return hostile
 		}
-	case class == FriendlyClass: // EvalFriendly (class 0xcead90): the Biotic Grenade's aura graph 0x0C71 n2 picks 0x0B99 for a friend
+	case FriendlyClass: // EvalFriendly (class 0xcead90): the Biotic Grenade's aura graph 0x0C71 n2 picks 0x0B99 for a friend
 		if friendly, ok := Friendly(cfg, instance, w.FilterFacts); ok {
 			return friendly
 		}
-	case class == onFireQuestion && w.Fire != nil && instance != nil &&
-		w.isSelf(expr.ToEntity(instance.Evaluate(cfg["m_entity"], nil))):
-		return w.Fire.OnFire()
-	case class == heroOfClass && w.HeroOf != nil && instance != nil:
-		// 0xcdf220: an entity the world holds answers its hero (component 75 +0xd0, else 0); every body's 25B4 n4 asks it
-		// (9 sweep rows read null, sw1). Players only: made entities answer in package entities.
-		if hero, ok := w.HeroOf(expr.ToEntity(instance.Evaluate(cfg["m_entity"], nil))); ok {
-			return expr.Asset{GUID: hero}
+	case onFireQuestion:
+		if w.Fire != nil && instance != nil && w.isSelf(expr.ToEntity(instance.Evaluate(cfg["m_entity"], nil))) {
+			return w.Fire.OnFire()
 		}
-		// a held entity with neither component (a bot's controller, a bot): 0xcdf220 answers asset 0
-		if w.otherKnown(expr.ToEntity(instance.Evaluate(cfg["m_entity"], nil))) {
-			return expr.Asset{}
+	case heroOfClass:
+		if w.HeroOf != nil && instance != nil {
+			// 0xcdf220: an entity the world holds answers its hero (component 75 +0xd0, else 0); every body's 25B4 n4 asks it
+			// (9 sweep rows read null, sw1). Players only: made entities answer in package entities.
+			if hero, ok := w.HeroOf(expr.ToEntity(instance.Evaluate(cfg["m_entity"], nil))); ok {
+				return expr.Asset{GUID: hero}
+			}
+			// a held entity with neither component (a bot's controller, a bot): 0xcdf220 answers asset 0
+			if w.otherKnown(expr.ToEntity(instance.Evaluate(cfg["m_entity"], nil))) {
+				return expr.Asset{}
+			}
 		}
-	case class == skipKillCamQuestion && w.SkipsKillCam != nil && instance != nil:
-		return w.SkipsKillCam(expr.ToEntity(instance.Evaluate(cfg["m_entity"], nil)))
-	case class == ownerLinkClass && instance != nil && cfg["m_projectileID"] != nil:
-		if v, ok := w.madeOwner(cfg, instance); ok {
-			return v
+	case skipKillCamQuestion:
+		if w.SkipsKillCam != nil && instance != nil {
+			return w.SkipsKillCam(expr.ToEntity(instance.Evaluate(cfg["m_entity"], nil)))
 		}
-	case class == playerBodiesClass && w.PlayerBodies != nil:
-		hero := instance != nil && expr.Truthy(instance.Evaluate(cfg["m_alwaysGetPrimaryBody"], nil))
-		out := expr.Array{}
-		for _, b := range w.PlayerBodies(hero) {
-			out = append(out, expr.Entity{ID: b})
+	case ownerLinkClass:
+		if instance != nil && cfg["m_projectileID"] != nil {
+			if v, ok := w.madeOwner(cfg, instance); ok {
+				return v
+			}
 		}
-		return out
-	case class == moveParentClass && instance != nil:
-		if v, ok := w.moveParent(cfg, instance); ok {
-			return v
+	case playerBodiesClass:
+		if w.PlayerBodies != nil {
+			hero := instance != nil && expr.Truthy(instance.Evaluate(cfg["m_alwaysGetPrimaryBody"], nil))
+			out := expr.Array{}
+			for _, b := range w.PlayerBodies(hero) {
+				out = append(out, expr.Entity{ID: b})
+			}
+			return out
 		}
+	case moveParentClass:
+		if instance != nil {
+			if v, ok := w.moveParent(cfg, instance); ok {
+				return v
+			}
+		}
+	default:
+		if w.Listeners != nil && instance != nil && class == instance.Comp.Names().Everyone() {
+			return w.everyone(cfg)
+		}
+	}
+	if v, ok := w.poolNative(class, cfg, instance); ok {
+		return v
 	}
 	if w.Comms != nil {
 		if v, ok := w.Comms.Native(cfg, instance); ok {
@@ -1503,9 +1545,6 @@ func (w *BodyWorld) Native(cfg expr.Config, instance *runtime.Instance) expr.Val
 		return v
 	}
 	if v, ok := w.barredBelowNative(class, cfg, instance); ok {
-		return v
-	}
-	if v, ok := w.poolNative(class, cfg, instance); ok {
 		return v
 	}
 	return w.BaseWorld.Native(cfg, instance)

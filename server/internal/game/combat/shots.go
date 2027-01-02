@@ -27,8 +27,13 @@ import (
 
 // Command is told of one command frame the player's body script ran: its shots hit.
 func (c *Combat) Command(p Combatant, command commands.Command) {
+	c.CommandRaw(p, command, RawAim{Command: command})
+}
+
+// CommandRaw is Command with preserved pre-clamp wire aim and HoldClick diagnostics for anti-cheat inspection.
+func (c *Combat) CommandRaw(p Combatant, command commands.Command, raw RawAim) {
 	command = c.clampCommandAim(p, command)
-	c.probeAim(p, command)
+	c.probeAim(p, command, raw)
 	script := p.Script()
 	if d, ok := p.(Driver); ok {
 		if drive, driving := d.Driving(); driving { // the driven body's script ran the input: its shots count, the own script's do not
@@ -278,6 +283,9 @@ func (c *Combat) shoot(p Combatant, command commands.Command, s runtime.Shot) {
 	if countsForAccuracy(state) {
 		landed := 0
 		for _, h := range hits {
+			if !h.ally && c.suppresses(p, h.target) {
+				continue
+			}
 			landed += h.pellets
 		}
 		for i := range rays {
@@ -562,6 +570,9 @@ func (c *Combat) strike(p Combatant, direct *HitDef, hits []*pelletHit, frame in
 		pkg.contactPoint = &h.point
 		if h.ally {
 			c.reachAlly(p, h.target, allyAmount(direct, h.damage), pkg)
+			continue
+		}
+		if c.suppresses(p, h.target) {
 			continue
 		}
 		struck = true // also an enemy that takes none of the amount: the package hurts it (Ana's scoped dart)

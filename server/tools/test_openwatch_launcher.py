@@ -175,6 +175,64 @@ class OpenWatchLauncherDryRun(unittest.TestCase):
 		)
 		self.assertEqual(r.returncode, 0, r.stderr)
 
+	def test_gui_flag_launches_gui_exe(self):
+		gui = self.folder / "OpenWatchLauncher.exe"
+		gui.write_text("gui\n", encoding="utf-8")
+		r = self.run_owl("--gui")
+		self.assertEqual(r.returncode, 0, r.stderr)
+		self.assertEqual(r.stdout.splitlines(), [zpath(gui)])
+
+	def test_no_args_without_env_prefers_gui_exe_when_present(self):
+		gui = self.folder / "OpenWatchLauncher.exe"
+		gui.write_text("gui\n", encoding="utf-8")
+		r = self.run_owl()
+		self.assertEqual(r.returncode, 0, r.stderr)
+		self.assertEqual(r.stdout.splitlines(), [zpath(gui)])
+
+	def test_env_file_keeps_cli_mode_even_when_gui_exe_present(self):
+		gui = self.folder / "OpenWatchLauncher.exe"
+		gui.write_text("gui\n", encoding="utf-8")
+		self.write_env()
+		r = self.run_owl()
+		self.assertEqual(r.returncode, 0, r.stderr)
+		self.assertEqual(r.stdout.splitlines()[0], zpath(self.exe))
+
+	def test_prefers_umu_run_with_dedicated_xdg_prefix(self):
+		gui = self.folder / "OpenWatchLauncher.exe"
+		gui.write_text("gui\n", encoding="utf-8")
+		bin_dir = self.folder / "bin"
+		bin_dir.mkdir()
+		umu = bin_dir / "umu-run"
+		umu.write_text(
+			"#!/usr/bin/env bash\n"
+			"printf 'GAMEID=%s\\nWINEPREFIX=%s\\nARGS=%s\\n' \"$GAMEID\" \"$WINEPREFIX\" \"$*\"\n",
+			encoding="utf-8",
+		)
+		os.chmod(umu, 0o755)
+		xdg = self.folder / "xdg_data"
+		env = {
+			**os.environ,
+			"PATH": f"{bin_dir}:{os.environ.get('PATH', '')}",
+			"XDG_DATA_HOME": str(xdg),
+		}
+		env.pop("OPENWATCH_DRY_RUN", None)
+		env.pop("WINEPREFIX", None)
+		env.pop("STEAM_COMPAT_DATA_PATH", None)
+		env.pop("GAMEID", None)
+		r = subprocess.run(
+			[str(self.folder / "OpenWatchLauncher"), "--gui"],
+			cwd=self.folder,
+			capture_output=True,
+			text=True,
+			env=env,
+		)
+		self.assertEqual(r.returncode, 0, r.stderr)
+		self.assertIn("GAMEID=umu-0", r.stdout)
+		expected_prefix = str(xdg / "openwatch" / "prefix")
+		self.assertIn(f"WINEPREFIX={expected_prefix}", r.stdout)
+		self.assertTrue((xdg / "openwatch" / "prefix").is_dir())
+		self.assertIn(f"ARGS={gui}", r.stdout)
+
 
 @unittest.skipIf(os.name == "nt", "POSIX bash launcher tests require Unix")
 class PackLauncher(unittest.TestCase):

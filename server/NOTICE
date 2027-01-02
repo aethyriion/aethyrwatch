@@ -388,6 +388,18 @@ Go modules used by the build and tests are listed below. The linked subset depen
 - github.com/google/go-cmp (v0.7.0): BSD-3-Clause (Copyright (c) 2017 The Go Authors).
 - github.com/godbus/dbus/v5 (v5.2.2): BSD-2-Clause (Copyright (c) 2013 Georg Reinke, Google).
 
+## Google Noto Fonts (Embedded Launcher Fallback Fonts)
+
+The Windows GUI launcher embeds three static Google Noto fallback fonts (under cmd/openwatch/fonts/)
+licensed under the SIL Open Font License, Version 1.1 (LICENSES/OFL-1.1.txt):
+
+- NotoSans-Regular.ttf (v2.015): Copyright 2022 The Noto Project Authors
+  (https://github.com/notofonts/latin-greek-cyrillic), SIL Open Font License 1.1.
+- NotoSansArabic-Regular.ttf (v2.013): Copyright 2022 The Noto Project Authors
+  (https://github.com/notofonts/arabic), SIL Open Font License 1.1.
+- NotoSansThai-Regular.ttf (v2.002): Copyright 2022 The Noto Project Authors
+  (https://github.com/notofonts/thai), SIL Open Font License 1.1.
+
 ## MinGW-w64 Runtime and winpthreads (Cross-Compiled Windows DLL Builds)
 
 When openwatch.dll is cross-compiled with MinGW-w64 on Linux (tools/build.py), it statically links the MinGW-w64

@@ -286,6 +286,9 @@ func (m *Match) tellSpawned(p *Player) int {
 // spawnPlaceOf is the place a request names: the spawn point's, else the request's position, else that of the entity it
 // names, else the player's own spawn point. A facing in the request goes before the point's.
 func (m *Match) spawnPlaceOf(p *Player, point uint32, position expr.Vec3, hasPosition bool, yaw float64, hasYaw bool) spawnPoint {
+	if beside, ok := m.besideFoes(p); ok {
+		return beside
+	}
 	at := p.spawn
 	if known, ok := m.modePlay.points[point]; ok {
 		at = spawnPoint{position: [3]float64{known.Position.X, known.Position.Y, known.Position.Z}, yaw: yawOfRotation(known.Rotation)}

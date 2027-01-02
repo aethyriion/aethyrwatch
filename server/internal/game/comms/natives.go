@@ -38,6 +38,24 @@ type World interface {
 	Loadout(player uint32) (Loadout, bool)
 }
 
+// IsNativeClass reports whether Tables.Native handles class.
+func IsNativeClass(class string) bool {
+	switch class {
+	case stuname.STUConfigVarIsLogicalButtonInCategory,
+		stuname.STUConfigVarGetEmoteSlotfromLogicalButton,
+		stuname.STUConfigVarGetVoiceLinesSlotfromLogicalButton,
+		stuname.STUConfigVarGetSpraySlotfromLogicalButton,
+		stuname.STUConfigVarGetPlayerResponsible,
+		stuname.STUConfigVarGetSelectedSpray,
+		stuname.STUConfigVarGetEquippedEmoteAnimBlendTreeSet,
+		stuname.STUConfigVarEquippedEmote,
+		EquippedUnlockClass,
+		UnlockTagClass:
+		return true
+	}
+	return false
+}
+
 // Native answers the config vars that read the wheel's options and the loadout; false for a class that is not one of them. eval
 // evaluates a config var in the instance that asks, self is that instance's entity. A slot with nothing to give answers null and
 // never an asset of GUID 0, as the graphs compare the answer with the null asset (0x5AD n94).

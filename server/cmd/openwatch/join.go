@@ -31,6 +31,7 @@ import (
 	"openwatch/internal/bnet/stall"
 	"openwatch/internal/casc"
 	"openwatch/internal/cleanpolicy"
+	"openwatch/internal/deviceid"
 	"openwatch/internal/gameroute"
 	"openwatch/internal/launcher"
 	"openwatch/internal/logx"
@@ -532,6 +533,7 @@ func runJoin(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 }
 
 type joinEnvironment struct {
+	ctx                     context.Context
 	root                    string
 	session                 *signon.Session
 	tunnel                  *sshtunnel.Tunnel
@@ -539,7 +541,177 @@ type joinEnvironment struct {
 	consentPath             string
 	integrityAcceptedDigest string
 	notice                  joinNotice
+	onPolicyProgress        func(cleanpolicy.VerifyProgress, bool)
+	onSessionInvalid        func()
 	onGameLog               func(string)
+	onFailure               func(string)
+}
+
+func formatVerifyProgress(p cleanpolicy.VerifyProgress) (string, float32) {
+	totalBytes := max(p.TotalBytes, int64(0))
+	doneBytes := min(max(p.DoneBytes, int64(0)), totalBytes)
+	totalFiles := max(p.TotalFiles, 0)
+	doneFiles := min(max(p.DoneFiles, 0), totalFiles)
+
+	var frac64 float64
+	complete := false
+	switch {
+	case totalBytes > 0:
+		frac64 = float64(doneBytes) / float64(totalBytes)
+		complete = doneBytes >= totalBytes && (totalFiles == 0 || doneFiles >= totalFiles)
+	case totalFiles > 0:
+		frac64 = float64(doneFiles) / float64(totalFiles)
+		complete = doneFiles >= totalFiles
+	}
+	if frac64 < 0 {
+		frac64 = 0
+	} else if frac64 > 1 {
+		frac64 = 1
+	}
+	pct := int(frac64*100 + 0.5)
+	if !complete && pct >= 100 {
+		pct = 99
+	}
+	frac := float32(frac64)
+	if !complete && frac >= 1 {
+		frac = 0.99
+	}
+
+	if totalBytes >= 1<<30 {
+		const gb = float64(1 << 30)
+		return fmt.Sprintf("Verifying game files (%.1f / %.1f GB, %d%%)…",
+			float64(doneBytes)/gb, float64(totalBytes)/gb, pct), frac
+	}
+	if totalBytes >= 1<<20 {
+		const mb = float64(1 << 20)
+		return fmt.Sprintf("Verifying game files (%.0f / %.0f MB, %d%%)…",
+			float64(doneBytes)/mb, float64(totalBytes)/mb, pct), frac
+	}
+	if totalBytes > 0 {
+		const kb = float64(1 << 10)
+		return fmt.Sprintf("Verifying game files (%.0f / %.0f KB, %d%%)…",
+			float64(doneBytes)/kb, float64(totalBytes)/kb, pct), frac
+	}
+	if totalFiles > 0 {
+		return fmt.Sprintf("Verifying game files (%d/%d files, %d%%)…", doneFiles, totalFiles, pct), frac
+	}
+	return "Verifying game files…", frac
+}
+
+func reportJoinFailure(env joinEnvironment, summary string) {
+	if env.onFailure != nil && summary != "" {
+		env.onFailure(summary)
+	}
+}
+
+func isCASCDataDiff(diff string) bool {
+	low := strings.ToLower(strings.TrimSpace(diff))
+	var rest string
+	switch {
+	case strings.HasPrefix(low, "missing: "):
+		rest = strings.TrimPrefix(low, "missing: ")
+	case strings.HasPrefix(low, "changed: "):
+		rest = strings.TrimPrefix(low, "changed: ")
+		// Size mismatch diffs look like: "changed: data/casc/data/data.033 (123 bytes, should be 456)".
+		// Optional executable diffs look like: "changed: path (an optional file, ...)" and must be rejected.
+		if idx := strings.Index(rest, " ("); idx >= 0 {
+			suffix := rest[idx:]
+			if !strings.HasSuffix(suffix, ")") || !strings.Contains(suffix, " bytes, should be ") {
+				return false
+			}
+			rest = rest[:idx]
+		}
+	case strings.HasPrefix(low, "not part of the game (extra data file): "):
+		rest = strings.TrimPrefix(low, "not part of the game (extra data file): ")
+	default:
+		return false
+	}
+	const prefix = "data/casc/data/"
+	if !strings.HasPrefix(rest, prefix) {
+		return false
+	}
+	name := strings.TrimPrefix(rest, prefix)
+	if name == "" || strings.Contains(name, "/") || strings.Contains(name, "\\") {
+		return false
+	}
+	return cleanpolicy.IsDataFile(name) && !cleanpolicy.IsExecutable(name)
+}
+
+func isCASCDataOnlyMismatch(err error) bool {
+	var ve *cleanpolicy.VerifyError
+	if !errors.As(err, &ve) || len(ve.Diffs) == 0 {
+		return false
+	}
+	for _, d := range ve.Diffs {
+		if !isCASCDataDiff(d) {
+			return false
+		}
+	}
+	return true
+}
+
+// shouldAllowCleanPolicyMismatch reports whether a clean-install verification error should be logged as a warning
+// instead of blocking launch. Servers with enforced integrity checks always fail closed; servers without integrity
+// enforcement allow CASC data-only archive differences (and legacy pre-v1.0 servers built before launchers enforced
+// clean_policy.json allow policy diffs with a warning, matching older launcher compatibility).
+func shouldAllowCleanPolicyMismatch(welcome signon.Welcome, verifyErr error) (bool, string) {
+	if verifyErr == nil {
+		return true, ""
+	}
+	if welcome.Integrity != nil {
+		if strings.EqualFold(welcome.Integrity.Mode, "log") {
+			return true, "Clean-install check reported differences (log mode)"
+		}
+		return false, ""
+	}
+	if isCASCDataOnlyMismatch(verifyErr) {
+		if welcome.ServerProtocol < signon.CurrentServerProtocol {
+			return true, "Older server without integrity checks; continuing despite CASC data archive differences"
+		}
+		return true, "Server does not enforce integrity checks; continuing despite CASC data archive differences"
+	}
+	var ve *cleanpolicy.VerifyError
+	if welcome.ServerProtocol < signon.CurrentServerProtocol && errors.As(verifyErr, &ve) && len(ve.Diffs) > 0 {
+		return true, "Older server without integrity checks; continuing despite clean-install policy differences"
+	}
+	return false, ""
+}
+
+func summarizeCleanPolicyError(err error) (string, []string) {
+	var ve *cleanpolicy.VerifyError
+	if !errors.As(err, &ve) || len(ve.Diffs) == 0 {
+		msg := fmt.Sprintf("Clean-install check failed: %v", err)
+		return msg, nil
+	}
+	diffs := ve.Diffs
+	allCASCData := true
+	highlight := diffs[0]
+	for _, d := range diffs {
+		low := strings.ToLower(d)
+		if !isCASCDataDiff(d) {
+			allCASCData = false
+		}
+		if strings.HasPrefix(low, "missing:") || strings.Contains(low, "extra data file") || strings.Contains(low, "stray executable") {
+			highlight = d
+		}
+	}
+	const maxSample = 6
+	shown := min(len(diffs), maxSample)
+	lines := make([]string, 0, shown+1)
+	for _, d := range diffs[:shown] {
+		lines = append(lines, "  - "+d)
+	}
+	if len(diffs) > shown {
+		lines = append(lines, fmt.Sprintf("  ... and %d more differences.", len(diffs)-shown))
+	}
+	noun := "differences"
+	if len(diffs) == 1 {
+		noun = "difference"
+	}
+	if allCASCData {
+		return fmt.Sprintf("Game data files do not match this server's policy (%d %s, e.g. %s). Either your game folder or the server's policy has extra or modified data archives.", len(diffs), noun, highlight), lines
+	}
+	return fmt.Sprintf("Game files do not match this server's clean-install policy (%d %s, e.g. %s).", len(diffs), noun, highlight), lines
 }
 
 // runJoinWithContent runs the join workflow; the player UI supplies its own workspace,
@@ -601,8 +773,24 @@ func runJoinWithContent(args []string, stdin io.Reader, stdout, stderr io.Writer
 		return 1
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	baseCtx := env.ctx
+	if baseCtx == nil {
+		baseCtx = context.Background()
+	}
+	ctx, cancel := context.WithCancel(baseCtx)
 	defer cancel()
+
+	banStateDir := p.Local
+	if env.consentPath != "" {
+		banStateDir = filepath.Dir(env.consentPath)
+	}
+	if blocked, reason, banErr := checkLocalBanList(ctx, localBanListOptions{StateDir: banStateDir}, log); banErr == nil && blocked {
+		msg := fmt.Sprintf("Access denied by signed feed ban list (%s).", reason)
+		log.Warnf("[banlist] %s", msg)
+		reportJoinFailure(env, msg)
+		return 1
+	}
+
 	var contentID [32]byte
 	packageID := signon.WithPackageID(contentID)
 	consentServer := opts.server
@@ -706,6 +894,7 @@ func runJoinWithContent(args []string, stdin io.Reader, stdout, stderr io.Writer
 		}
 		if err := resolveJoinIntegrityConsent(consentServer, *session.Welcome.Integrity, opts, env, consentPath, stdin, stdout, log); err != nil {
 			log.Warnf("[integrity] %v", err)
+			reportJoinFailure(env, err.Error())
 			return 1
 		}
 	} else {
@@ -715,25 +904,42 @@ func runJoinWithContent(args []string, stdin io.Reader, stdout, stderr io.Writer
 	var cleanPolicyHash string
 	var cleanInstallOK bool
 	if session.Welcome.Policy > 0 {
+		env.notice.note(policyFetching)
 		log.Infof("[policy] Fetching server clean-install policy...")
-		rawPolicy, err := fetchCleanPolicy(ctx, session.Policy, log)
+		rawPolicy, err := fetchCleanPolicy(ctx, session.Policy, log, env.notice)
 		if err != nil {
-			log.Warnf("[policy] Could not fetch clean-install policy: %v", err)
+			if errors.Is(err, context.Canceled) {
+				log.Infof("[policy] Launch cancelled while fetching server clean-install policy.")
+				reportJoinFailure(env, "Launch cancelled.")
+				return 1
+			}
+			log.Warnf("[policy] Could not fetch server clean-install policy: %v", err)
+			if errors.Is(err, signon.ErrNoPolicy) {
+				if env.onSessionInvalid != nil {
+					env.onSessionInvalid()
+				}
+				reportJoinFailure(env, "Your sign-in session expired or was reset by the server. Sign in again to play.")
+			} else {
+				reportJoinFailure(env, "Could not fetch server clean-install policy. Check Activity.")
+			}
 			return 1
 		}
 		cleanPolicyHash = cleanpolicy.PolicySHA256(rawPolicy)
 		var pol cleanpolicy.Policy
 		if err := json.Unmarshal(rawPolicy, &pol); err != nil {
-			log.Warnf("[policy] Invalid clean-install policy: %v", err)
+			log.Warnf("[policy] Server sent an invalid clean-install policy: %v", err)
+			reportJoinFailure(env, "Server sent an invalid clean-install policy. Check Activity.")
 			return 1
 		}
 		if err := pol.Check(); err != nil {
-			log.Warnf("[policy] Invalid clean-install policy: %v", err)
+			log.Warnf("[policy] Server sent an invalid clean-install policy: %v", err)
+			reportJoinFailure(env, "Server sent an invalid clean-install policy. Check Activity.")
 			return 1
 		}
 		gameRoot, err := casc.GameRoot(gameExe)
 		if err != nil {
-			log.Warnf("[policy] Could not determine game install root: %v", err)
+			log.Warnf("[policy] Could not locate the game install folder: %v", err)
+			reportJoinFailure(env, "Could not locate the game install folder. Check Activity.")
 			return 1
 		}
 		cachePath := filepath.Join(p.Local, "cleanpolicy_cache.json")
@@ -742,32 +948,78 @@ func runJoinWithContent(args []string, stdin io.Reader, stdout, stderr io.Writer
 			log.Warnf("[policy] Ignoring unreadable cleanpolicy cache (%v); rebuilding.", err)
 			cache = nil
 		}
+		env.notice.note(policyVerifying)
 		log.Infof("[policy] Verifying local game install against server policy (build %s)...", pol.Build)
-		verifyErr := cleanpolicy.VerifyCached(gameRoot, pol, cache)
+		verifyErr := func() error {
+			verifyStarted := time.Now()
+			var lastProgressLog time.Time
+			var showedProgress bool
+			defer func() {
+				if showedProgress && env.onPolicyProgress != nil {
+					env.onPolicyProgress(cleanpolicy.VerifyProgress{}, true)
+				}
+			}()
+			return cleanpolicy.VerifyCachedProgress(ctx, gameRoot, pol, cache, func(prog cleanpolicy.VerifyProgress) {
+				if env.onPolicyProgress != nil {
+					showedProgress = true
+					env.onPolicyProgress(prog, false)
+				}
+				now := time.Now()
+				if (prog.DoneBytes < prog.TotalBytes || prog.DoneFiles < prog.TotalFiles) &&
+					now.Sub(verifyStarted) >= cleanPolicyProgressEvery &&
+					(lastProgressLog.IsZero() || now.Sub(lastProgressLog) >= cleanPolicyProgressEvery) {
+					lastProgressLog = now
+					msg, _ := formatVerifyProgress(prog)
+					log.Infof("[policy] %s", msg)
+				}
+			})
+		}()
 		if cache != nil {
 			if saveErr := cache.Save(cachePath); saveErr != nil {
 				log.Warnf("[policy] Could not save cleanpolicy cache: %v", saveErr)
 			}
 		}
 		if verifyErr != nil {
-			if session.Welcome.Integrity != nil && strings.EqualFold(session.Welcome.Integrity.Mode, "log") {
-				log.Warnf("[policy] Clean-install check reported differences (log mode): %v", verifyErr)
+			if errors.Is(verifyErr, context.Canceled) {
+				log.Infof("[policy] Launch cancelled while verifying game files.")
+				reportJoinFailure(env, "Launch cancelled.")
+				return 1
+			}
+			summary, sampleLines := summarizeCleanPolicyError(verifyErr)
+			if allow, reason := shouldAllowCleanPolicyMismatch(session.Welcome, verifyErr); allow {
+				log.Warnf("[policy] %s: %s", reason, summary)
+				for _, line := range sampleLines {
+					log.Warnf("[policy] %s", line)
+				}
 				cleanInstallOK = false
+				env.notice.note(policyMismatchAllowed)
 			} else {
-				log.Warnf("[policy] Clean-install check failed: %v", verifyErr)
+				log.Warnf("[policy] %s", summary)
+				for _, line := range sampleLines {
+					log.Warnf("[policy] %s", line)
+				}
+				var ve *cleanpolicy.VerifyError
+				if errors.As(verifyErr, &ve) {
+					reportJoinFailure(env, summary)
+				} else {
+					reportJoinFailure(env, "Could not verify local game files. Check Activity.")
+				}
 				return 1
 			}
 		} else {
 			cleanInstallOK = true
+			env.notice.note(policyVerified)
 			log.Infof("[policy] Local game installation verified clean.")
 		}
 	}
 
 	var sentConsent *signon.IntegrityConsent
+	var deviceSignals map[int]string
 	if session.Welcome.RequiresIntegrityConsent() {
 		ownDLLSHA256, err := ReadFileSHA256(dll)
 		if err != nil {
-			log.Warnf("[integrity] Could not compute SHA-256 of %s: %v", dll, err)
+			log.Warnf("[integrity] Could not verify openwatch.dll: %v", err)
+			reportJoinFailure(env, "Could not verify openwatch.dll. Check Activity.")
 			return 1
 		}
 		consent := signon.IntegrityConsent{
@@ -777,14 +1029,32 @@ func runJoinWithContent(args []string, stdin io.Reader, stdout, stderr io.Writer
 			LauncherCommit:  version.Commit,
 			OwnDLLSHA256:    ownDLLSHA256,
 		}
+		if session.Welcome.Integrity.Scope.DeviceTokens || session.Welcome.RealmID != "" || len(session.Welcome.PeerRealms) > 0 {
+			deviceSignals = deviceid.Collect(banStateDir)
+			session.AttachDeviceIdentity(&consent, deviceSignals)
+		}
 		consentCtx, consentCancel := context.WithTimeout(ctx, signon.DefaultSignInTimeout)
 		err = session.SendIntegrityConsent(consentCtx, consent)
 		consentCancel()
 		if err != nil {
+			if errors.Is(err, context.Canceled) {
+				log.Infof("[integrity] Launch cancelled while sending integrity consent.")
+				reportJoinFailure(env, "Launch cancelled.")
+				return 1
+			}
 			log.Warnf("[integrity] Server refused integrity consent: %v", err)
+			if errors.Is(err, signon.ErrIntegrityConsentRefused) {
+				if env.onSessionInvalid != nil {
+					env.onSessionInvalid()
+				}
+				reportJoinFailure(env, "Server refused integrity consent (your sign-in session may have expired or server policy changed). Sign in again to retry.")
+			} else {
+				reportJoinFailure(env, "Could not send integrity consent to server. Check Activity.")
+			}
 			return 1
 		}
 		sentConsent = &consent
+		env.notice.note(integritySent)
 		log.Infof("[integrity] Sent signed integrity consent (digest %s).", shortDigest(consent.Digest))
 	}
 
@@ -799,10 +1069,37 @@ func runJoinWithContent(args []string, stdin io.Reader, stdout, stderr io.Writer
 		log.Warnf("%v", err)
 		return 1
 	}
+	var (
+		abortOnce   sync.Once
+		abortMu     sync.Mutex
+		abortReason string
+		abortCh     = make(chan struct{})
+	)
+	abortSession := func(reason string) {
+		abortOnce.Do(func() {
+			abortMu.Lock()
+			abortReason = reason
+			abortMu.Unlock()
+			log.Warnf("[anticheat] %s", reason)
+			reportJoinFailure(env, reason)
+			cancel()
+			close(abortCh)
+		})
+	}
+	getAbortReason := func() string {
+		abortMu.Lock()
+		defer abortMu.Unlock()
+		return abortReason
+	}
+
 	var route *routePick
+	var routeGuard *gameroute.Guard
 	if tunnel == nil && !opts.noRoute { // through SSH the game already goes to a bridge of its own
 		if route = pickRoute(ctx, session, log, env.notice); route != nil {
 			env.notice.note(routeSelected)
+			routeGuard = gameroute.NewGuard(func(reason string) {
+				abortSession(fmt.Sprintf("Client anti-cheat violation detected locally (%s).", reason))
+			})
 			cfg.Request.UDPBind = netip.Addr{} // the game sends to loopback
 			if gameAP, err := netip.ParseAddrPort(session.Welcome.Game); err == nil {
 				removeAllow(&cfg.Request.Allow, gameAP.Addr().Unmap(), int(gameAP.Port()))
@@ -817,7 +1114,9 @@ func runJoinWithContent(args []string, stdin io.Reader, stdout, stderr io.Writer
 			bridged := make(chan struct{})
 			go func() {
 				defer close(bridged)
-				tasks.Contain(log, "the game's route", func() { gameroute.Bridge(ctx, route.local, route.routes, route.server, routeSockets, log) })
+				tasks.Contain(log, "the game's route", func() {
+					gameroute.BridgeWithGuard(ctx, route.local, route.routes, route.server, routeSockets, log, routeGuard)
+				})
 				if ctx.Err() == nil { // the session names loopback: with no bridge every match would wait on a dead route
 					log.Warnf("[route] The game's route ended early: the launcher stops serving the game; close it and join again.")
 					cancel()
@@ -860,6 +1159,19 @@ func runJoinWithContent(args []string, stdin io.Reader, stdout, stderr io.Writer
 		AllowedGameEndpoints: allowedGameEndpoints,
 		ReplayRoot:           approvedReplay,
 		Voice:                voicePol,
+		OnLocalTamper: func(checkID, code uint64, kind string) {
+			abortSession(fmt.Sprintf("Client integrity violation detected locally (check=%d, code=%d, kind=%s).", checkID, code, kind))
+		},
+	}
+	if routeGuard != nil {
+		lobbyPol.OnMatchHandoff = func(connID uint32, keyIn []byte, saltIn uint64) {
+			if armErr := routeGuard.Arm(connID, keyIn, saltIn); armErr != nil {
+				log.Warnf("[anticheat] Could not arm local route guard for handoff conn=%#x: %v", connID, armErr)
+			}
+		}
+	}
+	if session.Welcome.Integrity != nil {
+		lobbyPol.IntegrityMode = session.Welcome.Integrity.Mode
 	}
 	if sentConsent != nil && session.Welcome.Integrity != nil {
 		lobbyPol.IntegrityConsented = true
@@ -938,7 +1250,13 @@ func runJoinWithContent(args []string, stdin io.Reader, stdout, stderr io.Writer
 						if sentConsent == nil || fresh.Welcome.Integrity.Digest != sentConsent.Digest {
 							return nil, errors.New("server integrity policy changed; close the game and join again to review")
 						}
-						if err = fresh.SendIntegrityConsent(signCtx, *sentConsent); err != nil {
+						freshConsent := *sentConsent
+						freshConsent.DeviceTokens = nil
+						freshConsent.PeerProofs = nil
+						if len(deviceSignals) > 0 && (fresh.Welcome.Integrity.Scope.DeviceTokens || fresh.Welcome.RealmID != "" || len(fresh.Welcome.PeerRealms) > 0) {
+							fresh.AttachDeviceIdentity(&freshConsent, deviceSignals)
+						}
+						if err = fresh.SendIntegrityConsent(signCtx, freshConsent); err != nil {
 							return nil, fmt.Errorf("the new sign-in refused integrity consent: %w", err)
 						}
 					}
@@ -966,6 +1284,9 @@ func runJoinWithContent(args []string, stdin io.Reader, stdout, stderr io.Writer
 	started, err := launchGame(cfg, log)
 	if err != nil {
 		log.Warnf("%v", err)
+		if errors.Is(err, launcher.ErrLoadLibrary) {
+			reportJoinFailure(env, "Could not load openwatch.dll into the game (likely blocked by antivirus, Windows Smart App Control, or an anti-cheat). Check Activity.")
+		}
 		return 1
 	}
 	if env.onGameLog != nil {
@@ -978,7 +1299,7 @@ func runJoinWithContent(args []string, stdin io.Reader, stdout, stderr io.Writer
 		}
 	}
 	fmt.Fprintf(stdout, "game %d: process %d, DLL log %s\n", opts.instance, started.PID, logPath)
-	return waitForGame(started, log, env.notice)
+	return waitForGame(started, log, env.notice, gameAbort{ch: abortCh, reason: getAbortReason})
 }
 
 var (
@@ -989,7 +1310,7 @@ var (
 
 // fetchCleanPolicy requests the server's clean-install policy, waiting and retrying while the server is still
 // hashing its game installation at startup (signon.ErrPolicyPending, or a socket read timeout from an older server).
-func fetchCleanPolicy(ctx context.Context, fetch func(context.Context) ([]byte, error), log logx.Logger) ([]byte, error) {
+func fetchCleanPolicy(ctx context.Context, fetch func(context.Context) ([]byte, error), log logx.Logger, notice joinNotice) ([]byte, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, cleanPolicyWaitTimeout)
 	defer cancel()
 
@@ -1015,6 +1336,7 @@ func fetchCleanPolicy(ctx context.Context, fetch func(context.Context) ([]byte, 
 		}
 		now := time.Now()
 		if !waiting {
+			notice.note(policyWaiting)
 			log.Infof("[policy] Server is still hashing the game installation for its clean-install policy; waiting...")
 			waiting = true
 			lastLog = now

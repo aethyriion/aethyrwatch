@@ -12,6 +12,7 @@ import (
 
 	"openwatch/internal/catalog"
 	"openwatch/internal/game/script/expr"
+	"openwatch/internal/game/script/graph"
 )
 
 // Seats the queue card says the match fills with bots.
@@ -29,15 +30,34 @@ import (
 // wait room, one point each (herobot.go). No asset of the install reads a Versus AI level for a bot's behaviour (gap-sv3 in
 // KNOWN-GAPS.md), so what the card's level (heroBot.level) changes is the server's own design: botskill.go.
 
-// seatRoles are the hero roles of a team's seats, in the order they are given out: the card's role slots (catalog.GameMap.Roles,
-// from the card's own slots or, for a card with none, the slots most cards of a team's size give: matchmaker.RoleMix), tanks first,
-// then damage and support, as the role queue lists them. With no slots the seats take any role (the empty role).
-func (m *Match) seatRoles() []string {
+// seatRoles are the hero roles of a team's seats, in the order they are given out: a story mission's restricted roster gives its
+// own roles; else the card's role slots (catalog.GameMap.Roles, from the card's own slots or, for a card with none, the slots most
+// cards of a team's size give: matchmaker.RoleMix), tanks first, then damage and support, as the role queue lists them; else for a
+// four-player PvE team with no card slots, a balanced 1 Tank, 2 Damage, 1 Support mix. With no slots the seats take any role.
+func (m *Match) seatRoles(team int) []string {
+	if roster := m.missionRoster(team); roster != nil {
+		counts := map[string]int{}
+		for _, guid := range roster {
+			if h, ok := m.deps.Heroes.Get(guid); ok && !h.NPC {
+				counts[h.Role]++
+			}
+		}
+		var out []string
+		for _, role := range []string{"Tank", "Damage", "Support"} {
+			for i := 0; i < counts[role]; i++ {
+				out = append(out, role)
+			}
+		}
+		return out
+	}
 	var out []string
 	for _, role := range []string{"Tank", "Damage", "Support"} {
 		for i := 0; i < m.maps.Roles[role]; i++ {
 			out = append(out, role)
 		}
+	}
+	if len(out) == 0 && m.waves != nil && team >= 0 && team < len(m.maps.TeamSizes) && m.maps.TeamSizes[team] == 4 {
+		return []string{"Tank", "Damage", "Damage", "Support"}
 	}
 	return out
 }
@@ -97,6 +117,9 @@ func (m *Match) fillSeats() {
 	if !m.tagsWritten() {
 		return
 	}
+	if m.waves != nil && !m.pveFillReady() {
+		return
+	}
 	m.filled = true
 	for team := 0; team < 2; team++ {
 		level := m.aiLevel(team)
@@ -111,6 +134,43 @@ func (m *Match) fillSeats() {
 	}
 }
 
+// pveFillReady reports whether a PvE mission is ready to fill empty seats: the map's collision has finished loading, the mode
+// graph (when one runs) has left its opening movie and hero line-up for the play stage with team-0 spawn points populated, and any
+// ready human players have already received their line-up bodies so fillers never take a Story hero before humans pick.
+func (m *Match) pveFillReady() bool {
+	if m.mapLoading() {
+		return false
+	}
+	if m.mode == nil {
+		return true
+	}
+	if m.stage() < m.playStage() {
+		return false
+	}
+	if len(m.liveCandidates(0)) == 0 && len(m.modePlay.pointList) > 0 {
+		if tag, ok := m.mode.SpawnTag(0); !ok || tag == 0 {
+			return false
+		}
+	}
+	if m.lineUps() {
+		bodied := false
+		for _, p := range m.players {
+			if p.gone || p.bot != nil || p.spectator() || p.team != 0 {
+				continue
+			}
+			if p.hasBody {
+				bodied = true
+			} else if p.stepsDone >= m.lineupSteps() {
+				return false // let spawnLineup (in stepWaves) give this human their picked body first
+			}
+		}
+		if !bodied {
+			return false
+		}
+	}
+	return true
+}
+
 // fillTeam puts seats bots on the team, one at each seat of the role mix the team's members leave open (openRoles): a player who
 // plays a hero holds a seat of the hero's role, one who has not picked yet holds the first seat left, and balanceFillers moves the
 // bots to the roles still open when the pick comes.
@@ -119,11 +179,13 @@ func (m *Match) fillTeam(team, level, seats int) {
 		return
 	}
 	rng := m.fillRand(team)
-	byRole := m.fillHeroes(rng)
+	byRole := m.fillHeroes(team, rng)
 	taken := map[uint64]bool{} // the heroes the team plays: its fillers' and its players' (one of each hero a team)
 	for _, p := range m.players {
-		if !p.gone && p.team == team && p.hasBody && (p.bot == nil || p.bot.fill) {
-			taken[p.hero.GUID] = true
+		if !p.gone && p.team == team && (p.bot == nil || p.bot.fill) {
+			if next, ok := p.nextHero(); ok {
+				taken[next] = true
+			}
 		}
 	}
 	points := m.candidatePoints(team)
@@ -137,6 +199,11 @@ func (m *Match) fillTeam(team, level, seats int) {
 	used := make([]bool, len(points))
 	start := rng.Intn(len(points))
 	roles := m.openRoles(team)
+	botLevel := m.fillerLevel(level)
+	pveAlly := m.waves != nil && team == 0
+	if pveAlly && botLevel == 0 {
+		botLevel = len(botSkills)
+	}
 	for seat := 0; seat < seats; seat++ {
 		slot, free := m.botSlot()
 		if !free {
@@ -168,9 +235,13 @@ func (m *Match) fillTeam(team, level, seats int) {
 		at := points[chosen]
 		spot := at.position
 		units := wrapYaw(int(math.Round(at.yaw * 65536 / 360)))
-		m.addBot(nil, hero, spot, units, slot, team, heroBot{fill: true, level: m.fillerLevel(level)})
+		kind := heroBot{fill: true, level: botLevel}
+		if pveAlly {
+			kind.pocket, kind.roams = true, true
+		}
+		m.addBot(nil, hero, spot, units, slot, team, kind)
 	}
-	m.logf("team %d is filled with bots (%d seats, level %d)", team+1, seats, m.fillerLevel(level))
+	m.logf("team %d is filled with bots (%d seats, level %d)", team+1, seats, botLevel)
 }
 
 // fillRand is the source of a team's filler draws: one seed for all the match's draws (seedOf), so a seed given, the same bots in
@@ -179,12 +250,25 @@ func (m *Match) fillRand(team int) *rand.Rand {
 	return rand.New(rand.NewSource(int64(m.seed) ^ int64(team+1)*0x2545F491))
 }
 
+// fillHeroAllowed reports whether a filler on team may play hero.
+func (m *Match) fillHeroAllowed(team int, hero uint64) bool {
+	if !m.heroAllowed(team, hero) {
+		return false
+	}
+	if m.waves != nil {
+		if rule, ok := m.teamRules[team]; ok && !(graph.HeroList{Class: rule.HeroClass, Heroes: rule.Heroes}).Allows(hero) {
+			return false
+		}
+	}
+	return true
+}
+
 // fillHeroes are the heroes a filler may play by role, in the order a fill takes them: shuffled by rng (fillRand), the
 // simulator's first.
-func (m *Match) fillHeroes(rng *rand.Rand) map[string][]catalog.GameHero {
+func (m *Match) fillHeroes(team int, rng *rand.Rand) map[string][]catalog.GameHero {
 	byRole := map[string][]catalog.GameHero{}
 	for _, h := range m.deps.Heroes.All() {
-		if !h.NPC {
+		if !h.NPC && m.fillHeroAllowed(team, h.GUID) {
 			byRole[h.Role] = append(byRole[h.Role], h)
 		}
 	}
@@ -209,7 +293,7 @@ func (m *Match) fillHeroes(rng *rand.Rand) map[string][]catalog.GameHero {
 // team's players who have no hero yet.
 func (m *Match) roleNeeds(team int) (needs map[string]int, waiting int) {
 	needs = map[string]int{}
-	for _, role := range m.seatRoles() {
+	for _, role := range m.seatRoles(team) {
 		needs[role]++
 	}
 	for _, p := range m.players {
@@ -218,6 +302,12 @@ func (m *Match) roleNeeds(team int) (needs map[string]int, waiting int) {
 		}
 		if !p.hasBody {
 			if p.bot == nil {
+				if p.picked.IsSet() {
+					if h, ok := m.deps.Heroes.Get(p.picked.Get()); ok {
+						needs[h.Role]--
+						continue
+					}
+				}
 				waiting++
 			}
 			continue
@@ -228,14 +318,22 @@ func (m *Match) roleNeeds(team int) (needs map[string]int, waiting int) {
 }
 
 // openRoles are the roles of the seats the team's members leave open, in the mix's order (tanks, damage, support), less the first
-// seats left, one for each player who has not picked a hero yet.
+// seats left, one for each player who has not picked a hero yet. On PvE missions, Support and Tank are filled before Damage so a
+// smaller human party still gets a healer and frontline.
 func (m *Match) openRoles(team int) []string {
 	needs, waiting := m.roleNeeds(team)
+	order := []string{"Tank", "Damage", "Support"}
+	if m.waves != nil {
+		order = []string{"Support", "Tank", "Damage"}
+	}
 	var out []string
-	for _, role := range []string{"Tank", "Damage", "Support"} {
+	for _, role := range order {
 		for i := 0; i < needs[role]; i++ {
 			out = append(out, role)
 		}
+	}
+	if m.waves != nil {
+		return out[:len(out)-min(waiting, len(out))]
 	}
 	return out[min(waiting, len(out)):]
 }
@@ -248,6 +346,9 @@ func (m *Match) openRoles(team int) []string {
 // a free for all are left alone.
 func (m *Match) balanceFillers(team int) {
 	for _, move := range m.planFillers(team, nil, catalog.GameHero{}) {
+		if move.filler.hasBody && move.filler.hero.GUID != move.hero.GUID {
+			m.endPetsAtReset(move.filler, move.filler.body)
+		}
 		m.switchHero(move.filler, move.hero)
 		renameFiller(move.filler)
 	}
@@ -263,7 +364,7 @@ type fillerMove struct {
 // filler about to be made at a spawn point as the hero as (fillerHeroAt), counted as standing in its spawn room with that hero;
 // nil for none.
 func (m *Match) planFillers(team int, coming *Player, as catalog.GameHero) []fillerMove {
-	if !m.filled || m.maps.FreeForAll || team < 0 || team > 1 || m.isAITeam(team) || len(m.seatRoles()) == 0 {
+	if !m.filled || m.maps.FreeForAll || team < 0 || team > 1 || m.isAITeam(team) || len(m.seatRoles(team)) == 0 {
 		return nil
 	}
 	needs, _ := m.roleNeeds(team)
@@ -283,19 +384,31 @@ func (m *Match) planFillers(team int, coming *Player, as catalog.GameHero) []fil
 	taken := map[uint64]bool{}
 	played := map[uint64]bool{} // the heroes the team's players play
 	for _, p := range m.players {
-		if !p.gone && p.team == team && (p.hasBody || p == coming) {
+		if p.gone || p.team != team {
+			continue
+		}
+		if p.hasBody || p == coming {
 			taken[heroOf(p).GUID] = true
 			if p.bot == nil {
 				played[p.hero.GUID] = true
 			}
+		} else if p.bot == nil && p.picked.IsSet() {
+			taken[p.picked.Get()] = true
+			played[p.picked.Get()] = true
 		}
 	}
 	fillers := slices.DeleteFunc(m.heroBots(), func(b *Player) bool {
 		if b == coming {
 			return b.gone || b.team != team || !b.bot.fill || b.bot.customAI != 0
 		}
-		return b.gone || b.team != team || !b.bot.fill || b.bot.customAI != 0 || !b.hasBody || m.combat.IsDead(b) ||
-			(m.assembled && !m.inSpawnRoom(b))
+		if b.gone || b.team != team || !b.bot.fill || b.bot.customAI != 0 || !b.hasBody || m.combat.IsDead(b) {
+			return true
+		}
+		if m.assembled && !m.inSpawnRoom(b) {
+			// PvE missions have no spawn room once play begins; a filler still yields its hero if a human takes it.
+			return !(m.waves != nil && played[heroOf(b).GUID])
+		}
+		return false
 	})
 	slices.SortFunc(fillers, func(a, b *Player) int { return b.slot - a.slot }) // the later seats move first, as makeRoom takes them
 	var moves []fillerMove
@@ -319,16 +432,16 @@ func (m *Match) planFillers(team int, coming *Player, as catalog.GameHero) []fil
 			to = from // another hero of its own role
 		}
 		if byRole == nil {
-			byRole = m.fillHeroes(m.fillRand(team))
+			byRole = m.fillHeroes(team, m.fillRand(team))
 		}
 		hero, ok := pickFillHero(byRole, to, taken)
-		if !ok || hero.Role != to {
+		if !ok || (!twice && hero.Role != to) {
 			continue
 		}
 		taken[hero.GUID] = true
-		if to != from {
+		if hero.Role != from {
 			needs[from]++
-			needs[to]--
+			needs[hero.Role]--
 		}
 		m.logf("team %d's filler %s takes %s: the team lacks a %s or a player plays the filler's hero", team+1, heroOf(b).Name, hero.Name, to)
 		moves = append(moves, fillerMove{b, hero})
@@ -376,6 +489,11 @@ func renameFiller(b *Player) {
 func (m *Match) candidatePoints(team int) []spawnPoint {
 	if out := m.liveCandidates(team); len(out) > 0 {
 		return out
+	}
+	if m.waves != nil {
+		if out := m.waitPoints(team); len(out) > 0 {
+			return out
+		}
 	}
 	var out []spawnPoint
 	for _, s := range m.maps.Spawns {
@@ -444,15 +562,18 @@ func (m *Match) testBots() int {
 	return n
 }
 
-// tagsWritten says whether the running mode has written the spawn tag of each team. A match with no mode graph, and a mode whose
-// graph writes no spawn tag in its first phase (modescript.SpawnTags: the free-for-all and ball modes', whose rooms are the
-// map's), have none to wait for.
+// tagsWritten says whether the running mode has written the spawn tag of each team with seats. A match with no mode graph, and a
+// mode whose graph writes no spawn tag in its first phase (modescript.SpawnTags: the free-for-all and ball modes', whose rooms are
+// the map's), have none to wait for.
 func (m *Match) tagsWritten() bool {
 	r := m.modePlay.mode
 	if !m.modeFromGraph() || r == nil || !m.modePlay.writesTags {
 		return true
 	}
 	for team := 0; team < 2; team++ {
+		if m.maps.TeamSizes[team] <= 0 {
+			continue
+		}
 		if tag, ok := r.SpawnTag(team); !ok || tag == 0 {
 			return false
 		}

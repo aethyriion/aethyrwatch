@@ -484,6 +484,9 @@ func (n nativeDecoder) literal(p Param, value uint64, stream *nativeStream) (*Ex
 type nativeMapOrMode struct{ mode bool }
 
 func (v nativeMapOrMode) Eval(ev Event) expr.Value {
+	if !ev.X.spendEval(1) {
+		return expr.Asset{}
+	}
 	m, ok := ev.Match.(interface{ MapAndMode() (uint64, uint64) })
 	if !ok {
 		return expr.Asset{}

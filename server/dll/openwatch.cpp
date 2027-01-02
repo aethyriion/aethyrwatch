@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LicenseRef-OpenWatch-Snapshot-1.0
 
 // The one DLL loaded into the game at launch: the network policy, local crash dumps, optional Win32 settings-file
-// redirection, the Warden guard, and the relay. The launcher loads it into the game it started, before the game runs, and
+// redirection, the Warden guard, custom game modes and maps (anysetup.h), and the relay. The launcher loads it into the game it started, before the game runs, and
 // calls OwStart in a remote thread with a request block (request.h). The thread's exit code is the status and the answer
 // in the block says what was done; the launcher lets the game run only when the network policy is in force.
 #include <windows.h>
@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include "anysetup.h"
 #include "crashdump.h"
 #include "log.h"
 #include "net_rules.h"
@@ -161,6 +162,19 @@ DWORD StartInner(void* address) {
     } else {
         g_warden_armed = true;
         ow::log::Write("warden: started; it waits for the client's lobby message system");
+    }
+
+    if (!g_request.has_relay_build) {
+        ow::log::Write("anysetup: skipped: no runtime build descriptor provided");
+    } else if (g_request.relay_build.time_date_stamp != 0x63090299u ||
+               g_request.relay_build.size_of_image != 0x3799000u ||
+               g_request.relay_build.check_sum != 0x31A94D6u ||
+               !ow::relay::CheckBuild(g_request.relay_build, base, reason, sizeof reason)) {
+        ow::log::Write("anysetup: skipped: binary does not match build 104319");
+    } else if (!ow::anysetup::Start(base)) {
+        ow::log::Write("anysetup: it could not be started");
+    } else {
+        ow::log::Write("anysetup: started");
     }
 
     // The relay: only allowed when the policy is active and a runtime relay build descriptor was provided.

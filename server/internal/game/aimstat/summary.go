@@ -63,8 +63,8 @@ func (c *Collector) Summary(player, hero string) Summary {
 		Clicks: c.clicks, OffWay: c.offWay, OffWayMost: round(c.offWayMost), PressesFirst: c.pressesFirst, PSilent: c.psilent, ReactionHist: append([]int(nil), c.reactHist[:]...),
 		JerkEngaged: JerkStats{c.engaged.n, round(c.engaged.mean), round(c.engaged.std())},
 		JerkRest:    JerkStats{c.rest.n, round(c.rest.mean), round(c.rest.std())}}
-	step, share := c.turns.steps()
-	s.Turns, s.MouseStep, s.MouseShare = c.turns.n, round(step), round(share)
+	step, share := c.spin.turns.steps()
+	s.Turns, s.MouseStep, s.MouseShare = c.spin.turns.n, round(step), round(share)
 	if c.reactions > 0 {
 		s.ReactionMin = round(c.reactMin)
 		s.ReactionMean = round(c.reactSum / float64(c.reactions))

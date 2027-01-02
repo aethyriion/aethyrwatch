@@ -34,7 +34,9 @@ func RepoRoot(t testing.TB) string {
 // skipping the test if no local install is configured.
 func Game(t testing.TB) string {
 	t.Helper()
-	return testutil.Game(t)
+	game := testutil.Game(t)
+	ensureProfile(t, game)
+	return game
 }
 
 // GameIfAny returns the local install executable path if configured, or "" without skipping.

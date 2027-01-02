@@ -155,3 +155,71 @@ func TestWalkVarsFindsWhatWalkFinds(t *testing.T) {
 		}
 	}
 }
+
+// sortedChangedVars gives the exact same keys in the exact same order as sortedChanged,
+// including touched keys that fall inside skipped stamped runs and dead owners.
+func TestSortedChangedVarsMatchesSortedChanged(t *testing.T) {
+	random := rand.New(rand.NewSource(5))
+	var roomPlain, roomFast keyLists[VarKey]
+	for round := range 2000 {
+		snap, base := &Snapshot{Instances: map[int]InstanceInfo{}}, &Snapshot{Instances: map[int]InstanceInfo{}}
+		nOwners := 1 + random.Intn(12)
+		for owner := range nOwners {
+			live := owner == 0 || random.Intn(4) > 0
+			if owner != 0 && live {
+				snap.Instances[owner] = InstanceInfo{Graph: 1}
+			}
+			stamped := live && random.Intn(2) == 0
+			for id := range random.Intn(6) {
+				key := VarKey{owner, id * 5}
+				val := random.Intn(3)
+				if stamped || (live && random.Intn(4) > 0) {
+					snap.Vars.flat = append(snap.Vars.flat, Entry[VarKey, SnapVar]{key, SnapVar{Value: val}})
+				}
+				if !stamped {
+					val = random.Intn(3)
+				}
+				if stamped || random.Intn(4) > 0 {
+					base.Vars.flat = append(base.Vars.flat, Entry[VarKey, SnapVar]{key, SnapVar{Value: val}})
+				}
+			}
+			if stamped {
+				stamp := uint64(round*100 + owner + 1)
+				snap.VarRuns = append(snap.VarRuns, RunStamp{owner, stamp})
+				base.VarRuns = append(base.VarRuns, RunStamp{owner, stamp})
+			} else if random.Intn(2) == 0 {
+				snap.VarRuns = append(snap.VarRuns, RunStamp{owner, 1})
+				base.VarRuns = append(base.VarRuns, RunStamp{owner, 2})
+			}
+		}
+		touched := Carried{}
+		for range random.Intn(12) {
+			touched[Key{Kind: KindVar, A: random.Intn(nOwners + 2), B: random.Intn(6) * 5}] = 1
+		}
+		mkChanged := func() func(VarKey, *SnapVar, *SnapVar, bool) bool {
+			return func(k VarKey, now, was *SnapVar, isTouched bool) bool {
+				if k[0] != 0 {
+					if _, ok := snap.Instances[k[0]]; !ok {
+						return false
+					}
+				}
+				if isTouched {
+					return true
+				}
+				var zero SnapVar
+				if now == nil {
+					now = &zero
+				}
+				if was == nil {
+					was = &zero
+				}
+				return !sameVar(now, was)
+			}
+		}
+		want := sortedChanged(snap.Vars.Flat(), base.Vars.Flat(), touchedOf(touched, KindVar, &roomPlain), &roomPlain, mkChanged())
+		got := sortedChangedVars(snap, base, touchedOf(touched, KindVar, &roomFast), &roomFast, mkChanged())
+		if !slices.Equal(got, want) {
+			t.Fatalf("round %d:\n got %v\nwant %v", round, got, want)
+		}
+	}
+}

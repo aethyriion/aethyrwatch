@@ -20,14 +20,18 @@ type VarRead struct {
 }
 
 func (v VarRead) Eval(ev Event) expr.Value {
-	if ev.Vars == nil {
+	if !ev.X.spendEval(1) || ev.Vars == nil {
 		return nil
 	}
 	key := int(expr.EntityVarKey(v.Index))
 	if v.Global {
 		return ev.Vars.EntityVar(ev.Vars.Entity, key)
 	}
-	e, ok := v.Of.Eval(ev).(expr.Entity)
+	of := v.Of.Eval(ev)
+	if ev.X.evalOver() {
+		return nil
+	}
+	e, ok := of.(expr.Entity)
 	if !ok {
 		return nil
 	}
@@ -238,12 +242,18 @@ func modifyValue(ev Event, op string, cur, v expr.Value) expr.Value {
 	case "Max":
 		return math.Max(num(cur), num(v))
 	case "Append To Array":
-		return appendItems(cur, v)
+		return appendItems(ev, cur, v)
 	case "Remove From Array By Value":
 		out := expr.Array{}
 		drop := itemsOf(v)
 		for _, e := range arrayOf(cur) {
-			if !contains(drop, e) {
+			if !ev.X.spendEval(1) {
+				break
+			}
+			if !containsIn(ev, drop, e) {
+				if ev.X.evalOver() {
+					break
+				}
 				out = append(out, e)
 			}
 		}
@@ -251,6 +261,15 @@ func modifyValue(ev Event, op string, cur, v expr.Value) expr.Value {
 	case "Remove From Array By Index":
 		arr, i := arrayOf(cur), int(num(v))
 		if i < 0 || i >= len(arr) {
+			return arr
+		}
+		if len(arr) > maxArray {
+			arr = arr[:maxArray]
+			if i >= len(arr) {
+				return arr
+			}
+		}
+		if !ev.X.spendEval(len(arr)) {
 			return arr
 		}
 		return append(append(expr.Array{}, arr[:i]...), arr[i+1:]...)

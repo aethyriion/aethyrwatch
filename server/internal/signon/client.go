@@ -225,6 +225,11 @@ func SignIn(ctx context.Context, addr, identity string, password []byte, opts ..
 	if s.Welcome.ServerProtocol < 0 {
 		s.Welcome.ServerProtocol = 0
 	}
+	s.Welcome.RealmID = strings.ToLower(strings.TrimSpace(s.Welcome.RealmID))
+	s.Welcome.LoginNonce = strings.ToLower(strings.TrimSpace(s.Welcome.LoginNonce))
+	for i := range s.Welcome.PeerRealms {
+		s.Welcome.PeerRealms[i] = strings.ToLower(strings.TrimSpace(s.Welcome.PeerRealms[i]))
+	}
 	if s.Welcome.Integrity != nil {
 		if err := s.Welcome.Integrity.Validate(); err != nil {
 			return nil, fmt.Errorf("%w: %v", errProtocol, err)

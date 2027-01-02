@@ -63,8 +63,64 @@ type lobbyProxyPolicy struct {
 	ReplayRoot           string
 	Voice                lobbyVoicePolicy
 	IntegrityConsented   bool
+	IntegrityMode        string
 	IntegrityScope       signon.IntegrityScope
 	BlobKey              []byte // optional override for tests; nil uses jamhandshake.DefaultStateBlobKey()
+	// OnLocalTamper is invoked whenever Overwatch.exe emits a confirmed Tier A 38202 tamper check, even when the server
+	// has integrity checks disabled (and before dropping unconsented frames so nothing leaks upstream), except when
+	// IntegrityMode is "log" (diagnostic mode, where local kills are suppressed and logged as warnings instead).
+	OnLocalTamper func(checkID, code uint64, kind string)
+	// OnMatchHandoff is invoked when an authorized S->C 20600 match handoff supplies UDP game-link credentials.
+	OnMatchHandoff func(connID uint32, keyIn []byte, saltIn uint64)
+}
+
+// localTamperCheckKinds maps high-confidence Tier A 38202 tamper check identifiers to neutral category labels.
+// Noisy Tier B checks (111, 113, 115, 130, 141, 390, 410), check 0, and unmapped identifiers are excluded so
+// benign overlays, Wine/Proton, and CPU timing jitter never cause local game kills.
+var localTamperCheckKinds = map[uint64]string{
+	3:   "memoryScan",
+	4:   "memoryScan",
+	5:   "memoryScan",
+	6:   "memoryScan",
+	7:   "memoryScan",
+	100: "debuggerCheck",
+	112: "debugRegisterCheck",
+	120: "kernelDebugCheck",
+	170: "moduleCompare",
+	171: "moduleCompare",
+	172: "regionClone",
+	301: "moduleCompare",
+	350: "threadIntegrity",
+}
+
+// parseLocalTamper38202 decodes the fixed 16-byte wire body of C->S 38202 (+0x78 i32 check, +0x7C i32 code, +0x80 i64 value)
+// and reports whether check is a confirmed mapped tamper check identifier.
+func parseLocalTamper38202(body []byte) (checkID, code uint64, kind string, ok bool) {
+	if len(body) != 16 {
+		return 0, 0, "", false
+	}
+	rawCheck := int32(binary.LittleEndian.Uint32(body[0:4]))
+	if rawCheck <= 0 {
+		return 0, 0, "", false
+	}
+	checkID = uint64(rawCheck)
+	kind, known := localTamperCheckKinds[checkID]
+	if !known {
+		return 0, 0, "", false
+	}
+	code = uint64(binary.LittleEndian.Uint32(body[4:8]))
+	return checkID, code, kind, true
+}
+
+// parse20600LinkCreds extracts client->server UDP link credentials from a validated 240-byte S->C 20600 body:
+//   - +0x80.+0x18 (body[25:33]): uint64 saltIn
+//   - +0x80.+0x28 (body[41:45]): uint32 connID
+//   - +0x80.+0xAE (body[175:207]): [32]byte keyIn
+func parse20600LinkCreds(body []byte) (connID uint32, keyIn []byte, saltIn uint64) {
+	saltIn = binary.LittleEndian.Uint64(body[25:33])
+	connID = binary.LittleEndian.Uint32(body[41:45])
+	keyIn = append([]byte(nil), body[175:207]...)
+	return connID, keyIn, saltIn
 }
 
 type allowedJAMGroup struct {
@@ -517,6 +573,20 @@ func (lp *lobbyProxy) allowC2SFrame(state *jamWireState, frame []byte) bool {
 			lp.warnDropped(fmt.Sprintf("c2s_report_%d", offset), "blocked C->S ClientReports offset %d", offset)
 			return false
 		}
+		// Inspect C->S 38202 locally before dropping unconsented frames so confirmed Tier A local tamper detections
+		// still fire on --integrity=enforce and --integrity=off servers without ever forwarding unconsented reports
+		// upstream. In server diagnostic log mode (--integrity=log), warn without terminating locally.
+		if offset == 2 {
+			if checkID, code, kind, ok := parseLocalTamper38202(frame[2:]); ok {
+				if strings.EqualFold(lp.policy.IntegrityMode, "log") {
+					if lp.log != nil {
+						lp.log.Warnf("[anticheat] Local integrity check reported in log mode (check=%d, code=%d, kind=%s); not terminating.", checkID, code, kind)
+					}
+				} else if lp.policy.OnLocalTamper != nil {
+					lp.policy.OnLocalTamper(checkID, code, kind)
+				}
+			}
+		}
 		// Drop 38201/38202 unless player explicitly consented to server integrity checks.
 		if (offset == 1 || offset == 2) && !lp.policy.IntegrityConsented {
 			lp.warnDropped("c2s_unconsented_integrity", "blocked unconsented C->S integrity report %d", 38200+int(offset))
@@ -718,7 +788,14 @@ func (lp *lobbyProxy) validate20600(body []byte) bool {
 		return false
 	}
 	target := netip.AddrPortFrom(ip.Unmap(), port)
-	return slices.Contains(lp.policy.AllowedGameEndpoints, target)
+	if !slices.Contains(lp.policy.AllowedGameEndpoints, target) {
+		return false
+	}
+	if lp.policy.OnMatchHandoff != nil {
+		connID, keyIn, saltIn := parse20600LinkCreds(body)
+		lp.policy.OnMatchHandoff(connID, keyIn, saltIn)
+	}
+	return true
 }
 
 func fixedCString(buf []byte) (string, bool) {

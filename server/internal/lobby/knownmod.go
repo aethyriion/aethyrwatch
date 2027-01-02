@@ -5,14 +5,17 @@ package lobby
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/subtle"
 	"debug/pe"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,35 +31,56 @@ const (
 	RoleOwnDLL  = "own-dll"
 	RoleGameExe = "game-exe"
 	RoleGameDLL = "game-dll"
+
+	// ModuleManifestVersion is the supported schema version of ModuleManifest JSON documents.
+	ModuleManifestVersion = 1
+
+	maxModuleManifestBytes = 1 << 20
+	maxModuleManifestItems = 256
 )
 
 // ModuleSection describes one PE section header captured in a ModuleStamp.
 type ModuleSection struct {
-	Name            string
-	VirtualSize     uint32
-	Characteristics uint32
+	Name            string `json:"name"`
+	VirtualSize     uint32 `json:"virtual_size"`
+	Characteristics uint32 `json:"characteristics"`
 }
 
 // ModuleStamp holds the full SHA-256 digest, PE metadata, and optional OwCommit identifier of a known release or game
 // binary used to label incoming 38201 module reports and verify launcher-reported DLL digests.
 type ModuleStamp struct {
-	Name          string // lowercase base file name
-	Path          string // path on disk the stamp was read from
-	Role          string // "own-dll", "game-exe", or "game-dll"
-	Commit        string // OwCommit export value when readable
-	SHA256        string // full 64-char lowercase hex SHA-256 of the file
-	Machine       uint16
-	MajorLinker   uint8
-	MinorLinker   uint8
-	SectionsCount uint8
-	TimeDateStamp uint32
-	SizeOfImage   uint32
-	CheckSum      uint32
-	EntryBytes    string // lowercase hex of up to 32 bytes at AddressOfEntryPoint
+	Name          string `json:"name"`             // lowercase base file name
+	Path          string `json:"path,omitempty"`   // path on disk the stamp was read from
+	Role          string `json:"role"`             // "own-dll", "game-exe", or "game-dll"
+	Commit        string `json:"commit,omitempty"` // OwCommit export value when readable
+	SHA256        string `json:"sha256"`           // full 64-char lowercase hex SHA-256 of the file
+	Machine       uint16 `json:"machine"`
+	MajorLinker   uint8  `json:"major_linker"`
+	MinorLinker   uint8  `json:"minor_linker"`
+	SectionsCount uint8  `json:"sections_count"`
+	TimeDateStamp uint32 `json:"time_date_stamp"`
+	SizeOfImage   uint32 `json:"size_of_image"`
+	CheckSum      uint32 `json:"check_sum"`
+	EntryBytes    string `json:"entry_bytes"` // lowercase hex of up to 32 bytes at AddressOfEntryPoint
 	// EntryHash is FNV-1a 64 over EntryBytes (informational; client reports use a separate hash, so matching ignores it).
-	EntryHash uint64
+	EntryHash uint64 `json:"entry_hash,omitempty"`
 	// Sections holds up to the first 32 PE section headers in wire order.
-	Sections []ModuleSection
+	Sections []ModuleSection `json:"sections"`
+}
+
+// ModuleManifest lists multiple trusted release or game module stamps so a server can accept
+// multiple live launcher releases simultaneously without storing every historical DLL on disk.
+type ModuleManifest struct {
+	Version int           `json:"version"`
+	Modules []ModuleStamp `json:"modules"`
+}
+
+// SignedModuleManifest is the Ed25519 envelope for a ModuleManifest, mirroring selfupdate's
+// signed payload format: Manifest holds the exact JSON bytes that were signed and Signature holds
+// the raw Ed25519 signature bytes.
+type SignedModuleManifest struct {
+	Manifest  []byte `json:"manifest"`
+	Signature []byte `json:"signature"`
 }
 
 // ShortSHA256 returns the first 12 hex characters of SHA256 for compact log messages.
@@ -196,6 +220,180 @@ func DefaultKnownModules(dllPaths []string, gameExePath string) []ModuleStamp {
 		out = append(out, stamp)
 	}
 	return out
+}
+
+// ParseModuleManifest decodes and validates an unsigned ModuleManifest JSON document.
+func ParseModuleManifest(raw []byte) ([]ModuleStamp, error) {
+	if len(raw) == 0 {
+		return nil, errors.New("module manifest is empty")
+	}
+	if len(raw) > maxModuleManifestBytes {
+		return nil, fmt.Errorf("module manifest exceeds %d bytes", maxModuleManifestBytes)
+	}
+	var m ModuleManifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return nil, fmt.Errorf("parse module manifest: %w", err)
+	}
+	if m.Version != ModuleManifestVersion {
+		return nil, fmt.Errorf("unsupported module manifest version %d (want %d)", m.Version, ModuleManifestVersion)
+	}
+	if len(m.Modules) > maxModuleManifestItems {
+		return nil, fmt.Errorf("module manifest has %d entries (max %d)", len(m.Modules), maxModuleManifestItems)
+	}
+	out := make([]ModuleStamp, 0, len(m.Modules))
+	for i, stamp := range m.Modules {
+		norm, err := normalizeManifestStamp(stamp)
+		if err != nil {
+			return nil, fmt.Errorf("module manifest entry %d: %w", i, err)
+		}
+		out = append(out, norm)
+	}
+	return MergeKnownModules(out), nil
+}
+
+// LoadModuleManifest reads and validates a JSON ModuleManifest file from disk.
+func LoadModuleManifest(path string) ([]ModuleStamp, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxModuleManifestBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxModuleManifestBytes {
+		return nil, fmt.Errorf("module manifest %s exceeds %d bytes", path, maxModuleManifestBytes)
+	}
+	return ParseModuleManifest(raw)
+}
+
+// SignModuleManifest marshals m (clearing local build paths) and wraps it in a SignedModuleManifest Ed25519 envelope.
+func SignModuleManifest(priv ed25519.PrivateKey, m ModuleManifest) ([]byte, error) {
+	if len(priv) != ed25519.PrivateKeySize {
+		return nil, errors.New("invalid Ed25519 private key length")
+	}
+	if m.Version == 0 {
+		m.Version = ModuleManifestVersion
+	}
+	if m.Version != ModuleManifestVersion {
+		return nil, fmt.Errorf("unsupported module manifest version %d (want %d)", m.Version, ModuleManifestVersion)
+	}
+	if len(m.Modules) > maxModuleManifestItems {
+		return nil, fmt.Errorf("module manifest has %d entries (max %d)", len(m.Modules), maxModuleManifestItems)
+	}
+	clean := ModuleManifest{
+		Version: m.Version,
+		Modules: make([]ModuleStamp, 0, len(m.Modules)),
+	}
+	for i, stamp := range m.Modules {
+		norm, err := normalizeManifestStamp(stamp)
+		if err != nil {
+			return nil, fmt.Errorf("module manifest entry %d: %w", i, err)
+		}
+		norm.Path = ""
+		clean.Modules = append(clean.Modules, norm)
+	}
+	payload, err := json.Marshal(clean)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(SignedModuleManifest{
+		Manifest:  payload,
+		Signature: ed25519.Sign(priv, payload),
+	})
+}
+
+// VerifySignedModuleManifest verifies a SignedModuleManifest Ed25519 envelope against pub and returns its validated stamps.
+func VerifySignedModuleManifest(pub ed25519.PublicKey, raw []byte) ([]ModuleStamp, error) {
+	if len(pub) != ed25519.PublicKeySize {
+		return nil, errors.New("invalid Ed25519 public key length")
+	}
+	if len(raw) == 0 {
+		return nil, errors.New("signed module manifest is empty")
+	}
+	if len(raw) > maxModuleManifestBytes {
+		return nil, fmt.Errorf("signed module manifest exceeds %d bytes", maxModuleManifestBytes)
+	}
+	var env SignedModuleManifest
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, fmt.Errorf("parse signed module manifest: %w", err)
+	}
+	if len(env.Manifest) == 0 || len(env.Signature) != ed25519.SignatureSize {
+		return nil, errors.New("signed module manifest missing payload or signature")
+	}
+	if !ed25519.Verify(pub, env.Manifest, env.Signature) {
+		return nil, errors.New("module manifest signature invalid")
+	}
+	return ParseModuleManifest(env.Manifest)
+}
+
+// MergeKnownModules combines multiple slices of ModuleStamp in order, deduplicating by lowercase SHA-256 digest.
+func MergeKnownModules(groups ...[]ModuleStamp) []ModuleStamp {
+	var out []ModuleStamp
+	seen := map[string]bool{}
+	for _, g := range groups {
+		for _, stamp := range g {
+			sha := strings.ToLower(strings.TrimSpace(stamp.SHA256))
+			key := sha
+			if key == "" {
+				key = fmt.Sprintf("no-sha:%s:%s:%08x:%08x:%s", stamp.Role, strings.ToLower(stamp.Name), stamp.TimeDateStamp, stamp.SizeOfImage, strings.ToLower(stamp.EntryBytes))
+			}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if sha != "" {
+				stamp.SHA256 = sha
+			}
+			if stamp.Name != "" {
+				stamp.Name = strings.ToLower(winBaseName(stamp.Name))
+			}
+			if stamp.Role == "" {
+				stamp.Role = RoleOwnDLL
+			}
+			if stamp.Sections != nil {
+				stamp.Sections = slices.Clone(stamp.Sections)
+			}
+			out = append(out, stamp)
+		}
+	}
+	return out
+}
+
+func normalizeManifestStamp(stamp ModuleStamp) (ModuleStamp, error) {
+	stamp.Name = strings.ToLower(winBaseName(stamp.Name))
+	if stamp.Name == "" {
+		return ModuleStamp{}, errors.New("missing module name")
+	}
+	if stamp.Role == "" {
+		stamp.Role = RoleOwnDLL
+	}
+	switch stamp.Role {
+	case RoleOwnDLL, RoleGameExe, RoleGameDLL:
+	default:
+		return ModuleStamp{}, fmt.Errorf("invalid role %q", stamp.Role)
+	}
+	stamp.SHA256 = strings.ToLower(strings.TrimSpace(stamp.SHA256))
+	if len(stamp.SHA256) != 64 {
+		return ModuleStamp{}, errors.New("sha256 must be 64 hex characters")
+	}
+	if _, err := hex.DecodeString(stamp.SHA256); err != nil {
+		return ModuleStamp{}, errors.New("sha256 is not valid hex")
+	}
+	stamp.EntryBytes = strings.ToLower(strings.TrimSpace(stamp.EntryBytes))
+	if stamp.EntryBytes != "" {
+		if _, err := hex.DecodeString(stamp.EntryBytes); err != nil {
+			return ModuleStamp{}, errors.New("entry_bytes is not valid hex")
+		}
+	}
+	if len(stamp.Sections) > 32 {
+		return ModuleStamp{}, fmt.Errorf("too many sections (%d, max 32)", len(stamp.Sections))
+	}
+	if stamp.Sections != nil {
+		stamp.Sections = slices.Clone(stamp.Sections)
+	}
+	return stamp, nil
 }
 
 // VerifyOwnDLLHash reports whether sha256Hex matches the full SHA-256 of any known own-dll stamp.

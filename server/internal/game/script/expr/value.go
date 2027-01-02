@@ -241,25 +241,46 @@ func ToEntity(v Value) uint32 {
 
 // Entities are the valid entities a value holds: an entity, or the entities of an array (arrays of arrays too), in order.
 func Entities(v Value) []uint32 {
+	if e, ok := v.(Entity); ok {
+		if e.ID != InvalidEntity {
+			return []uint32{e.ID}
+		}
+		return nil
+	}
+	if _, ok := v.(Array); !ok {
+		return nil
+	}
+	var out []uint32
+	budget := maxCompareNodes
+	appendEntities(&out, v, 0, &budget)
+	return out
+}
+
+func appendEntities(out *[]uint32, v Value, depth int, budget *int) {
+	if depth > maxCompareDepth || *budget <= 0 {
+		return
+	}
+	*budget--
 	switch x := v.(type) {
 	case Entity:
 		if x.ID != InvalidEntity {
-			return []uint32{x.ID}
+			*out = append(*out, x.ID)
 		}
 	case Array:
-		var out []uint32
 		for _, item := range x {
+			if *budget <= 0 {
+				return
+			}
 			if e, ok := item.(Entity); ok { // as below, with no list of one made for it
+				*budget--
 				if e.ID != InvalidEntity {
-					out = append(out, e.ID)
+					*out = append(*out, e.ID)
 				}
 				continue
 			}
-			out = append(out, Entities(item)...)
+			appendEntities(out, item, depth+1, budget)
 		}
-		return out
 	}
-	return nil
 }
 
 // far32 is EQ's vector component test: |a - b| > eps in float32 (ja: a NaN difference is not far).
@@ -302,6 +323,18 @@ const (
 func Equal(a, b Value) bool {
 	budget := maxCompareNodes
 	return equalBounded(a, b, 0, &budget)
+}
+
+// EqualWithBudget is Equal capped at budget node visits, returning the result and nodes visited.
+func EqualWithBudget(a, b Value, budget int) (bool, int) {
+	if budget <= 0 {
+		return false, 0
+	}
+	if budget > maxCompareNodes {
+		budget = maxCompareNodes
+	}
+	rem := budget
+	return equalBounded(a, b, 0, &rem), budget - rem
 }
 
 func equalBounded(a, b Value, depth int, budget *int) bool {
@@ -381,8 +414,54 @@ func equalBounded(a, b Value, depth int, budget *int) bool {
 // Same is exactly the same value and type: what makes a variable "changed" for the wire and watchers,
 // bounded against cyclic or exponential shared-slice DAGs.
 func Same(a, b Value) bool {
+	switch x := a.(type) {
+	case nil:
+		return b == nil
+	case bool:
+		y, ok := b.(bool)
+		return ok && x == y
+	case int:
+		y, ok := b.(int)
+		return ok && x == y
+	case float64:
+		y, ok := b.(float64)
+		return ok && x == y // the client's compare (case 3) is `==`: a NaN is never the same
+	case string:
+		y, ok := b.(string)
+		return ok && x == y
+	case Asset:
+		y, ok := b.(Asset)
+		return ok && x == y
+	case Entity:
+		y, ok := b.(Entity)
+		return ok && x == y
+	case Handle:
+		y, ok := b.(Handle)
+		return ok && x == y
+	case Vec3:
+		y, ok := b.(Vec3)
+		return ok && x == y
+	case Color:
+		y, ok := b.(Color)
+		return ok && x == y
+	case Half4:
+		y, ok := b.(Half4)
+		return ok && x == y
+	}
 	budget := maxCompareNodes
 	return sameBounded(a, b, 0, &budget)
+}
+
+// SameWithBudget is Same capped at budget node visits, returning the result and nodes visited.
+func SameWithBudget(a, b Value, budget int) (bool, int) {
+	if budget <= 0 {
+		return false, 0
+	}
+	if budget > maxCompareNodes {
+		budget = maxCompareNodes
+	}
+	rem := budget
+	return sameBounded(a, b, 0, &rem), budget - rem
 }
 
 func sameBounded(a, b Value, depth int, budget *int) bool {

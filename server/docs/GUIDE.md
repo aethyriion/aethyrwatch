@@ -168,6 +168,15 @@ takes any name, and the accounts that exist keep theirs. "hell" and "damn" are a
 hides such a word in others or behind look-alike letters, and when it mixes Latin letters with Cyrillic or Greek ones, which look the
 same and would copy another player's name.
 
+## Role queue and General chat
+
+Two switches are off unless you turn them on (`openwatch admin switch NAME on`). They work without a restart:
+
+- `OW174_ALL_ROLES`: every player who searches a role queue searches for all roles, whatever they picked. It is read when a
+  search starts. It helps a small server fill its matches.
+- `OW174_GENERAL_IN_MATCHES`: players stay in General chat in the Practice Range and in custom games. It is read when a player
+  goes there. A match from a queue never has General.
+
 ## Sizing a host
 
 A host takes a new match only while it has the cores and the memory for it. Past either, the match is refused with "busy"
@@ -385,6 +394,16 @@ pack. `host --pack ...` is the same for a server others join ([CONNECT.md](../CO
 which program. On a PC without the game, supply the pack and profile described above. Players join from other PCs with `join`. When the game is
 on the same PC as a pack server (to try it, say), add `--game "<your local game client executable>"` as well: the server still reads only
 the pack, and `--game` only says which game may sign in. Without it a game of that PC cannot enter.
+
+**Workshop rules without the game.** A pack holds none of the game's texts, so a server with no install cannot run custom
+games with Workshop rules: it needs the names those rules use. On a PC with the game, write them to a file, with
+`OW_CLIENT_EXE` set to the game's executable and `OPENWATCH_CACHE` to the graph data's folder:
+
+```powershell
+go run ./cmd/wswords workshop-words.gob.gz
+```
+
+Put the file in the server's `data` folder under that name and start the server again. It holds texts of the game: do not publish it.
 
 The server's start lines show what it read, for example `[addons] NAME started (process N)`.
 

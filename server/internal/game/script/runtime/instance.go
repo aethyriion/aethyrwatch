@@ -424,7 +424,7 @@ func (i *Instance) makeState(found *State, node *graph.Node, index int) *State {
 	initState(found, i, node, index, i.Comp.registry.states[node.Class])
 	i.states = append(i.states, found)
 	i.StateChanges++
-	i.Comp.ofClass = i.Comp.ofClass[:0]
+	clear(i.Comp.ofClass)
 	i.Comp.Structure++
 	if i.stateAt == nil {
 		i.stateAt = make([]*State, len(i.Graph.States))

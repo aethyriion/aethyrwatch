@@ -580,19 +580,40 @@ func Tags(v Value) []uint64 {
 		return []uint64{x}
 	case Array:
 		var out []uint64
-		for _, item := range x {
-			switch y := item.(type) { // a tag appended as Tags(item) is, without the list of one made for it
-			case Asset:
-				out = append(out, y.GUID)
-			case uint64:
-				out = append(out, y)
-			default:
-				out = append(out, Tags(item)...)
-			}
-		}
+		budget := maxCompareNodes
+		appendTags(&out, x, 0, &budget)
 		return out
 	}
 	return nil
+}
+
+func appendTags(out *[]uint64, v Value, depth int, budget *int) {
+	if depth > maxCompareDepth || *budget <= 0 {
+		return
+	}
+	*budget--
+	switch x := v.(type) {
+	case Asset:
+		*out = append(*out, x.GUID)
+	case uint64:
+		*out = append(*out, x)
+	case Array:
+		for _, item := range x {
+			if *budget <= 0 {
+				return
+			}
+			switch y := item.(type) { // a tag appended as Tags(item) is, without the list of one made for it
+			case Asset:
+				*budget--
+				*out = append(*out, y.GUID)
+			case uint64:
+				*budget--
+				*out = append(*out, y)
+			default:
+				appendTags(out, item, depth+1, budget)
+			}
+		}
+	}
 }
 
 // EntityOfTagClass is the class the version table's role find_entity_by_tags names in 1.74 (Names.FindEntity), evaluated
@@ -1713,11 +1734,23 @@ func populatedList(o Config, ctx Context) (Value, bool) {
 
 // compareKeys orders two sort keys: lists entry by entry (a shorter list that agrees first), anything else as a number.
 func compareKeys(a, b Value) int {
+	budget := maxCompareNodes
+	return compareKeysBounded(a, b, 0, &budget)
+}
+
+func compareKeysBounded(a, b Value, depth int, budget *int) int {
+	if depth > maxCompareDepth || *budget <= 0 {
+		return 0
+	}
+	*budget--
 	x, xs := a.(Array)
 	y, ys := b.(Array)
 	if xs || ys {
 		for i := 0; i < len(x) && i < len(y); i++ {
-			if c := compareKeys(x[i], y[i]); c != 0 {
+			if *budget <= 0 {
+				return 0
+			}
+			if c := compareKeysBounded(x[i], y[i], depth+1, budget); c != 0 {
 				return c
 			}
 		}
@@ -1759,6 +1792,15 @@ func WorkshopParameter(v Value, lo, hi float64) Value {
 // a list item by item, except at the top level when both bounds are 0 (the list passes as it is); any other value passes as
 // it is when lo <= 0 <= hi, else it becomes the float clamp of its number value (0xf64c80, 0xf66d00). Nothing stays nothing.
 func clampParameter(v Value, lo, hi float64, top bool) Value {
+	budget := maxCompareNodes
+	return clampParameterBounded(v, lo, hi, top, 0, &budget)
+}
+
+func clampParameterBounded(v Value, lo, hi float64, top bool, depth int, budget *int) Value {
+	if depth > maxCompareDepth || *budget <= 0 {
+		return nil
+	}
+	*budget--
 	clampF := func(x float64) float64 { return math.Max(math.Min(x, hi), lo) }
 	switch x := v.(type) {
 	case nil:
@@ -1784,9 +1826,15 @@ func clampParameter(v Value, lo, hi float64, top bool) Value {
 			// 0xd0b810 (c22): an empty list under a range that leaves out 0 gets one item, the float 0 clamped (0x3d7a30)
 			return Array{F32(clampF(0))}
 		}
-		out := make(Array, len(x))
-		for i, item := range x {
-			out[i] = clampParameter(item, lo, hi, false)
+		if depth >= maxCompareDepth || *budget <= 0 {
+			return Array{}
+		}
+		out := make(Array, 0, min(len(x), *budget))
+		for _, item := range x {
+			if *budget <= 0 {
+				break
+			}
+			out = append(out, clampParameterBounded(item, lo, hi, false, depth+1, budget))
 		}
 		return out
 	}

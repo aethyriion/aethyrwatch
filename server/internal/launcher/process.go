@@ -3,7 +3,13 @@
 
 package launcher
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// ErrLoadLibrary reports that loading the launcher DLL into the game process failed.
+var ErrLoadLibrary = errors.New("load library failed")
 
 // Process is a game that has been started suspended: not one instruction of its own has run, so the DLL can be loaded
 // and its policy initialized before anything in the client executes.

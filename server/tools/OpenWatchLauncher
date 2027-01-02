@@ -1,21 +1,105 @@
 #!/usr/bin/env bash
-# Run OpenWatchServer.exe under GE-Proton + SteamLinuxRuntime_4 (SLR: host Python is often too old).
-# No args: join from OpenWatchLauncher.env beside this script. Args go to the exe.
-# Prefers OpenWatchServer.exe and falls back to openwatch.exe.
+# Run OpenWatch on Linux via umu-run (preferred) or Proton + Steam Linux Runtime.
+# Modes:
+#   --gui     Launch OpenWatchLauncher.exe (Windows GUI) under Proton/umu.
+#   No args:  If OpenWatchLauncher.env exists beside this script, join with OpenWatchServer.exe / openwatch.exe.
+#             Otherwise, if OpenWatchLauncher.exe sits beside this script, launch the GUI.
+#   Args:     Pass directly to OpenWatchServer.exe / openwatch.exe.
 # OPENWATCH_DRY_RUN=1 prints the exe and args, then exits.
 set -euo pipefail
 TMP_PASSWORD_FILE=""
 trap '[[ -n "${TMP_PASSWORD_FILE:-}" ]] && rm -f -- "$TMP_PASSWORD_FILE"' EXIT INT TERM
 HERE="$(cd "$(dirname "$0")" && pwd)"
 NAME="$(basename "$0")"
-STEAM="${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.local/share/Steam}"
-export STEAM_COMPAT_CLIENT_INSTALL_PATH="$STEAM"
-export STEAM_COMPAT_DATA_PATH="${STEAM_COMPAT_DATA_PATH:-$STEAM/steamapps/compatdata/openwatch}"
-export STEAM_COMPAT_APP_ID="${STEAM_COMPAT_APP_ID:-0}"
-PROTON="${PROTON:-$HOME/.steam/root/compatibilitytools.d/GE-Proton11-12-x86_64/proton}"
-SLR="${STEAM_LINUX_RUNTIME:-$STEAM/steamapps/common/SteamLinuxRuntime_4}"
 
-first_exe() {
+detect_steam() {
+	if [[ -n "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}" ]]; then
+		printf '%s\n' "$STEAM_COMPAT_CLIENT_INSTALL_PATH"
+		return
+	fi
+	local cand
+	for cand in \
+		"$HOME/.local/share/Steam" \
+		"$HOME/.steam/steam" \
+		"$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam"; do
+		if [[ -d "$cand/steamapps" ]]; then
+			printf '%s\n' "$cand"
+			return
+		fi
+	done
+	printf '%s\n' "$HOME/.local/share/Steam"
+}
+
+detect_proton() {
+	if [[ -n "${PROTON:-}" ]]; then
+		printf '%s\n' "$PROTON"
+		return
+	fi
+	local cand
+	for cand in \
+		"$HOME/.steam/root/compatibilitytools.d/GE-Proton11-12-x86_64/proton" \
+		"$STEAM/compatibilitytools.d/GE-Proton11-12-x86_64/proton"; do
+		if [[ -x "$cand" ]]; then
+			printf '%s\n' "$cand"
+			return
+		fi
+	done
+	local found=() dir p
+	for dir in \
+		"$HOME/.steam/root/compatibilitytools.d" \
+		"$STEAM/compatibilitytools.d" \
+		"$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam/compatibilitytools.d" \
+		"/usr/share/steam/compatibilitytools.d"; do
+		[[ -d "$dir" ]] || continue
+		while IFS= read -r p; do
+			[[ -x "$p" ]] && found+=("$p")
+		done < <(find "$dir" -maxdepth 2 -type f -name proton 2>/dev/null | grep -i 'GE-Proton' | sort -Vr || true)
+	done
+	if [[ ${#found[@]} -gt 0 ]]; then
+		printf '%s\n' "${found[0]}"
+		return
+	fi
+	if [[ -x "$STEAM/steamapps/common/Proton - Experimental/proton" ]]; then
+		printf '%s\n' "$STEAM/steamapps/common/Proton - Experimental/proton"
+		return
+	fi
+	while IFS= read -r p; do
+		if [[ -x "$p" ]]; then
+			printf '%s\n' "$p"
+			return
+		fi
+	done < <(find "$STEAM/steamapps/common" -maxdepth 2 -type f -name proton 2>/dev/null | grep -E 'Proton [0-9]' | sort -Vr || true)
+	printf '%s\n' "$HOME/.steam/root/compatibilitytools.d/GE-Proton11-12-x86_64/proton"
+}
+
+detect_slr() {
+	if [[ -n "${STEAM_LINUX_RUNTIME:-}" ]]; then
+		printf '%s\n' "$STEAM_LINUX_RUNTIME"
+		return
+	fi
+	local cand
+	for cand in \
+		"$STEAM/steamapps/common/SteamLinuxRuntime_4" \
+		"$STEAM/steamapps/common/SteamLinuxRuntime_sniper"; do
+		if [[ -x "$cand/_v2-entry-point" ]]; then
+			printf '%s\n' "$cand"
+			return
+		fi
+	done
+	printf '%s\n' "$STEAM/steamapps/common/SteamLinuxRuntime_4"
+}
+
+STEAM="$(detect_steam)"
+DEFAULT_PREFIX="${XDG_DATA_HOME:-$HOME/.local/share}/openwatch/prefix"
+export STEAM_COMPAT_CLIENT_INSTALL_PATH="$STEAM"
+export STEAM_COMPAT_DATA_PATH="${STEAM_COMPAT_DATA_PATH:-${WINEPREFIX:-$DEFAULT_PREFIX}}"
+export STEAM_COMPAT_APP_ID="${STEAM_COMPAT_APP_ID:-0}"
+export WINEPREFIX="${WINEPREFIX:-$STEAM_COMPAT_DATA_PATH}"
+export GAMEID="${GAMEID:-umu-0}"
+PROTON="$(detect_proton)"
+SLR="$(detect_slr)"
+
+first_cli_exe() {
 	local dir=$1 name
 	for name in OpenWatchServer.exe openwatch.exe; do
 		if [[ -f "$dir/$name" ]]; then
@@ -26,15 +110,14 @@ first_exe() {
 	return 1
 }
 
-EXE=""
-if EXE="$(first_exe "$HERE")"; then
-	:
-elif EXE="$(first_exe "$(cd "$HERE/.." && pwd)/build")"; then
-	:
-else
-	echo "$NAME: missing OpenWatchServer.exe or openwatch.exe (beside this script or in build/)" >&2
-	exit 1
-fi
+first_gui_exe() {
+	local dir=$1
+	if [[ -f "$dir/OpenWatchLauncher.exe" ]]; then
+		printf '%s\n' "$dir/OpenWatchLauncher.exe"
+		return 0
+	fi
+	return 1
+}
 
 win_path() {
 	local p
@@ -155,9 +238,37 @@ if [[ $# -eq 1 && ( "$1" == "--license" || "$1" == "license" ) ]]; then
 	exit 0
 fi
 
-if [[ $# -eq 0 ]]; then
-	join_from_env
-	set -- "${JOIN_ARGS[@]}"
+EXE=""
+GUI_MODE=0
+if [[ $# -ge 1 && "$1" == "--gui" ]]; then
+	GUI_MODE=1
+	shift
+elif [[ $# -eq 0 && ! -f "$HERE/OpenWatchLauncher.env" && -f "$HERE/OpenWatchLauncher.exe" ]]; then
+	GUI_MODE=1
+fi
+
+if [[ "$GUI_MODE" == 1 ]]; then
+	if EXE="$(first_gui_exe "$HERE")"; then
+		:
+	elif EXE="$(first_gui_exe "$(cd "$HERE/.." && pwd)/build")"; then
+		:
+	else
+		echo "$NAME: missing OpenWatchLauncher.exe (beside this script or in build/)" >&2
+		exit 1
+	fi
+else
+	if EXE="$(first_cli_exe "$HERE")"; then
+		:
+	elif EXE="$(first_cli_exe "$(cd "$HERE/.." && pwd)/build")"; then
+		:
+	else
+		echo "$NAME: missing OpenWatchServer.exe or openwatch.exe (beside this script or in build/)" >&2
+		exit 1
+	fi
+	if [[ $# -eq 0 ]]; then
+		join_from_env
+		set -- "${JOIN_ARGS[@]}"
+	fi
 fi
 
 if [[ "${OPENWATCH_DRY_RUN:-}" == 1 ]]; then
@@ -165,16 +276,32 @@ if [[ "${OPENWATCH_DRY_RUN:-}" == 1 ]]; then
 	exit 0
 fi
 
+mkdir -p "$STEAM_COMPAT_DATA_PATH"
+cd "$(dirname "$EXE")"
+
+# Prefer umu-run (umu-launcher) when installed so protonfixes and SLR are handled cleanly with GAMEID=umu-0.
+if [[ "${OPENWATCH_NO_UMU:-0}" != 1 ]] && command -v umu-run >/dev/null 2>&1; then
+	if [[ -z "${PROTONPATH:-}" && -x "$PROTON" ]]; then
+		export PROTONPATH="$(dirname "$PROTON")"
+	fi
+	if [[ -n "${TMP_PASSWORD_FILE:-}" ]]; then
+		set +e
+		umu-run "$EXE" "$@"
+		rc=$?
+		exit "$rc"
+	fi
+	exec umu-run "$EXE" "$@"
+fi
+
 if [[ ! -x "$SLR/_v2-entry-point" ]]; then
-	echo "$NAME: SteamLinuxRuntime_4 not found at $SLR (set STEAM_LINUX_RUNTIME)" >&2
+	echo "$NAME: neither umu-run nor Steam Linux Runtime found at $SLR (install umu-launcher, Steam Linux Runtime 4.0/3.0 Sniper, or set STEAM_LINUX_RUNTIME)" >&2
 	exit 1
 fi
 if [[ ! -x "$PROTON" ]]; then
-	echo "$NAME: Proton not found at $PROTON (set PROTON)" >&2
+	echo "$NAME: Proton not found at $PROTON (install umu-launcher, GE-Proton, or Proton Experimental, or set PROTON)" >&2
 	exit 1
 fi
 
-cd "$(dirname "$EXE")"
 if [[ -n "${TMP_PASSWORD_FILE:-}" ]]; then
 	set +e
 	"$SLR/_v2-entry-point" --verb=waitforexitandrun -- \

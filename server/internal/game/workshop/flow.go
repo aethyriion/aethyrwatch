@@ -76,6 +76,55 @@ const stepBudget = 10000
 // script's 30 s soak.
 const tickBudget = 2 * stepBudget
 
+const (
+	// evalBudget is the expression and array-iteration work all rules may spend in one tick.
+	evalBudget = 200000
+	// maxEvalOverruns halts a script after this many ticks exceed evalBudget.
+	maxEvalOverruns = 16
+)
+
+func (x *Executor) spendEval(n int) bool {
+	if x == nil || x.evalLimit <= 0 {
+		return true
+	}
+	if x.evalSpent > x.evalLimit {
+		return false
+	}
+	x.evalSpent += n
+	return x.evalSpent <= x.evalLimit
+}
+
+func (x *Executor) evalOver() bool {
+	return x != nil && x.evalLimit > 0 && x.evalSpent > x.evalLimit
+}
+
+func (x *Executor) spendComposite(v expr.Value) bool {
+	if x == nil || x.evalLimit <= 0 {
+		return true
+	}
+	switch v.(type) {
+	case expr.Array, expr.Map:
+		rem := x.evalLimit - x.evalSpent + 1
+		if rem <= 0 {
+			return false
+		}
+		n, _ := measureValue(v, 1, min(rem, maxArrayNodes))
+		return x.spendEval(n)
+	}
+	return true
+}
+
+func (x *Executor) recordEvalOverrun() {
+	x.evalOverruns++
+	if x.evalOverruns == 1 {
+		x.logf("workshop: expression budget exceeded (%d steps in one frame)", x.evalSpent)
+	}
+	if x.evalOverruns >= maxEvalOverruns {
+		x.halted = true
+		x.logf("workshop: script halted after exceeding expression budget %d times", x.evalOverruns)
+	}
+}
+
 func (x *Executor) eventIndex(name string) int {
 	if i, ok := x.EventNames[name]; ok {
 		return i
@@ -86,6 +135,9 @@ func (x *Executor) eventIndex(name string) int {
 // Trigger queues a player event for the next Tick: its rules (event index by name, EventNames) fire for ev.Player when the
 // filters and conditions pass. An unknown name is ignored.
 func (x *Executor) Trigger(name string, ev Event) {
+	if x.halted {
+		return
+	}
 	if i := x.eventIndex(name); i >= 0 {
 		x.queue = append(x.queue, trigger{event: i, ev: ev})
 	}
@@ -140,7 +192,18 @@ func (x *Executor) Knocked(knocker, victim uint32) {
 // first player's components), each firing on the false-to-true edge of its conditions; the player events queued since the
 // last tick (Trigger; Joined/Left from the players' list); then every running thread goes on.
 func (x *Executor) Tick(frame int, players []Player) {
+	if x.halted {
+		return
+	}
 	x.spent = 0
+	x.evalSpent = 0
+	x.evalLimit = evalBudget
+	defer func() {
+		if x.evalOver() {
+			x.recordEvalOverrun()
+		}
+		x.evalLimit = 0
+	}()
 	x.sweepLasting()
 	x.reevaluate()
 	if x.byEvent == nil {
@@ -173,14 +236,19 @@ func (x *Executor) Tick(frame int, players []Player) {
 			x.Vars.SetSettings(global.actions())
 		}
 	}
-	if x.Vars != nil {
+	if x.Vars != nil && !x.evalOver() {
 		x.stepChases()
 	}
 	x.joinLeave(ids)
 	x.frame, x.present = frame, ids
-	x.serveViewers(frame, ids)
+	if !x.evalOver() {
+		x.serveViewers(frame, ids)
+	}
 	base := Event{Players: ids, Match: x.Match, Vars: x.Vars, X: x}
 	for _, i := range x.ongoingRules {
+		if x.evalOver() {
+			break
+		}
 		r := x.Rules[i]
 		if r.Disabled {
 			continue
@@ -188,6 +256,9 @@ func (x *Executor) Tick(frame int, players []Player) {
 		switch r.Event {
 		case EventOngoingEachPlayer:
 			for _, p := range players {
+				if x.evalOver() {
+					break
+				}
 				if x.filtered(r, p.Entity) {
 					ev := base
 					ev.Player = p.Entity
@@ -203,6 +274,9 @@ func (x *Executor) Tick(frame int, players []Player) {
 	queue := x.queue
 	x.queue = x.queueRoom[:0]
 	for _, t := range queue {
+		if x.evalOver() {
+			break
+		}
 		p, ok := x.playersByID[t.ev.Player]
 		if !ok && t.event == x.eventIndex("Player Left Match") && hasGlobal {
 			p, ok = global, true // the player is gone: its rule runs on the global components, the event player the one that left
@@ -215,6 +289,9 @@ func (x *Executor) Tick(frame int, players []Player) {
 			rules = t.leftRules
 		}
 		for _, i := range rules {
+			if x.evalOver() {
+				break
+			}
 			r := x.Rules[i]
 			if r.Disabled || t.leftRules == nil && !x.filtered(r, t.ev.Player) {
 				continue
@@ -234,7 +311,9 @@ func (x *Executor) Tick(frame int, players []Player) {
 	}
 	clear(queue)
 	x.queueRoom = queue[:0]
-	x.stepThreads(frame, ids)
+	if !x.evalOver() {
+		x.stepThreads(frame, ids)
+	}
 }
 
 // globalPlayer is what Ongoing - Global runs on: Global, else the first player's components (entity 0 as the event player).
@@ -300,6 +379,9 @@ func (x *Executor) ongoing(i int, p Player, frame int, ev Event) {
 	r := x.Rules[i]
 	key := threadKey{uint64(i), uint64(ev.Player)}
 	held := x.holds(r, p, frame, ev)
+	if x.evalOver() {
+		return
+	}
 	was := x.active[key]
 	x.active[key] = held
 	if x.threads[key] != nil || !held || was {
@@ -353,11 +435,15 @@ func (x *Executor) stepThreads(frame int, ids []uint32) {
 	x.threadKeys = keys
 	stepped := map[*runtime.Component]bool{}
 	for _, key := range keys {
+		if x.evalOver() {
+			break
+		}
 		th := x.threads[key]
 		if th == nil {
 			continue
 		}
 		th.ev.Players = ids
+		th.ev.X = x
 		if frame-th.began > longRun && !th.longTold {
 			th.longTold = true
 			x.logf("workshop: rule %d %q for %08X still runs after %d frames: %s", key[0], x.Rules[key[0]].Name, th.player.Entity,
@@ -371,6 +457,9 @@ func (x *Executor) stepThreads(frame int, ids []uint32) {
 		}
 		if th.abort || th.restart {
 			held := x.holds(x.Rules[th.frames[0].rule], th.player, frame, th.ev)
+			if x.evalOver() {
+				break
+			}
 			if th.abort && !held {
 				x.logf("workshop: rule %d %q aborts for %08X (conditions false during the wait)", key[0], x.Rules[key[0]].Name, th.player.Entity)
 				x.endThread(key, th)
@@ -413,7 +502,11 @@ func (x *Executor) stepThreads(frame int, ids []uint32) {
 				continue
 			}
 		case th.until != nil:
-			if !expr.Truthy(th.until.Eval(th.ev)) && frame < th.resume {
+			ready := expr.Truthy(th.until.Eval(th.ev))
+			if x.evalOver() {
+				break
+			}
+			if !ready && frame < th.resume {
 				continue
 			}
 			th.until = nil
@@ -422,6 +515,9 @@ func (x *Executor) stepThreads(frame int, ids []uint32) {
 		case th.restartAt0:
 			th.restartAt0 = false
 			th.frames[len(th.frames)-1].pc = 0
+		}
+		if x.evalOver() {
+			break
 		}
 		if th.waiting {
 			th.waiting, th.abort, th.restart, th.wasOff = false, false, false, false
@@ -439,8 +535,15 @@ func (x *Executor) afterGraph(key threadKey, th *thread, frame int, inst *runtim
 	if f.Kind == runtime.FlowNone {
 		return true
 	}
-	if f.When != runtime.FlowAlways && x.holds(x.Rules[th.frames[0].rule], th.player, frame, th.ev) != (f.When == runtime.FlowIfTrue) {
-		return true
+	if f.When != runtime.FlowAlways {
+		held := x.holds(x.Rules[th.frames[0].rule], th.player, frame, th.ev)
+		if x.evalOver() {
+			th.resume = frame + 1
+			return false
+		}
+		if held != (f.When == runtime.FlowIfTrue) {
+			return true
+		}
 	}
 	if f.Kind == runtime.FlowAbort {
 		if returnFromSub(th) {
@@ -481,11 +584,16 @@ func (x *Executor) flowHolds(kind flowAction, th *thread, c Call, ev Event, fram
 // behaviour (Abort When False / Restart When True) holding meanwhile. Its graph (0x1370, a StateWait) shows nothing to a client,
 // but as a graph each Wait went on only once its frame was sent and acknowledged: a Wait(0.016) loop ran every 3-4 frames
 // (501 passes in 30 s, not 1875) and every timer of a script ran slow, and each Wait was mode entity traffic.
-func (x *Executor) waitAction(th *thread, c Call, ev Event, frame int) {
-	ticks := int(math.Ceil(num(c.Args[0].Eval(ev))*ticksPerSecond - 1e-6))
+func (x *Executor) waitAction(th *thread, c Call, ev Event, frame int) bool {
+	v := c.Args[0].Eval(ev)
+	if x.evalOver() {
+		return false
+	}
+	ticks := int(math.Ceil(num(v)*ticksPerSecond - 1e-6))
 	th.resume = frame + max(ticks, 1)
 	th.waiting, th.abort, th.restart, th.wasOff, th.passWaited = true, c.Flow.Abort, c.Flow.Restart, false, true
 	th.waitFrom, th.waitTold = frame, false
+	return true
 }
 
 // returnFromSub ends a called subroutine's frame on an Abort: an Abort in a subroutine reached by Call Subroutine ends that
@@ -501,6 +609,14 @@ func returnFromSub(th *thread) bool {
 
 // run goes on with a thread's actions until it ends or waits.
 func (x *Executor) run(key threadKey, th *thread, frame int) {
+	deferStep := func(top *callFrame, pc int) bool {
+		if !x.evalOver() {
+			return false
+		}
+		top.pc = pc
+		th.resume = frame + 1
+		return true
+	}
 	for steps := 0; ; steps++ {
 		if steps >= stepBudget {
 			th.resume = frame + 1
@@ -513,6 +629,10 @@ func (x *Executor) run(key threadKey, th *thread, frame int) {
 				x.overran = true
 				x.logf("workshop: the rules ran %d actions in one frame: rule %d %q and the threads after it go on in the next", x.spent, key[0], x.Rules[key[0]].Name)
 			}
+			return
+		}
+		if x.evalOver() {
+			th.resume = frame + 1
 			return
 		}
 		x.spent++
@@ -538,17 +658,31 @@ func (x *Executor) run(key threadKey, th *thread, frame int) {
 		case FlowNone:
 			name := x.ActionNames[c.Action]
 			if x.destroyMade(name, c, ev) {
+				if deferStep(top, j) {
+					return
+				}
 				x.Ran[c.Action]++
 				continue
 			}
+			if deferStep(top, j) {
+				return
+			}
 			if name == "Wait" && len(c.Args) > 0 {
+				if !x.waitAction(th, c, ev, frame) {
+					top.pc = j
+					th.resume = frame + 1
+					return
+				}
 				x.Ran[c.Action]++
-				x.waitAction(th, c, ev, frame)
 				return
 			}
 			if kind, ok := flowActions[name]; ok {
+				held := x.flowHolds(kind, th, c, ev, frame)
+				if deferStep(top, j) {
+					return
+				}
 				x.Ran[c.Action]++
-				if !x.flowHolds(kind, th, c, ev, frame) {
+				if !held {
 					continue
 				}
 				if kind.abort {
@@ -567,13 +701,25 @@ func (x *Executor) run(key threadKey, th *thread, frame int) {
 				return
 			}
 			if x.chaseAction(name, c, ev) || x.viewerAction(name, c, ev, th.player, frame) {
+				if deferStep(top, j) {
+					return
+				}
 				x.Ran[c.Action]++
 				continue
 			}
 			x.noteStatus(name, c, ev)
+			if deferStep(top, j) {
+				return
+			}
 			x.noteScore(name, c, ev)
+			if deferStep(top, j) {
+				return
+			}
 			driven := th.player.Actions != nil && th.player.Driven
 			inst := x.launchOn(th.player.actions(), !driven, frame, c, ev)
+			if deferStep(top, j) {
+				return
+			}
 			if inst == nil {
 				continue
 			}
@@ -594,18 +740,44 @@ func (x *Executor) run(key threadKey, th *thread, frame int) {
 			delete(x.threads, key)
 			return
 		case FlowIf:
-			if !expr.Truthy(f.Cond.Eval(ev)) {
-				top.pc = x.branch(acts, f.Jump, ev)
+			cond := expr.Truthy(f.Cond.Eval(ev))
+			if deferStep(top, j) {
+				return
+			}
+			if !cond {
+				next := x.branch(acts, f.Jump, ev)
+				if deferStep(top, j) {
+					return
+				}
+				top.pc = next
 			}
 		case FlowElseIf, FlowElse:
 			top.pc = f.End + 1 // reached from the end of the branch before it
 		case FlowWhile:
-			if !expr.Truthy(f.Cond.Eval(ev)) {
+			cond := expr.Truthy(f.Cond.Eval(ev))
+			if deferStep(top, j) {
+				return
+			}
+			if !cond {
 				top.pc = f.End + 1
 			}
 		case FlowFor:
-			x.setVar(ev, f, f.Start.Eval(ev))
-			if !x.forHolds(ev, f) {
+			start := f.Start.Eval(ev)
+			if deferStep(top, j) {
+				return
+			}
+			owners := x.varOwners(ev, f)
+			if deferStep(top, j) {
+				return
+			}
+			if len(owners) > 0 {
+				x.writeVar(owners[0], f, start)
+			}
+			holds := x.forHolds(ev, f)
+			if deferStep(top, j) {
+				return
+			}
+			if !holds {
 				top.pc = f.End + 1
 			}
 		case FlowEnd:
@@ -617,8 +789,29 @@ func (x *Executor) run(key threadKey, th *thread, frame int) {
 			case FlowWhile:
 				top.pc = f.Jump
 			case FlowFor:
-				x.setVar(ev, open, expr.F32(num(x.getVar(ev, open))+num(open.Step.Eval(ev))))
-				if x.forHolds(ev, open) {
+				owners := x.varOwners(ev, open)
+				if deferStep(top, j) {
+					return
+				}
+				var cur expr.Value
+				if len(owners) > 0 {
+					cur = x.readVar(owners[0], open)
+				}
+				step := open.Step.Eval(ev)
+				if deferStep(top, j) {
+					return
+				}
+				stop := open.Stop.Eval(ev)
+				if deferStep(top, j) {
+					return
+				}
+				next := expr.F32(num(cur) + num(step))
+				if len(owners) > 0 {
+					x.writeVar(owners[0], open, next)
+				} else {
+					next = 0
+				}
+				if forWithin(next, num(stop), num(step)) {
 					top.pc = f.Jump + 1
 				}
 			}
@@ -627,9 +820,20 @@ func (x *Executor) run(key threadKey, th *thread, frame int) {
 		case FlowContinue:
 			top.pc = f.End
 		case FlowSkip, FlowSkipIf:
-			if f.Kind == FlowSkip || expr.Truthy(f.Cond.Eval(ev)) {
+			skip := f.Kind == FlowSkip
+			if !skip {
+				skip = expr.Truthy(f.Cond.Eval(ev))
+				if deferStep(top, j) {
+					return
+				}
+			}
+			if skip {
 				// A negative or NaN count skips nothing; a count past the end ends the actions of this rule or subroutine.
-				n := num(f.Count.Eval(ev))
+				cv := f.Count.Eval(ev)
+				if deferStep(top, j) {
+					return
+				}
+				n := num(cv)
 				if !(n > 0) {
 					n = 0
 				}
@@ -666,18 +870,38 @@ func (x *Executor) run(key threadKey, th *thread, frame int) {
 			}
 			x.startThread(k, sub, th.player, frame, ev)
 		case FlowSetVar:
-			x.Ran[c.Action]++
 			v := f.Value.Eval(ev)
+			if deferStep(top, j) {
+				return
+			}
 			i := -1
 			if f.At != nil {
-				if i = int(num(f.At.Eval(ev))); i < 0 || i >= maxArray {
+				at := f.At.Eval(ev)
+				if deferStep(top, j) {
+					return
+				}
+				if i = int(num(at)); i < 0 || i >= maxArray {
+					x.Ran[c.Action]++
 					break
 				}
 			}
-			for _, owner := range x.varOwners(ev, f) {
+			owners := x.varOwners(ev, f)
+			if deferStep(top, j) {
+				return
+			}
+			for _, owner := range owners {
+				if !x.spendEval(1) {
+					top.pc = j
+					th.resume = frame + 1
+					return
+				}
 				cur := x.readVar(owner, f)
 				if i < 0 {
-					x.writeVar(owner, f, modifyValue(ev, f.Op, cur, v))
+					next := modifyValue(ev, f.Op, cur, v)
+					if deferStep(top, j) {
+						return
+					}
+					x.writeVar(owner, f, next)
 					continue
 				}
 				old, _ := cur.(expr.Array) // "If the Variable's Value is not an array, then its Value becomes an empty array"
@@ -685,16 +909,31 @@ func (x *Executor) run(key threadKey, th *thread, frame int) {
 				for len(arr) <= i {
 					arr = append(arr, 0.0) // the elements before a new index are 0 (editor description)
 				}
-				arr[i] = clampElem(modifyValue(ev, f.Op, arr[i], v))
+				elem := modifyValue(ev, f.Op, arr[i], v)
+				if deferStep(top, j) {
+					return
+				}
+				arr[i] = fitAt(ev, arr, i, elem)
+				if deferStep(top, j) {
+					return
+				}
 				x.writeVar(owner, f, arr)
 			}
+			x.Ran[c.Action]++
 		case FlowWaitUntil:
-			th.until = f.Cond
-			th.resume = frame + int(math.Ceil(num(f.Count.Eval(ev))*ticksPerSecond))
-			if expr.Truthy(f.Cond.Eval(ev)) {
-				th.until = nil
+			timeout := f.Count.Eval(ev)
+			if deferStep(top, j) {
+				return
+			}
+			ready := expr.Truthy(f.Cond.Eval(ev))
+			if deferStep(top, j) {
+				return
+			}
+			if ready {
 				continue
 			}
+			th.until = f.Cond
+			th.resume = frame + int(math.Ceil(num(timeout)*ticksPerSecond))
 			th.passWaited = true
 			return
 		}
@@ -708,8 +947,14 @@ func (x *Executor) branch(acts []Call, at int, ev Event) int {
 		f := acts[at].Flow
 		switch f.Kind {
 		case FlowElseIf:
+			if !x.spendEval(1) {
+				return at
+			}
 			if expr.Truthy(f.Cond.Eval(ev)) {
 				return at + 1
+			}
+			if x.evalOver() {
+				return at
 			}
 			at = f.Jump
 		default: // Else, End
@@ -719,12 +964,27 @@ func (x *Executor) branch(acts []Call, at int, ev Event) int {
 	return at
 }
 
-func (x *Executor) forHolds(ev Event, f Flow) bool {
-	v, stop, step := num(x.getVar(ev, f)), num(f.Stop.Eval(ev)), num(f.Step.Eval(ev))
+func forWithin(v, stop, step float64) bool {
 	if step >= 0 {
 		return v < stop
 	}
 	return v > stop
+}
+
+func (x *Executor) forHolds(ev Event, f Flow) bool {
+	v := num(x.getVar(ev, f))
+	if x.evalOver() {
+		return false
+	}
+	stop := num(f.Stop.Eval(ev))
+	if x.evalOver() {
+		return false
+	}
+	step := num(f.Step.Eval(ev))
+	if x.evalOver() {
+		return false
+	}
+	return forWithin(v, stop, step)
 }
 
 // getVar / setVar read and write a For loop's variable (For Global Variable: the settings entity's; For Player Variable:
@@ -734,12 +994,6 @@ func (x *Executor) getVar(ev Event, f Flow) expr.Value {
 		return x.readVar(owners[0], f)
 	}
 	return nil
-}
-
-func (x *Executor) setVar(ev Event, f Flow, v expr.Value) {
-	if owners := x.varOwners(ev, f); len(owners) > 0 {
-		x.writeVar(owners[0], f, v)
-	}
 }
 
 // varOwners are the entities whose variable f names, its player evaluated once: the settings entity for a global, else each
@@ -752,7 +1006,15 @@ func (x *Executor) varOwners(ev Event, f Flow) []uint32 {
 	case f.Var.Global:
 		return []uint32{x.Vars.Entity}
 	}
-	return expr.Entities(f.Var.Of.Eval(ev))
+	val := f.Var.Of.Eval(ev)
+	if x.evalOver() {
+		return nil
+	}
+	owners := expr.Entities(val)
+	if len(owners) > 1 {
+		x.spendEval(len(owners))
+	}
+	return owners
 }
 
 func (x *Executor) readVar(owner uint32, f Flow) expr.Value {

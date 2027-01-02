@@ -194,9 +194,14 @@ func (pm *PlayerMessages) PartyMember(p *accounts.Profile, id Identity, hero uin
 			skin = v
 		}
 	}
+	rated := p
+	if pm.ranked.AnySpread.Load() {
+		// The client greys the card out by these ratings alone (0x43F3A0, 0x43F180), so all are sent as a player's before any placement.
+		rated = &accounts.Profile{}
+	}
 	return Message{
 		"+0x0":  pm.Record(p, id),
-		"+0x68": pm.ranked.PartyRatings(p),
+		"+0x68": pm.ranked.PartyRatings(rated),
 		"+0x80": Endorsement(p),
 		"+0xA0": []any{},
 		"+0xB8": hero,

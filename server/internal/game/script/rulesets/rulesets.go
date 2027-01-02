@@ -45,11 +45,14 @@ func (t *Table) Default(key int, hero, mode uint64) expr.Value {
 	if value, ok := t.Override(key, hero, mode); ok {
 		return value
 	}
-	for _, list := range [][]int{t.modes[mode], t.heroes[hero]} {
-		for _, schema := range list {
-			if value, ok := t.schemas[schema][key]; ok {
-				return value
-			}
+	for _, schema := range t.modes[mode] {
+		if value, ok := t.schemas[schema][key]; ok {
+			return value
+		}
+	}
+	for _, schema := range t.heroes[hero] {
+		if value, ok := t.schemas[schema][key]; ok {
+			return value
 		}
 	}
 	return nil

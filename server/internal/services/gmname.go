@@ -33,9 +33,24 @@ func GMTag(battleTag string) string {
 	return open + name + end + "#" + number
 }
 
-// OwnTag is the BattleTag the player's own client has for the player in chat: the GM tag of an admin in GM mode, "" for any other.
+// GameMaster reports whether the account is an admin in GM mode. Any group and custom game takes it, and nobody removes it from one.
+func (s *Social) GameMaster(account *accounts.Account) bool {
+	return account != nil && account.Profile != nil && account.Profile.GMMode && s.IsStaff != nil && s.IsStaff(account)
+}
+
+// AnySetup reports whether the party's custom game takes any map in any mode: .noinvalid is on for it, or its owner is an admin with
+// .selfnoinvalid on.
+func (s *Social) AnySetup(party *Party) bool {
+	if party == nil || party.Custom == nil {
+		return false
+	}
+	owner := party.RoomOwner()
+	return party.Custom.AnySetup || owner != nil && owner.Profile != nil && owner.Profile.AnySetup && s.IsStaff != nil && s.IsStaff(owner)
+}
+
+// OwnTag is the BattleTag the player's own client has for the player in chat: the GM tag of a game master, "" for any other.
 func (s *Social) OwnTag(account *accounts.Account) string {
-	if account.Profile == nil || !account.Profile.GMMode || s.IsStaff == nil || !s.IsStaff(account) {
+	if !s.GameMaster(account) {
 		return ""
 	}
 	return GMTag(account.BattleTag())

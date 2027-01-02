@@ -154,3 +154,36 @@ func TestATextTheClientsFormatGoesAsItsValueMapOrItsText(t *testing.T) {
 		t.Fatalf("a text read as it is writes %x, want the string's %x", da, db)
 	}
 }
+
+func TestWireValueRejectsSharedSliceDAGAndDeepNesting(t *testing.T) {
+	var dag expr.Value = 1.0
+	for range 6 {
+		next := make(expr.Array, 100)
+		for i := range next {
+			next[i] = dag
+		}
+		dag = next
+	}
+	if ValueSendable(dag) {
+		t.Fatal("ValueSendable accepted a shared-slice DAG")
+	}
+	if VarSendable(workshopEventVar, expr.Map{Items: []expr.MapItem{{Key: expr.Asset{GUID: 0x0D80000000000188}, Value: dag}}}) {
+		t.Fatal("VarSendable accepted a shared-slice DAG in the event map")
+	}
+	var w bits.Writer
+	if err := WriteValue(&w, dag); err == nil {
+		t.Fatal("WriteValue succeeded on a shared-slice DAG")
+	}
+
+	var deep expr.Value = 1.0
+	for range maxWireDepth + 5 {
+		deep = expr.Array{deep}
+	}
+	if ValueSendable(deep) {
+		t.Fatal("ValueSendable accepted an over-deep nested array")
+	}
+	var w2 bits.Writer
+	if err := WriteValue(&w2, deep); err == nil {
+		t.Fatal("WriteValue succeeded on an over-deep nested array")
+	}
+}

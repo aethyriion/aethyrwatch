@@ -311,6 +311,20 @@ func (h *Host) ChangeTeam(_ context.Context, account uint64, team int) error {
 	return nil
 }
 
+// ForceTeam is ChangeTeam: the fake keeps no team sizes and no bodies.
+func (h *Host) ForceTeam(ctx context.Context, account uint64, team int) (int, error) {
+	if team == gamehost.OtherTeam {
+		h.mu.Lock()
+		p := h.playing(account)
+		h.mu.Unlock()
+		if p == nil {
+			return 0, gamehost.ErrNotPlaying
+		}
+		team = 1 - p.spec.Team
+	}
+	return team, h.ChangeTeam(ctx, account, team)
+}
+
 // ChooseSide knows no sides: the fake runs no game mode.
 func (h *Host) ChooseSide(_ context.Context, account uint64, _ gamehost.Side) (gamehost.SideChoice, error) {
 	h.mu.Lock()

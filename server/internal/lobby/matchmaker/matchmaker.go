@@ -109,6 +109,8 @@ type Found struct {
 	MapGUID uint64 // the map (53001 +0x288: the client's instance service +0x18, 408BEEE0); 0: unknown
 	// Team is the player's team in the match as its roster seats it (gamehost.SpectatorTeam for a spectator).
 	Team int
+	// general: the player went there with no queue before it, so General may stay (GeneralSwitch).
+	general bool
 }
 
 // Matchmaker puts searching parties into matches. Its methods are called with the lobby's state lock held
@@ -129,6 +131,10 @@ type Matchmaker struct {
 	Pick func(n int) int
 	// Now is the clock.
 	Now func() time.Time
+	// AllRoles, when set, says whether the operator puts every role queue player in for all roles (AllRolesSwitch).
+	AllRoles func() bool
+	// GeneralStays, when set, says whether players keep General chat in the Practice Range and custom games (GeneralSwitch).
+	GeneralStays func() bool
 
 	mu           sync.Mutex
 	modes        map[uint64]ModeSettings

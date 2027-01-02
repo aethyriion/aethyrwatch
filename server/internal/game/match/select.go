@@ -543,18 +543,18 @@ func (m *Match) takeMessage(p *Player, value jamcodec.Message, target uint32, me
 			m.warnf("no hero found in the pick")
 			return
 		}
-		if p.role != 0 && heroes.RoleNumber(hero.Role) != p.role {
+		if p.role != 0 && !p.commanded(hero.GUID) && heroes.RoleNumber(hero.Role) != p.role {
 			m.warnf("%s picked %s, not of the queued role", p.name, hero.Name)
 			return
 		}
-		if m.waves != nil && (!m.heroAllowed(p.team, hero.GUID) || m.storyTaken(p, hero.GUID)) {
+		if !p.commanded(hero.GUID) && m.waves != nil && (!m.heroAllowed(p.team, hero.GUID) || m.storyTaken(p, hero.GUID)) {
 			m.selectLog(p, "refused pick", "%s picked %s, which the mission does not give him", p.name, hero.Name)
 			return
 		}
 		// the hand-written controller's part of IsHeroPlayable (a controller run from its graph refuses at 288B n36 and sends
 		// 1399, n200): a hero the custom game's roster leaves out. The hand frame carries no RM item, so the answer is a new
 		// frame (INFERRED to lift the screen's lock, #17598, which 288B n208 set on the client).
-		if !m.fromGraph(p) && !m.controllerPending(p) && !m.rosterAllows(p.team, hero.GUID) {
+		if !p.commanded(hero.GUID) && !m.fromGraph(p) && !m.controllerPending(p) && !m.rosterAllows(p.team, hero.GUID) {
 			m.selectLog(p, "refused pick", "%s picked %s, which the room's hero roster leaves out", p.name, hero.Name)
 			m.sendController(p)
 			return
@@ -564,6 +564,7 @@ func (m *Match) takeMessage(p *Player, value jamcodec.Message, target uint32, me
 			p.picked.Set(hero.GUID) // the body comes when the mission plays (spawnLineup)
 			p.lineupPickPending = p.controller != nil
 			m.selectLog(p, "line-up picks", "%s picked %s in the line-up", p.name, hero.Name)
+			m.balanceFillers(p.team)
 			m.sendControllers()
 			return
 		}
@@ -847,6 +848,7 @@ func (m *Match) SwitchHero(sp server.Player, guid uint64, difficulty ...gamehost
 	if p == nil || !ok || hero.NoMover {
 		return
 	}
+	p.given = guid
 	rec := map[string]any{"t": "switchhero", "p": p.name, "k": m.tick, "guid": "0x" + hex(guid)}
 	retuned := false
 	if hero.NPC {
@@ -859,7 +861,7 @@ func (m *Match) SwitchHero(sp server.Player, guid uint64, difficulty ...gamehost
 		if p.difficulties == nil {
 			p.difficulties = map[uint64]gamehost.Difficulty{}
 		}
-		p.given, p.difficulties[guid] = guid, asked
+		p.difficulties[guid] = asked
 	}
 	m.record(rec)
 	if retuned {
@@ -973,12 +975,13 @@ func (m *Match) switchHeroAt(p *Player, hero catalog.GameHero, at *spawnPoint) {
 	if at != nil {
 		p.spawn = *at
 	}
-	if !hero.NPC {
+	if hero.GUID != p.given {
 		p.given = 0
 	}
 	if p.bot == nil {
 		m.record(map[string]any{"t": "hero", "p": p.name, "hero": hero.Name, "guid": "0x" + hex(hero.GUID), "k": m.tick})
 		p.inputPosed = true
+		m.breakPlayerAim(p)
 	}
 	if m.maps.ModeGUID == guidname.ModeTutorial {
 		p.selectOpen = false // the tutorial has no hero select: its controller plays the hero it is given (from main, takeOnlyHero)

@@ -19,7 +19,10 @@ import (
 	"openwatch/internal/version"
 )
 
-const reportName = "last-login-report.txt"
+const (
+	reportName     = "last-login-report.txt"
+	maxReportBytes = 4096
+)
 
 // Events can arrive from either listener while the game is starting or closing.
 type loginReport struct {
@@ -29,7 +32,24 @@ type loginReport struct {
 	text                                           strings.Builder
 	started, dial, requested, opened, exited, done bool
 	code                                           uint32
+	failReason                                     string
 	notify                                         func(string, string)
+}
+
+func (r *loginReport) didStart() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.started
+}
+
+func (r *loginReport) fail(reason string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.done || reason == "" {
+		return
+	}
+	r.failReason = reason
+	r.add(reason)
 }
 
 func newLoginReport(args, tunnel bool, notify func(string, string)) *loginReport {
@@ -41,9 +61,21 @@ func newLoginReport(args, tunnel bool, notify func(string, string)) *loginReport
 	return r
 }
 
+func sanitizeReportLine(line string) string {
+	line = strings.NewReplacer("\r\n", " ", "\r", " ", "\n", " ").Replace(line)
+	return strings.TrimSpace(line)
+}
+
 func (r *loginReport) add(line string) {
-	if r.text.Len() < 4096 {
-		fmt.Fprintf(&r.text, "+%.3fs  %s\n", time.Since(r.start).Seconds(), line)
+	line = sanitizeReportLine(line)
+	if line == "" {
+		return
+	}
+	entry := fmt.Sprintf("+%.3fs  %s\n", time.Since(r.start).Seconds(), line)
+	// Reserve room for finish() so the saved report stays within maxReportBytes.
+	const finishReserve = 512
+	if r.text.Len()+len(entry) <= maxReportBytes-finishReserve {
+		r.text.WriteString(entry)
 	}
 	r.notify(line, r.text.String())
 }
@@ -57,6 +89,18 @@ func (r *loginReport) note(step joinStep, code uint32) {
 	switch step {
 	case gameVerified:
 		r.add("Game executable verified.")
+	case policyFetching:
+		r.add("Fetching server file policy.")
+	case policyWaiting:
+		r.add("Waiting for server to prepare file policy.")
+	case policyVerifying:
+		r.add("Verifying game files.")
+	case policyVerified:
+		r.add("Game files verified.")
+	case policyMismatchAllowed:
+		r.add("Game file check found differences (continuing).")
+	case integritySent:
+		r.add("Integrity consent sent.")
 	case routeSelected:
 		r.add("Game route selected.")
 	case routeNoReply:
@@ -109,6 +153,8 @@ func (r *loginReport) stage() string {
 		return "The game contacted the launcher but no game channel was requested."
 	case r.started:
 		return "The launcher received no connection from the game."
+	case r.failReason != "":
+		return r.failReason
 	default:
 		return "The game did not start."
 	}
@@ -169,16 +215,27 @@ func (r *loginReport) finish(base, logPath string) string {
 	}
 	if r.started && logPath != "" {
 		if line := lastStreamTotals(logPath); line != "" {
-			fmt.Fprintln(&r.text, line)
+			if r.text.Len()+len(line)+1 <= maxReportBytes {
+				fmt.Fprintln(&r.text, line)
+			}
 		}
 	}
-	summary := r.stage()
+	summary := sanitizeReportLine(r.stage())
 	if r.exited {
 		summary = fmt.Sprintf("Game closed (code %d). %s", r.code, summary)
 	} else if r.started {
 		summary = "Game exit code unavailable. " + summary
 	}
-	fmt.Fprintln(&r.text, "Result: "+summary)
+	resultLine := "Result: " + summary + "\n"
+	if r.text.Len()+len(resultLine) > maxReportBytes {
+		avail := max(maxReportBytes-r.text.Len()-len("Result: \n"), 0)
+		if avail < len(summary) {
+			resultLine = "Result: " + strings.ToValidUTF8(summary[:avail], "") + "\n"
+		}
+	}
+	if r.text.Len()+len(resultLine) <= maxReportBytes {
+		r.text.WriteString(resultLine)
+	}
 	if err := fileutil.WriteAtomic(filepath.Join(base, reportName), []byte(r.text.String()), 0600); err != nil {
 		summary += " Report not saved. Use Copy report."
 	}

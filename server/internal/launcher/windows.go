@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -19,11 +20,26 @@ import (
 	"unsafe"
 )
 
-// samePath reports whether two Windows paths are spelled alike as far as it matters: the case, the separators, a leading
-// \\?\ and dots in the path do not.
+func cleanNTPath(s string) string {
+	s = strings.ReplaceAll(s, "/", `\`)
+	low := strings.ToLower(s)
+	switch {
+	case strings.HasPrefix(low, `\\?\unc\`):
+		s = `\\` + s[len(`\\?\unc\`):]
+	case strings.HasPrefix(low, `\??\unc\`):
+		s = `\\` + s[len(`\??\unc\`):]
+	case strings.HasPrefix(s, `\\?\`):
+		s = s[len(`\\?\`):]
+	case strings.HasPrefix(s, `\??\`):
+		s = s[len(`\??\`):]
+	}
+	return filepath.Clean(s)
+}
+
+// samePath reports whether two Windows paths are spelled alike as far as it matters: the case, the separators, leading
+// \\?\ or \??\ NT prefixes (including UNC prefixes), and dots in the path do not.
 func samePath(a, b string) bool {
-	clean := func(s string) string { return strings.ToLower(filepath.Clean(strings.TrimPrefix(s, `\\?\`))) }
-	return clean(a) == clean(b)
+	return strings.EqualFold(cleanNTPath(a), cleanNTPath(b))
 }
 
 const (
@@ -33,9 +49,28 @@ const (
 	memReserve    = 0x2000
 	memRelease    = 0x8000
 	pageReadWrite = 0x04
+	secImage      = 0x01000000
 	waitObject0   = 0
 	waitTimeout   = 0x102
 	stillActive   = 259
+
+	errFileNotFound          syscall.Errno = 2
+	errPathNotFound          syscall.Errno = 3
+	errAccessDenied          syscall.Errno = 5
+	errSharingViolation      syscall.Errno = 32
+	errBadExeFormat          syscall.Errno = 193
+	errVirusInfected         syscall.Errno = 225
+	errVirusDeleted          syscall.Errno = 226
+	errInvalidImageHash      syscall.Errno = 577
+	errFileInvalid           syscall.Errno = 1006
+	errAccessDisabledByPol   syscall.Errno = 1260
+	errSystemIntegrityPolicy syscall.Errno = 4551
+	errSACMalicious          syscall.Errno = 4556
+	errSACPUA                syscall.Errno = 4557
+	errSACDangerousExt       syscall.Errno = 4558
+	errSACReputationUnavail  syscall.Errno = 4559
+
+	loadFailWaitGrace = 50 * time.Millisecond
 
 	// JobObjectExtendedLimitInformation: end every process of the job when its last handle closes, and cap active
 	// processes to 1 so the game cannot spawn child processes even by bypassing user-mode hooks via direct syscalls.
@@ -420,22 +455,127 @@ func (p *windowsProcess) LoadLibrary(path string, timeout time.Duration) (uint64
 	}
 	code, err := p.spawn(uint64(procLoadLibraryW.Addr()), remote, timeout)
 	if err != nil {
-		return 0, err // the loader may still be reading the path: it is not freed
+		if exitCode, exited, waitErr := p.Wait(loadFailWaitGrace); waitErr == nil && exited {
+			return 0, fmt.Errorf("%w: %v; game process exited during DLL load (exit code 0x%X)", ErrLoadLibrary, err, exitCode)
+		}
+		return 0, fmt.Errorf("%w: %w", ErrLoadLibrary, err) // the loader may still be reading the path: it is not freed
 	}
 	p.free(remote)
-	if code == 0 {
-		return 0, fmt.Errorf("LoadLibrary failed in the game for %s", path)
-	}
-	modules, err := p.modules()
-	if err != nil {
-		return 0, err
-	}
+	modules, modErr := p.modules()
+	return resolveLoadLibrary(path, code, modules, modErr, func() (uint32, bool, error) { return p.Wait(loadFailWaitGrace) }, probeDLLImage)
+}
+
+func matchLoadedModule(modules []module, path string, code uint32) (uint64, bool) {
 	for _, m := range modules {
-		if samePath(m.path, path) {
-			return m.base, nil
+		if m.base != 0 && samePath(m.path, path) {
+			return m.base, true
 		}
 	}
-	return 0, fmt.Errorf("%s is not among the game's modules after it was loaded", path)
+	// Fall back to file identity when 8.3 short paths, junctions, symlinks, or Wine drive aliases differ in spelling.
+	wantBase := filepath.Base(cleanNTPath(path))
+	if wantInfo, err := os.Stat(cleanNTPath(path)); err == nil {
+		for _, m := range modules {
+			if m.base == 0 || !strings.EqualFold(filepath.Base(cleanNTPath(m.path)), wantBase) {
+				continue
+			}
+			if gotInfo, err := os.Stat(cleanNTPath(m.path)); err == nil && os.SameFile(wantInfo, gotInfo) {
+				return m.base, true
+			}
+		}
+	}
+	// Final fallback for 64 KB-aligned non-zero HMODULEs whose spelling differs across Wine mount aliases.
+	if code != 0 && code&0xFFFF == 0 {
+		for _, m := range modules {
+			if m.base != 0 && uint32(m.base) == code && strings.EqualFold(filepath.Base(cleanNTPath(m.path)), wantBase) {
+				return m.base, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// resolveLoadLibrary checks PEB modules before failing on exit code 0, because GetExitCodeThread keeps only the low
+// 32 bits of a 64-bit HMODULE. On failure, it checks whether the game exited and probes the DLL image for a cause.
+func resolveLoadLibrary(path string, code uint32, modules []module, modErr error, wait func() (uint32, bool, error), probe func(string) error) (uint64, error) {
+	if modErr == nil {
+		if base, ok := matchLoadedModule(modules, path, code); ok {
+			return base, nil
+		}
+	}
+	if wait != nil {
+		if exitCode, exited, waitErr := wait(); waitErr == nil && exited {
+			return 0, fmt.Errorf("%w: game process exited during DLL load for %s (exit code 0x%X); security software or an anti-cheat may have terminated it", ErrLoadLibrary, path, exitCode)
+		}
+	}
+	var detail []string
+	if code != 0 {
+		detail = append(detail, fmt.Sprintf("thread exit code 0x%X", code))
+	}
+	if modErr != nil {
+		detail = append(detail, fmt.Sprintf("module list unreadable: %v", modErr))
+	}
+	if probe != nil {
+		detail = append(detail, describeLoadLibraryProbe(probe(path)))
+	}
+	if len(detail) == 0 {
+		return 0, fmt.Errorf("%w: %s was not loaded into the game", ErrLoadLibrary, path)
+	}
+	return 0, fmt.Errorf("%w: %s (%s)", ErrLoadLibrary, path, strings.Join(detail, "; "))
+}
+
+// probeDLLImage opens path for execute and creates a SEC_IMAGE mapping without running DllMain.
+// This surfaces antivirus, Smart App Control, and invalid-image errors directly from Windows.
+func probeDLLImage(path string) error {
+	wide, err := syscall.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	h, err := syscall.CreateFile(
+		wide,
+		syscall.GENERIC_READ|syscall.GENERIC_EXECUTE,
+		syscall.FILE_SHARE_READ|syscall.FILE_SHARE_DELETE,
+		nil,
+		syscall.OPEN_EXISTING,
+		syscall.FILE_ATTRIBUTE_NORMAL,
+		0,
+	)
+	if err != nil {
+		return err
+	}
+	defer syscall.CloseHandle(h)
+	mapping, err := syscall.CreateFileMapping(h, nil, syscall.PAGE_READONLY|secImage, 0, 0, nil)
+	if err != nil {
+		return err
+	}
+	_ = syscall.CloseHandle(mapping)
+	return nil
+}
+
+func describeLoadLibraryProbe(err error) string {
+	if err == nil {
+		return "the DLL file is intact, so antivirus, Windows Smart App Control, Exploit Protection, a kernel anti-cheat, or a missing runtime dependency likely prevented loading it into the game"
+	}
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		switch errno {
+		case errFileNotFound, errPathNotFound:
+			return fmt.Sprintf("the DLL file is missing or was quarantined by antivirus (Windows error %d)", errno)
+		case errAccessDenied:
+			return fmt.Sprintf("access denied when mapping the DLL (Windows error %d); antivirus, Windows Security, or folder permissions may be blocking it", errno)
+		case errSharingViolation:
+			return fmt.Sprintf("the DLL file is locked by another process (Windows error %d)", errno)
+		case errBadExeFormat, errFileInvalid:
+			return fmt.Sprintf("invalid or truncated DLL image (Windows error %d)", errno)
+		case errVirusInfected, errVirusDeleted:
+			return fmt.Sprintf("blocked or quarantined by antivirus (Windows error %d)", errno)
+		case errInvalidImageHash, errAccessDisabledByPol, errSystemIntegrityPolicy,
+			errSACMalicious, errSACPUA, errSACDangerousExt, errSACReputationUnavail:
+			return fmt.Sprintf("blocked by Windows Smart App Control, AppLocker, or Code Integrity policy (Windows error %d)", errno)
+		default:
+			return fmt.Sprintf("DLL image check failed (Windows error %d: %v)", errno, errno)
+		}
+	}
+	return fmt.Sprintf("DLL image check failed: %v", err)
 }
 
 func (p *windowsProcess) Resume() error {

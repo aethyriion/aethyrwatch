@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"openwatch/internal/game/archives"
+	"openwatch/internal/game/collision"
 	"openwatch/internal/game/commands"
 	"openwatch/internal/game/guidname"
 	"openwatch/internal/game/script/data"
@@ -139,11 +140,17 @@ type roam struct {
 	ok       bool
 }
 
+// ridesShip reports whether the bot is aboard the escape dropship after lift-off: it stands still in the cabin and presses no
+// abilities that could carry it out of the flying ship.
+func (m *Match) ridesShip(p *Player) bool {
+	return p.bot != nil && p.bot.pocket && p.hasBody && p.mover != nil && m.flown(p.mover.Parent()) && !m.shipDown()
+}
+
 // roamOf is where an ally that roams goes now (heroBot.roams; the server's own design): to a downed player, to the escape ship, which leaves
 // with every player aboard, and a support to the team mate worst off, before anything else. Then to the mode's objective; a mission's foes
-// come before that. With none it is by its owner.
+// come before that. With none it is by its owner, else the nearest living human teammate.
 func (m *Match) roamOf(p *Player) roam {
-	if p.bot.pocket && m.flown(p.mover.Parent()) && !m.shipDown() { // the ship flies with it aboard: it stands where it is
+	if m.ridesShip(p) { // the ship flies with it aboard: it stands where it is
 		return roam{at: p.mover.Position, arrive: postArrive, first: true, ok: true}
 	}
 	if !p.bot.roams {
@@ -193,26 +200,104 @@ func (m *Match) roamOf(p *Player) roam {
 	if o := p.bot.owner; o != nil && !o.gone && o.hasBody && o.mover != nil {
 		return roam{at: o.mover.Position, arrive: followArrive, ok: true}
 	}
+	if ally := m.nearestHumanAlly(p); ally != nil {
+		return roam{at: ally.mover.Position, arrive: followArrive, ok: true}
+	}
 	return roam{}
+}
+
+// nearestHumanAlly is the nearest living human teammate of p with a body; nil with none.
+func (m *Match) nearestHumanAlly(p *Player) *Player {
+	at := p.spawn.position
+	if p.mover != nil {
+		at = p.mover.Position
+	}
+	var best *Player
+	dist := math.Inf(1)
+	for _, e := range m.players {
+		if e == p || e.gone || e.bot != nil || !e.hasBody || e.mover == nil || p.hostileTo(e) || m.combat.IsDead(e) {
+			continue
+		}
+		if d := flat(at, e.mover.Position); d < dist {
+			best, dist = e, d
+		}
+	}
+	return best
+}
+
+// pveAllyRespawnSpot finds a safe ground spot at the nearest living human teammate of p so a PvE filler does not respawn
+// 170-260 m behind the squad in the mission's start room. Returns false if no living human stands on safe walkable ground.
+func (m *Match) pveAllyRespawnSpot(p *Player) ([3]float64, bool) {
+	from := p.spawn.position
+	if p.mover != nil {
+		from = p.mover.Position
+	}
+	w := m.collisionWorld()
+	var best [3]float64
+	dist, found := math.Inf(1), false
+	for _, e := range m.players {
+		if e == p || e.gone || e.bot != nil || !e.hasBody || e.mover == nil || p.hostileTo(e) || m.combat.IsDead(e) || m.flown(e.mover.Parent()) {
+			continue
+		}
+		spot := e.mover.Position
+		if w != nil {
+			g, ok := w.Ground(spot[0], spot[2], spot[1]+botStepUp, spot[1]-botDrop, collision.Mover)
+			if !ok || g.Normal[1] < 0.6 {
+				continue
+			}
+			spot[1] = g.Y
+		}
+		if m.inHostileRoom(p.team, spot) || !m.missionGround(spot) {
+			continue
+		}
+		if d := flat(from, spot); d < dist {
+			best, dist, found = spot, d, true
+		}
+	}
+	return best, found
 }
 
 const cabinNear = 6.0 // metres from the cabin's middle to the terrace's edge
 
-// boarding is the way into the escape ship: to the terrace's edge, and from there straight in once the ship is down. Its floor is no walkable
-// ground of the map: a way searched to it ends on the quay below.
+// extractionStand sits 1 m inland (west) of archives.Extraction on the terrace floor, keeping waiting or respawning bots safely
+// back from the drop-off at x=207.4 while remaining within cabinNear of archives.Cabin once the ship lands.
+var extractionStand = [3]float64{archives.Extraction[0] - 1, archives.Extraction[1], archives.Extraction[2]}
+
+// boarding is the way into the escape ship: to the terrace, and from there straight in once the ship is down. Its floor is no
+// walkable ground of the map: a way searched to it ends on the quay below.
 func (m *Match) boarding(p *Player) roam {
 	at := p.mover.Position
-	if m.shipDown() && flat(at, archives.Cabin) <= cabinNear && sameFloor(at, archives.Extraction) {
-		return roam{at: archives.Cabin, arrive: postArrive, first: true, straight: true, ok: true}
+	if m.shipDown() {
+		if flat(at, archives.Cabin) <= cabinNear && sameFloor(at, archives.Extraction) {
+			return roam{at: archives.Cabin, arrive: postArrive, first: true, straight: true, ok: true}
+		}
+		return roam{at: archives.Extraction, arrive: postArrive / 2, first: true, ok: true}
 	}
-	return roam{at: archives.Extraction, arrive: postArrive / 2, first: true, ok: true}
+	return roam{at: extractionStand, arrive: postArrive / 2, first: true, ok: true}
 }
 
-// shipRespawnPoint has a team's bot that died while the escape ship waits come back beside it: its own place lies behind the doors that shut as
-// the hold began, and the ship waits for every living player of the team with no time limit (0x105C n13 gives 0x1457 the time 0).
+// shipRespawnPoint picks where a dead team-0 PvE bot comes back so it is not left behind shut doors or 200 m back in the start
+// room: on Retribution, on the extraction terrace during PhaseDropship and at the extraction plaza during PhaseHold (its own place
+// lies behind the doors that shut as the hold began, and the ship waits for every living player of the team with no time limit,
+// 0x105C n13 gives 0x1457 the time 0); in other PvE phases, a team filler comes back beside the nearest living human teammate on
+// safe ground, keeping fillerRespawnPoint's candidate if none is safe.
 func (m *Match) shipRespawnPoint(p *Player) {
-	if p.bot != nil && p.team == 0 && m.waves != nil && m.objectivePhase(m.waves) == archives.PhaseDropship {
-		p.spawn.position = archives.Extraction
+	if p.bot == nil || p.team != 0 || m.waves == nil {
+		return
+	}
+	switch m.objectivePhase(m.waves) {
+	case archives.PhaseDropship:
+		p.spawn.position = extractionStand
+		return
+	case archives.PhaseHold:
+		p.spawn.position = archives.Rendezvous
+		return
+	}
+	if !p.bot.fill {
+		return
+	}
+	if spot, ok := m.pveAllyRespawnSpot(p); ok {
+		p.spawn.position = spot
 	}
 }
 

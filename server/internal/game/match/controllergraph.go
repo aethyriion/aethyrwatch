@@ -547,6 +547,9 @@ func (f controllerFacts) canUse(controller uint32, hero uint64, roles bool) bool
 	if p == nil || !ok {
 		return false
 	}
+	if p.commanded(hero) {
+		return true
+	}
 	if roles && p.role != 0 && heroes.RoleNumber(h.Role) != p.role {
 		return false
 	}

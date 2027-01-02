@@ -47,14 +47,26 @@ func Least(cfg expr.Config, instance *Instance) expr.Value {
 	if cfg[stuname.M_defaultValue_A53100D5] != nil {
 		fallback = expr.Float(instance.Evaluate(cfg[stuname.M_defaultValue_A53100D5], nil))
 	}
+	const (
+		maxLeastDepth = 16
+		maxLeastNodes = 4096
+	)
 	smallest, found := math.MaxFloat32, false
-	var visit func(v expr.Value)
-	visit = func(v expr.Value) {
+	budget := maxLeastNodes
+	var visit func(v expr.Value, depth int)
+	visit = func(v expr.Value, depth int) {
+		if depth > maxLeastDepth || budget <= 0 {
+			return
+		}
+		budget--
 		switch x := v.(type) {
 		case nil:
 		case expr.Array:
 			for _, item := range x {
-				visit(item)
+				if budget <= 0 {
+					return
+				}
+				visit(item, depth+1)
 			}
 		default:
 			// `
@@ -64,7 +76,7 @@ func Least(cfg expr.Config, instance *Instance) expr.Value {
 			}
 		}
 	}
-	visit(instance.EvaluateRef(cfg[stuname.M_array], nil))
+	visit(instance.EvaluateRef(cfg[stuname.M_array], nil), 0)
 	if !found {
 		return expr.F32(fallback)
 	}

@@ -100,7 +100,7 @@ type Component struct {
 	warn      *expr.Warner
 	role      Role
 	instances orderedMap[int, *Instance]
-	ofClass   []classStates // StatesOf's answers since the last instance or state was made or went
+	ofClass   map[string][]*State // StatesOf's answers since the last instance or state was made or went
 
 	instanceSetID uint64
 	eventTime     int
@@ -596,7 +596,7 @@ func (c *Component) CreateMade(g *graph.Graph, id int, parent *Instance, parentS
 	inst.Made = made
 	c.instances.set(id, inst)
 	c.instanceSetID = 0
-	c.ofClass = c.ofClass[:0]
+	clear(c.ofClass)
 	c.Structure++
 	c.nextID = max(c.nextID, id+1)
 	inst.Owner = c.Entity
@@ -759,23 +759,32 @@ func (c *Component) ownerValue() expr.Value {
 // EntityChanges is Instance.Changes for the entity's own variables.
 func (c *Component) EntityChanges() uint64 { return c.entityChanges }
 
-// classStates is the states of one class.
-type classStates struct {
-	class  string
-	states []*State
-}
-
 // StatesOf is the component's states of a class, in the order of walking Instances and each one's States, whether on or not. A tick asks
 // many times for the few classes that matter to it, of components with hundreds of states, which change far more rarely. The slice is
 // never written to: one in hand stays what it was when a state is made.
-func (c *Component) StatesOf(class string) []*State { return c.StatesOfAny(class, class) }
+func (c *Component) StatesOf(class string) []*State {
+	if states, ok := c.ofClass[class]; ok {
+		return states
+	}
+	var found []*State
+	for _, inst := range c.instances.list() {
+		for _, s := range inst.States() {
+			if s.Node != nil && s.Node.Class == class {
+				found = append(found, s)
+			}
+		}
+	}
+	if c.ofClass == nil {
+		c.ofClass = map[string][]*State{}
+	}
+	c.ofClass[class] = found
+	return found
+}
 
 // StatesOfAny is StatesOf for the states of any of the classes, in the same walking order; key names the set of them.
 func (c *Component) StatesOfAny(key string, classes ...string) []*State {
-	for i := range c.ofClass {
-		if c.ofClass[i].class == key {
-			return c.ofClass[i].states
-		}
+	if states, ok := c.ofClass[key]; ok {
+		return states
 	}
 	return c.gather(key, func(s *State) bool { return s.Node != nil && slices.Contains(classes, s.Node.Class) })
 }
@@ -783,10 +792,8 @@ func (c *Component) StatesOfAny(key string, classes ...string) []*State {
 // StatesWhere is StatesOfAny for the states that is answers true for, by what never changes of a state (its node, its handler's
 // type); key names the question.
 func (c *Component) StatesWhere(key string, is func(*State) bool) []*State {
-	for i := range c.ofClass {
-		if c.ofClass[i].class == key {
-			return c.ofClass[i].states
-		}
+	if states, ok := c.ofClass[key]; ok {
+		return states
 	}
 	return c.gather(key, is)
 }
@@ -800,7 +807,10 @@ func (c *Component) gather(key string, is func(*State) bool) []*State {
 			}
 		}
 	}
-	c.ofClass = append(c.ofClass, classStates{key, found})
+	if c.ofClass == nil {
+		c.ofClass = map[string][]*State{}
+	}
+	c.ofClass[key] = found
 	return found
 }
 
@@ -823,7 +833,7 @@ func (c *Component) Destroy(inst *Instance) {
 	inst.setQueue(nil)
 	c.instances.delete(inst.ID)
 	c.instanceSetID = 0
-	c.ofClass = c.ofClass[:0]
+	clear(c.ofClass)
 	c.Structure++
 	if inst.Sent {
 		c.Destroyed = append(c.Destroyed, inst)

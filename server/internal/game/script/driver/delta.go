@@ -355,7 +355,7 @@ func (d *deltaBuild) varChanges(touched Carried) {
 		}
 		return !sameVar(now, was)
 	}
-	for _, key := range sortedChanged(d.snap.Vars.Flat(), d.base.Vars.Flat(), touchedOf(touched, KindVar, &d.b.deltaRoom.vars), &d.b.deltaRoom.vars, changed) {
+	for _, key := range sortedChangedVars(d.snap, d.base, touchedOf(touched, KindVar, &d.b.deltaRoom.vars), &d.b.deltaRoom.vars, changed) {
 		owner, id := key[0], key[1]
 		now, _ := d.snap.Vars.Get(key)
 		d.keys[Key{Kind: KindVar, A: owner, B: id}] = true

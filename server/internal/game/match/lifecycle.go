@@ -620,6 +620,7 @@ func (m *Match) Update(now float64, tick, every int) {
 	m.revived = m.revived[:0] // the old bodies of last tick's resurrections are gone for good (revivedComponent)
 	m.stepWaves()
 	m.stepDefenderPicks()
+	m.stepJoined()
 	m.stepTurns()
 	m.stepObjects(tick)
 	m.stepMade(tick)

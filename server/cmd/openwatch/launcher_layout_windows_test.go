@@ -26,7 +26,9 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/text"
 	"gioui.org/unit"
+	"openwatch/internal/selfupdate"
 	"openwatch/internal/signon"
 	"openwatch/internal/sshtunnel"
 	"openwatch/internal/testutil"
@@ -39,6 +41,27 @@ func TestLauncherDefaultsHaveNoHardcodedPresets(t *testing.T) {
 	u := newLauncherUI(t.TempDir(), "unused.exe")
 	if len(u.servers) != 0 {
 		t.Fatalf("fresh launcher servers = %d, want 0", len(u.servers))
+	}
+}
+
+func TestLauncherThemeShapesEmbeddedFontGlyphsWithoutSystemFonts(t *testing.T) {
+	u := newLauncherUI(t.TempDir(), "unused.exe")
+	u.theme.Shaper.LayoutString(text.Parameters{
+		PxPerEm:  14 << 6,
+		MaxWidth: 1000,
+	}, "OpenWatch · Play — Settings → … •")
+	visibleGlyphs := 0
+	for {
+		g, ok := u.theme.Shaper.NextGlyph()
+		if !ok {
+			break
+		}
+		if g.ID != 0 {
+			visibleGlyphs++
+		}
+	}
+	if visibleGlyphs < 20 {
+		t.Fatalf("expected embedded gofont glyphs to shape visibly, got only %d non-zero glyphs", visibleGlyphs)
 	}
 }
 
@@ -203,6 +226,73 @@ func TestLauncherPlayWithoutGameOpensSettings(t *testing.T) {
 	u.playGame()
 	if u.page != "Settings" || u.pendingFocus != &u.game || u.busy || u.session == nil {
 		t.Fatal("Play without a game did not open the installation settings")
+	}
+}
+
+func TestLauncherSaveSettingsClearsErrorAfterFixingInvalidLaunchArgs(t *testing.T) {
+	base := t.TempDir()
+	u := newLauncherUI(base, "unused.exe")
+	u.page = "Settings"
+	u.launchArgs.SetText("—tank_Region==US")
+	u.saveSettings()
+	if !u.statusIsError || u.pendingFocus != &u.launchArgs {
+		t.Fatalf("invalid save: status=%q isError=%v focusMatches=%v", u.status, u.statusIsError, u.pendingFocus == &u.launchArgs)
+	}
+	if got := newLauncherUI(base, "unused.exe").launchArgs.Text(); got != "" {
+		t.Fatalf("invalid launch arguments were written to settings: %q", got)
+	}
+
+	u.launchArgs.SetText("")
+	u.saveSettings()
+	if u.statusIsError || u.status != "Settings saved." {
+		t.Fatalf("after clearing invalid args: status=%q isError=%v", u.status, u.statusIsError)
+	}
+}
+
+func TestLauncherPlayWithSavedBrokenLaunchArgsOpensSettingsAndFocusesArgs(t *testing.T) {
+	base := t.TempDir()
+	if err := newLauncherUI(base, "unused.exe").save(launcherSettings{
+		Game:       `C:\Games\Overwatch\_retail_\Overwatch.exe`,
+		LaunchArgs: "—tank_Region==US",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	u := newLauncherUI(base, "unused.exe")
+	u.server = "127.0.0.1:13726"
+	u.session = &signon.Session{}
+	u.identity = launcherSettings{Server: u.server, Account: "Fixture"}
+	u.signedInAt = time.Now()
+	u.playGame()
+	if u.page != "Settings" || u.pendingFocus != &u.launchArgs || !u.statusIsError || u.busy || u.session == nil {
+		t.Fatalf("Play with broken saved args: page=%q focusArgs=%v isError=%v busy=%v session=%v status=%q",
+			u.page, u.pendingFocus == &u.launchArgs, u.statusIsError, u.busy, u.session != nil, u.status)
+	}
+}
+
+func TestLauncherSidebarPlacesSettingsAtBottomAndOmitsWiki(t *testing.T) {
+	u := newLauncherUI(t.TempDir(), "unused.exe")
+	u.session = &signon.Session{}
+	u.settingsTab.Click()
+	var ops op.Ops
+	var router input.Router
+	gtx := layout.Context{
+		Ops:         &ops,
+		Source:      router.Source(),
+		Constraints: layout.Exact(image.Pt(920, 690)),
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+	}
+	u.draw(gtx)
+	if u.page != "Settings" {
+		t.Fatalf("clicking bottom-left settingsTab opened %q, want %q", u.page, "Settings")
+	}
+	// Compact header (< 720dp) also switches to Settings cleanly without Wiki.
+	u.openPage("Connection")
+	u.settingsTab.Click()
+	ops.Reset()
+	gtx.Constraints = layout.Exact(image.Pt(640, 580))
+	u.draw(gtx)
+	if u.page != "Settings" {
+		t.Fatalf("clicking compact header settingsTab opened %q, want %q", u.page, "Settings")
 	}
 }
 
@@ -382,6 +472,8 @@ func TestLauncherLayoutPreview(t *testing.T) {
 		{"settings", 920, 640, true}, {"compact-play", 640, 580, true}, {"wide-min-play", 840, 580, true}, {"wide-min-tall-hero", 840, 580, true},
 		{"compact-settings", 640, 580, true}, {"empty-game", 920, 640, true}, {"outdated-server", 920, 640, false},
 		{"no-integrity-warning", 920, 640, true}, {"compact-no-integrity-warning", 640, 580, true},
+		{"fair-play-consent", 920, 640, true}, {"compact-fair-play-consent", 640, 580, true},
+		{"fair-play-consent-elevated", 920, 640, true},
 	} {
 		t.Run(view.name, func(t *testing.T) {
 			window, err := headless.NewWindow(view.width, view.height)
@@ -436,6 +528,20 @@ func TestLauncherLayoutPreview(t *testing.T) {
 			}
 			if view.name == "no-integrity-warning" || view.name == "compact-no-integrity-warning" {
 				u.noIntegrityOpen = true
+			}
+			if view.name == "fair-play-consent" || view.name == "compact-fair-play-consent" || view.name == "fair-play-consent-elevated" {
+				scope := signon.IntegrityScope{CleanInstall: true, Modules: true, FileCompare: true, MemoryChecks: true, Attestation: true}
+				if view.name == "fair-play-consent-elevated" {
+					scope.Handles = true
+					scope.WindowHashes = true
+				}
+				disc := &signon.IntegrityDisclosure{
+					Version: 1, Mode: "enforce", PollSeconds: 60, RetentionDays: 30,
+					Scope: scope,
+				}
+				disc.Digest = disc.ComputeDigest()
+				u.session.Welcome.Integrity = disc
+				u.openIntegrityConsent(true)
 			}
 			if view.name == "wide-min-tall-hero" {
 				disc := &signon.IntegrityDisclosure{
@@ -1334,17 +1440,17 @@ func TestLauncherNoIntegrityWarningPopUpCancelEscapeAndUnclipped(t *testing.T) {
 		router.Frame(&ops)
 	}
 	frame(gtx920)
-	if !launcherSemanticContains(&router, "Server integrity checks are off on this server") {
-		t.Fatal("Hero missing integrity-off badge")
+	if !launcherSemanticContains(&router, "Anti-cheat checks: off on this server") {
+		t.Fatal("Hero missing anti-cheat-off badge")
 	}
 
-	// Play opens the risk warning pop-up with safe default focus on Cancel and does not start busy launch.
+	// Play opens the compact modal with safe default focus on Cancel and does not start busy launch.
 	u.playGame()
 	if !u.noIntegrityOpen || u.busy || u.pendingFocus != &u.noIntegrityCancel {
 		t.Fatalf("playGame without integrity did not open risk warning cleanly: open=%v busy=%v focus=%v", u.noIntegrityOpen, u.busy, u.pendingFocus)
 	}
 
-	// Both Cancel and Launch anyway fit unclipped at 640x580 even at 150% text scale.
+	// Both Cancel and Play anyway fit unclipped at 640x580 even at 150% text scale.
 	for _, tc := range []struct {
 		name  string
 		spMul float32
@@ -1355,10 +1461,10 @@ func TestLauncherNoIntegrityWarningPopUpCancelEscapeAndUnclipped(t *testing.T) {
 		bounds := image.Rect(0, 0, 640, 580)
 		gtx := layout.Context{Ops: &ops, Source: router.Source(), Constraints: layout.Exact(bounds.Max), Metric: unit.Metric{PxPerDp: 1, PxPerSp: tc.spMul}}
 		frame(gtx)
-		if !launcherSemanticContains(&router, "No Server Integrity Checks") {
+		if !launcherSemanticContains(&router, "Anti-Cheat Checks Off") {
 			t.Fatalf("%s: modal title missing", tc.name)
 		}
-		for _, label := range []string{"Cancel", "Launch anyway"} {
+		for _, label := range []string{"Cancel", "Play anyway"} {
 			r := launcherSemanticBounds(&router, label, true)
 			if r.Empty() || !r.In(bounds) {
 				t.Fatalf("%s: button %q clipped or missing at 640x580: %v", tc.name, label, r)
@@ -1396,12 +1502,16 @@ func TestLauncherNoIntegrityWarningPopUpCancelEscapeAndUnclipped(t *testing.T) {
 		t.Fatal("clicking outside risk warning modal did not close it")
 	}
 
-	// Clicking Launch anyway closes the warning and starts the launch task.
+	// Checking "Don't ask again" + Play anyway saves the acknowledgement and keeps session alive on pre-flight failure.
 	u.playGame()
 	frame(gtx920)
+	u.noIntegrityRemember.Value = true
 	u.acceptNoIntegrityWarning()
 	if u.noIntegrityOpen || !u.busy {
 		t.Fatalf("acceptNoIntegrityWarning did not proceed to launch: open=%v busy=%v", u.noIntegrityOpen, u.busy)
+	}
+	if !u.noIntegrityAcknowledged(srv) {
+		t.Fatal("expected per-server no-integrity acknowledgement to be saved")
 	}
 	testutil.WaitFor(t, "launch task exits on missing exe", func() bool {
 		u.mu.Lock()
@@ -1413,4 +1523,299 @@ func TestLauncherNoIntegrityWarningPopUpCancelEscapeAndUnclipped(t *testing.T) {
 		}
 		return !u.busy
 	})
+	if u.session == nil {
+		t.Fatal("pre-flight launch failure wiped active sign-in session")
+	}
+	if !u.statusIsError {
+		t.Fatal("expected pre-flight failure to mark statusIsError")
+	}
+	// Reloading settings persists the per-server acknowledgement and skips the pop-up on subsequent Play clicks.
+	u2 := newLauncherUI(u.base, "unused.exe")
+	if !u2.noIntegrityAcknowledged(srv) {
+		t.Fatal("per-server no-integrity acknowledgement did not persist across restart")
+	}
+	u.playGame()
+	if u.noIntegrityOpen {
+		t.Fatal("acknowledged server unexpectedly showed no-integrity warning again")
+	}
+	testutil.WaitFor(t, "second launch attempt finishes", func() bool {
+		u.mu.Lock()
+		posted := u.posted
+		u.posted = nil
+		u.mu.Unlock()
+		for _, fn := range posted {
+			fn()
+		}
+		return !u.busy
+	})
+}
+
+func TestNoUpdaterNoticeShowsOnceOnSelfBuiltLauncher(t *testing.T) {
+	oldURL, oldKey := selfupdate.URL, selfupdate.Key
+	t.Cleanup(func() { selfupdate.URL, selfupdate.Key = oldURL, oldKey })
+
+	// Configured release builds must never show the self-built notice.
+	selfupdate.URL, selfupdate.Key = "https://example.org/openwatch", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	uConfigured := newLauncherUI(t.TempDir(), "unused.exe")
+	uConfigured.maybeOpenNoUpdaterNotice()
+	if uConfigured.noUpdaterOpen {
+		t.Fatal("configured launcher unexpectedly opened no-updater notice")
+	}
+
+	// Self-built launchers without OW_UPDATE_URL/OW_UPDATE_KEY show it once on first launch.
+	selfupdate.URL, selfupdate.Key = "", ""
+	base := t.TempDir()
+	u := newLauncherUI(base, "unused.exe")
+	u.maybeOpenNoUpdaterNotice()
+	if !u.noUpdaterOpen || u.pendingFocus != &u.noUpdaterAck {
+		t.Fatalf("self-built launcher did not open no-updater notice: open=%v focus=%v", u.noUpdaterOpen, u.pendingFocus)
+	}
+
+	// Render cleanly at both default and compact sizes, then dismiss with Escape.
+	for _, size := range []image.Point{{X: 960, Y: 660}, {X: 640, Y: 580}} {
+		var router input.Router
+		gtx := layout.Context{
+			Ops:         new(op.Ops),
+			Source:      router.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(size),
+		}
+		u.draw(gtx)
+		router.Frame(gtx.Ops)
+	}
+
+	var router input.Router
+	drawFrame := func() {
+		gtx := layout.Context{
+			Ops:         new(op.Ops),
+			Source:      router.Source(),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(image.Pt(960, 660)),
+		}
+		u.draw(gtx)
+		router.Frame(gtx.Ops)
+	}
+	drawFrame()
+	router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	drawFrame()
+	if u.noUpdaterOpen || !u.acknowledgedNoUpdater {
+		t.Fatalf("Escape did not dismiss and persist no-updater notice: open=%v ack=%v", u.noUpdaterOpen, u.acknowledgedNoUpdater)
+	}
+
+	// Subsequent launch from the same config folder does not show the notice again.
+	u2 := newLauncherUI(base, "unused.exe")
+	u2.maybeOpenNoUpdaterNotice()
+	if u2.noUpdaterOpen || !u2.acknowledgedNoUpdater {
+		t.Fatalf("reloaded launcher showed no-updater notice again: open=%v ack=%v", u2.noUpdaterOpen, u2.acknowledgedNoUpdater)
+	}
+}
+
+func TestWinePathNormalizationAndInitialBrowseDir(t *testing.T) {
+	existing := map[string]bool{
+		`Z:\home\deck\Games\Overwatch\_retail_\Overwatch.exe`: true,
+		`Z:\home\deck\Games\Overwatch\_retail_`:               true,
+		`Z:\home\deck`:                                        true,
+		`Z:\home`:                                             true,
+	}
+	fakeStat := func(p string) (os.FileInfo, error) {
+		if existing[p] {
+			return fakeDirInfo{dir: !strings.HasSuffix(p, ".exe")}, nil
+		}
+		return nil, os.ErrNotExist
+	}
+
+	// Strips quotes on Windows and Wine alike.
+	if got := normalizeLauncherGamePath(`  "C:\Games\Overwatch.exe"  `, false, fakeStat); got != `C:\Games\Overwatch.exe` {
+		t.Fatalf("native Windows quote trim = %q", got)
+	}
+	// Under Wine, pasted Linux path translates to Z:\... when found.
+	if got := normalizeLauncherGamePath(`'/home/deck/Games/Overwatch/_retail_/Overwatch.exe'`, true, fakeStat); got != `Z:\home\deck\Games\Overwatch\_retail_\Overwatch.exe` {
+		t.Fatalf("Wine POSIX path translation = %q", got)
+	}
+	// On native Windows, POSIX paths are never rewritten to Z:\.
+	if got := normalizeLauncherGamePath(`/home/deck/Games/Overwatch/_retail_/Overwatch.exe`, false, fakeStat); got != `/home/deck/Games/Overwatch/_retail_/Overwatch.exe` {
+		t.Fatalf("native Windows unexpectedly rewrote POSIX path: %q", got)
+	}
+
+	// Initial browse directory uses existing game directory first, or falls back to Z:\home under Wine.
+	if got := initialBrowseDir(`/home/deck/Games/Overwatch/_retail_/Overwatch.exe`, true, fakeStat); got != `Z:\home\deck\Games\Overwatch\_retail_` {
+		t.Fatalf("initialBrowseDir(existing file) = %q", got)
+	}
+	t.Setenv("HOME", "/home/deck")
+	if got := initialBrowseDir("", true, fakeStat); got != `Z:\home\deck` {
+		t.Fatalf("initialBrowseDir(empty under Wine) = %q, want Z:\\home\\deck", got)
+	}
+	if got := initialBrowseDir("", false, fakeStat); got != "" {
+		t.Fatalf("initialBrowseDir(empty on Windows) = %q, want empty", got)
+	}
+}
+
+type fakeDirInfo struct{ dir bool }
+
+func (f fakeDirInfo) Name() string       { return "fake" }
+func (f fakeDirInfo) Size() int64        { return 0 }
+func (f fakeDirInfo) Mode() os.FileMode  { return 0 }
+func (f fakeDirInfo) ModTime() time.Time { return time.Time{} }
+func (f fakeDirInfo) IsDir() bool        { return f.dir }
+func (f fakeDirInfo) Sys() any           { return nil }
+
+func TestLauncherTakesOnlyOverwatchExe(t *testing.T) {
+	dir := t.TempDir()
+	for path, ok := range map[string]bool{
+		"":                                    true, // no game chosen yet
+		dir:                                   true, // a folder: the program found in it is checked
+		`C:\Games\_retail_\Overwatch.exe`:     true,
+		`C:\Games\_retail_\OVERWATCH.EXE`:     true,
+		`C:\Games\Overwatch Launcher.exe`:     false,
+		`C:\Games\Client.exe`:                 false,
+		`C:\Games\Overwatch.exe.lnk`:          false,
+		`C:\Games\_retail_\OverwatchTest.exe`: false,
+	} {
+		if err := checkLauncherGameName(path); (err == nil) != ok {
+			t.Errorf("%q: got %v, want accepted %v", path, err, ok)
+		}
+	}
+
+	other := filepath.Join(dir, "Client.exe")
+	if err := os.WriteFile(other, []byte("MZ"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u := newLauncherUI(t.TempDir(), "unused.exe")
+	if _, err := u.prepareClientProfile(other, io.Discard); err == nil || !strings.Contains(err.Error(), "choose Overwatch.exe") {
+		t.Errorf("preparing another program: got %v", err)
+	}
+	u.game.SetText(other)
+	u.saveSettings()
+	if u.savedGame != "" || u.busy {
+		t.Errorf("another program was saved as the game: %q", u.savedGame)
+	}
+	if !strings.Contains(u.status, "choose Overwatch.exe") {
+		t.Errorf("status %q does not say what to choose", u.status)
+	}
+}
+
+func TestLauncherActivityAutoScrollsPastOverflowAndRespectsScrollUp(t *testing.T) {
+	u := newLauncherUI(t.TempDir(), "unused.exe")
+	u.server = "127.0.0.1:13726"
+	u.session = &signon.Session{}
+	u.identity = launcherSettings{Server: u.server, Account: "Fixture"}
+	u.savedGame = `C:\Games\_retail_\Overwatch.exe`
+
+	var ops op.Ops
+	var router input.Router
+	drawSize := func(w, h int) {
+		gtx := layout.Context{
+			Ops:         &ops,
+			Source:      router.Source(),
+			Constraints: layout.Exact(image.Pt(w, h)),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		}
+		ops.Reset()
+		u.draw(gtx)
+		router.Frame(&ops)
+	}
+	frame := func() { drawSize(920, 640) }
+
+	// Start with 4 lines that fit in 920x640 without overflowing.
+	for range 4 {
+		u.appendActivity("short line\n")
+	}
+	frame()
+	if u.activityList.Position.BeforeEnd || u.activityList.ScrollToEnd {
+		t.Fatalf("short log should fit at top: pos=%+v scrollToEnd=%v", u.activityList.Position, u.activityList.ScrollToEnd)
+	}
+
+	// Viewport shrink (e.g., progress bar appearing or window shrinking with NO new line) must keep auto-scroll active.
+	u.showProgress, u.progress = true, 0.25
+	drawSize(920, 420)
+	drawSize(920, 420)
+	if !u.activityStickEnd {
+		t.Fatalf("viewport shrink disabled auto-scroll: pos=%+v scrollToEnd=%v stick=%v",
+			u.activityList.Position, u.activityList.ScrollToEnd, u.activityStickEnd)
+	}
+	u.showProgress, u.progress = false, 0
+
+	// Overflow the Activity card and render two frames (first detects overflow, invalidated second snaps to end).
+	for range 25 {
+		u.appendActivity("10:10:23.105 [policy] Verifying local game install against server policy...\n")
+	}
+	frame()
+	frame()
+	if u.activityList.Position.BeforeEnd || !u.activityList.ScrollToEnd || !u.activityStickEnd {
+		t.Fatalf("overflowed Activity did not auto-scroll to end: pos=%+v scrollToEnd=%v stick=%v",
+			u.activityList.Position, u.activityList.ScrollToEnd, u.activityStickEnd)
+	}
+	if u.activityList.Position.First == 0 {
+		t.Fatalf("overflowed Activity stayed stuck at line 0: pos=%+v", u.activityList.Position)
+	}
+
+	// Appending more lines keeps the bottom visible in the same frame.
+	prevFirst := u.activityList.Position.First
+	for range 10 {
+		u.appendActivity("10:10:40.000 [policy] More verification output...\n")
+	}
+	frame()
+	if u.activityList.Position.BeforeEnd || u.activityList.Position.First <= prevFirst {
+		t.Fatalf("further appends did not advance Activity viewport: prevFirst=%d pos=%+v", prevFirst, u.activityList.Position)
+	}
+
+	// Real pointer wheel scroll UP over the Activity card (right column of 920x640) on the same frame a line arrives.
+	actPt := f32.Pt(780, 500)
+	u.appendActivity("10:10:50.000 [policy] Same-frame append while scrolling up\n")
+	router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: actPt, Scroll: f32.Pt(0, -180)})
+	frame()
+	if u.activityStickEnd || u.activityList.ScrollToEnd || !u.activityList.Position.BeforeEnd {
+		t.Fatalf("real wheel scroll up did not pause auto-scroll: pos=%+v scrollToEnd=%v stick=%v",
+			u.activityList.Position, u.activityList.ScrollToEnd, u.activityStickEnd)
+	}
+	scrolledFirst := u.activityList.Position.First
+
+	// New lines while scrolled up must not snap back to the end.
+	u.appendActivity("10:11:00.000 [policy] Background line while user reads history\n")
+	frame()
+	if u.activityList.Position.First != scrolledFirst || !u.activityList.Position.BeforeEnd {
+		t.Fatalf("new line snapped scrolled-up user back to end: got First=%d want %d (pos=%+v)",
+			u.activityList.Position.First, scrolledFirst, u.activityList.Position)
+	}
+
+	// 6500-byte truncation while scrolled up drops whole lines and shifts Position.First instead of breaking line 0.
+	u.activityList.Position.First = 20
+	for range 120 {
+		u.appendActivity("10:11:05.000 [policy] Long log entry padding to exceed the activity ring limit cleanly.\n")
+	}
+	if strings.HasPrefix(u.activity, " ") || !strings.HasPrefix(u.activity, "10:") {
+		t.Fatalf("truncated activity broke mid-line: prefix=%q", u.activity[:min(24, len(u.activity))])
+	}
+	if u.activityList.Position.First >= 20 {
+		t.Fatalf("Position.First was not adjusted after front-line truncation: First=%d", u.activityList.Position.First)
+	}
+
+	// Real pointer wheel scroll back DOWN to bottom immediately re-enables auto-scroll.
+	for range 20 {
+		router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: actPt, Scroll: f32.Pt(0, 600)})
+		frame()
+	}
+	if !u.activityStickEnd || !u.activityList.ScrollToEnd || u.activityList.Position.BeforeEnd {
+		t.Fatalf("scrolling back to bottom did not resume auto-scroll: pos=%+v scrollToEnd=%v stick=%v",
+			u.activityList.Position, u.activityList.ScrollToEnd, u.activityStickEnd)
+	}
+
+	// Overflow -> fit transition (replacing log with short text) must reset ScrollToEnd and top-align (Offset == 0).
+	u.activity = "one short line\n"
+	frame()
+	frame()
+	if u.activityList.ScrollToEnd || u.activityList.Position.Offset != 0 || u.activityList.Position.First != 0 {
+		t.Fatalf("overflow->fit left Activity bottom-aligned: pos=%+v scrollToEnd=%v",
+			u.activityList.Position, u.activityList.ScrollToEnd)
+	}
+
+	// signOutSession must reset Activity scroll state so future sessions auto-scroll cleanly.
+	u.activityStickEnd = false
+	u.activityList.ScrollToEnd = true
+	u.activityList.Position = layout.Position{First: 9, Offset: 40, BeforeEnd: true}
+	u.signOutSession()
+	if !u.activityStickEnd || u.activityList.ScrollToEnd || u.activityList.Position != (layout.Position{}) {
+		t.Fatalf("signOutSession leaked Activity scroll state: stick=%v scrollToEnd=%v pos=%+v",
+			u.activityStickEnd, u.activityList.ScrollToEnd, u.activityList.Position)
+	}
 }

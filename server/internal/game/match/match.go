@@ -209,16 +209,20 @@ type Match struct {
 	ended           bool
 	notices         *notices.Notices
 	combat          *combat.Combat
-	aimWritten      bool                      // the aim statistics went out (aimstats.go)
-	agreement       stats.Agreement           // what the combat does not count (TakeAgreement)
-	workshop        *workshopRun              // the Workshop rule set the match drives (workshop.go), nil when none
-	setup           jamcodec.Message          // the GameSetup's Workshop fields 20300 carries (ShowWorkshop), nil when none
-	fire            *onfire.Rules             // the On Fire rule table
-	rules           map[int]expr.Value        // the ruleset values the match plays its mode with (playedRules)
-	rulesTable      *rulesets.Table           // the table that answers them in every graph of the match
-	ultGraphs       map[int]bool              // which graphs have an ability on the ultimate's button (boosts.go)
-	teamRules       map[int]rulesets.TeamRule // the card's premade ruleset's own rules of each team (rulesFor, CanUse)
-	ruleset         uint64                    // the card's premade ruleset for the mode (STUGameRuleset), 0 for none: the GameSetup's +0xA8
+	aimWritten      bool               // the aim statistics went out (aimstats.go)
+	suppressed      map[uint64]float64 // account -> match time until outgoing damage is suppressed (anticheat.go)
+	clickBroken     map[*Player]bool   // players whose next command must not compare HoldClick against prior lastCommand (anticheat.go)
+	// OnAntiCheat, when set on a match, overrides Deps.OnAntiCheat for live PvP anti-cheat alerts.
+	OnAntiCheat func(accountID uint32, tier, reason, detail string)
+	agreement   stats.Agreement           // what the combat does not count (TakeAgreement)
+	workshop    *workshopRun              // the Workshop rule set the match drives (workshop.go), nil when none
+	setup       jamcodec.Message          // the GameSetup's Workshop fields 20300 carries (ShowWorkshop), nil when none
+	fire        *onfire.Rules             // the On Fire rule table
+	rules       map[int]expr.Value        // the ruleset values the match plays its mode with (playedRules)
+	rulesTable  *rulesets.Table           // the table that answers them in every graph of the match
+	ultGraphs   map[int]bool              // which graphs have an ability on the ultimate's button (boosts.go)
+	teamRules   map[int]rulesets.TeamRule // the card's premade ruleset's own rules of each team (rulesFor, CanUse)
+	ruleset     uint64                    // the card's premade ruleset for the mode (STUGameRuleset), 0 for none: the GameSetup's +0xA8
 	// pause is the custom game's pause (Pause, pause.go).
 	pause           pauseClock
 	custom          Custom                   // a custom game room's match (applyCustom); zero for any other
@@ -357,8 +361,15 @@ func newCustom(deps *Deps, m catalog.GameMap, card uint64, custom Custom, rules 
 	if ctl.IsPractice() {
 		phase = combat.PhasePlaying
 	}
-	if _, mission := archives.HostOf(m.ModeGUID); mission && !ctl.Mission {
-		ctl = heroselect.Mission() // the mode record's own controller 0xF44 over 0C90 (heroselect.Mission)
+	if host, mission := archives.HostOf(m.ModeGUID); mission {
+		if !ctl.Mission {
+			ctl = heroselect.Mission() // the mode record's own controller 0xF44 over 0C90 (heroselect.Mission)
+		}
+		if custom.On {
+			if rs := host.Room(custom.ModeRules).Ruleset; rs != 0 {
+				m.PremadeRuleset = rs // the values and the teams the chosen mission's card would give
+			}
+		}
 	}
 	x := &Match{
 		deps: deps, id: randomID(), seed: seedOf(&deps.Settings), card: card, maps: m, controller: ctl,
@@ -420,6 +431,8 @@ func newCustom(deps *Deps, m catalog.GameMap, card uint64, custom Custom, rules 
 		Damaged: x.combatDamaged, Scale: x.combatScale, Healed: x.workshopHealed, Knocked: x.workshopKnocked,
 		BlastSight: deps.castCategory(deps.Names.BlastFilter()), BlastFilter: deps.Names.BlastFilter(), Names: deps.Names, WholeShare: deps.Records.Whole,
 		ProjectileTravel: x.hearProjectile,
+		SuppressOutgoing: x.SuppressOutgoing,
+		OnAimViolation:   x.onAimViolation,
 	})
 	x.makePlacedBodies(x.statics.bodies)
 	x.startMode()
@@ -530,7 +543,9 @@ func (m *Match) AddPlayer(spec gamehost.PlayerSpec) (server.Player, error) {
 	m.keepStats(p)
 	m.players = append(m.players, p)
 	m.modePlayersChanged()
-	m.makeRoom(p)
+	if p.with == 0 {
+		m.makeRoom(p)
+	}
 	m.teamSet(p)
 	m.record(map[string]any{"t": "join", "p": p.name, "k": m.tick, "account": strconv.FormatUint(spec.Account, 10), "team": spec.Team, "hero": "0x" + hex(spec.Hero)})
 	return p, nil
@@ -616,7 +631,7 @@ func (m *Match) teamPlaces() []int {
 	playing := 0
 	perTeam := [2]int{}
 	for _, p := range m.players {
-		if p.gone || p.bot != nil {
+		if p.gone || p.bot != nil || p.with != 0 {
 			continue
 		}
 		playing++
@@ -744,6 +759,7 @@ func (m *Match) Leave(sp server.Player, reason string) {
 // whose keys hold its retired controller's component (canUse asks no gone player: playerOf), its Workshop component (stepWorkshop
 // runs no gone player) and its highlight's reel (highlightSendTo sends a gone player none). Its board stats stay (keepStats).
 func (m *Match) letGo(p *Player) {
+	delete(m.clickBroken, p)
 	p.heroFilters = heroselect.Filters{}
 	if m.workshop != nil {
 		delete(m.workshop.comps, p)

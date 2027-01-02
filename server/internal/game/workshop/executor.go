@@ -28,12 +28,22 @@ type Literal struct {
 	authored string
 }
 
-func (l Literal) Eval(Event) expr.Value { return l.V }
+func (l Literal) Eval(ev Event) expr.Value {
+	if !ev.X.spendEval(1) {
+		return nil
+	}
+	return l.V
+}
 
 // EventPlayer is the value "Event Player": the player the rule runs for.
 type EventPlayer struct{}
 
-func (EventPlayer) Eval(ev Event) expr.Value { return expr.Entity{ID: ev.Player} }
+func (EventPlayer) Eval(ev Event) expr.Value {
+	if !ev.X.spendEval(1) {
+		return nil
+	}
+	return expr.Entity{ID: ev.Player}
+}
 
 // Condition is one comparison of a rule (the catalogue's condition, graph 0x14A4): left, the operator's enum member identifier
 // (the Switch cases of 0x14A4), right.
@@ -210,6 +220,10 @@ type Executor struct {
 	starts       int                   // the Start Rule runs within each other now (startThread)
 	spent        int                   // the actions every thread ran in this Tick (run, tickBudget)
 	overran      bool                  // a Tick ran out of tickBudget, and it was logged
+	evalSpent    int                   // expression and array work spent in this Tick (evalBudget)
+	evalLimit    int                   // active per-tick work limit during Tick (0 outside Tick)
+	evalOverruns int                   // ticks that exceeded evalBudget
+	halted       bool                  // true once the script exceeded evalBudget too many times
 	queue        []trigger             // player events for the next Tick
 	queueRoom    []trigger
 	seen         map[uint32][]int // each prior player's matching Player Left Match rules
@@ -366,7 +380,21 @@ func (x *Executor) filtered(r Rule, p uint32) bool {
 
 func (x *Executor) holds(r Rule, p Player, frame int, ev Event) bool {
 	for _, c := range r.Conditions {
-		if !x.compare(p.Comp, frame, c.Left.Eval(ev), c.Op, c.Right.Eval(ev)) {
+		if !x.spendEval(1) {
+			return false
+		}
+		left := c.Left.Eval(ev)
+		if x.evalOver() {
+			return false
+		}
+		right := c.Right.Eval(ev)
+		if x.evalOver() {
+			return false
+		}
+		if !x.compare(p.Comp, frame, left, c.Op, right) {
+			return false
+		}
+		if x.evalOver() {
 			return false
 		}
 	}
@@ -384,10 +412,16 @@ func (x *Executor) compare(comp *runtime.Component, frame int, left expr.Value, 
 	left, right = nullAsZero(left), nullAsZero(right)
 	sym, ok := x.opSyms[op]
 	if !ok {
+		if !x.spendComposite(left) || !x.spendComposite(right) {
+			return false
+		}
 		return x.Compare(comp, frame, left, op, right)
 	}
 	v, ok := plainCompare(sym, left, right)
 	if !ok {
+		if !x.spendComposite(left) || !x.spendComposite(right) {
+			return false
+		}
 		v = graphCompare(sym, left, right)
 	}
 	if compareCheck {
@@ -553,6 +587,9 @@ func (x *Executor) sweepLasting() {
 func (x *Executor) reevaluate() {
 	room := x.reevalRoom
 	for k := range x.lasting {
+		if !x.spendEval(1) {
+			break
+		}
 		l := &x.lasting[k]
 		if l.args == nil || l.inst.Stopped {
 			continue
@@ -561,13 +598,28 @@ func (x *Executor) reevaluate() {
 		// rings, made at the start beside its dummy bot, stayed visible to the bot alone (ssscan, live 2026-11-10)
 		ev := l.ev
 		ev.Players = x.present
+		ev.X = x
 		values := slices.Grow(room[:0], len(l.args))[:len(l.args)]
 		for i, v := range l.args {
 			values[i] = argValue(v, ev)
+			if x.evalOver() {
+				break
+			}
 		}
-		if l.last != nil && slices.EqualFunc(values, l.last, sameArg) {
+		if x.evalOver() {
 			room = values
+			break
+		}
+		if l.last != nil && slices.EqualFunc(values, l.last, x.sameArg) {
+			room = values
+			if x.evalOver() {
+				break
+			}
 			continue
+		}
+		if x.evalOver() {
+			room = values
+			break
 		}
 		if values == nil {
 			values = []expr.Value{}
@@ -587,12 +639,22 @@ func (x *Executor) reevaluate() {
 
 // sameArg is reflect.DeepEqual of two parameter values, without reflection for the forms the frames hold (expr.Same) and a
 // text the clients format (its text and value map).
-func sameArg(a, b expr.Value) bool {
-	if x, ok := a.(*expr.ClientText); ok {
-		y, ok := b.(*expr.ClientText)
-		return ok && (x == y || x != nil && y != nil && x.Text == y.Text && sameArg(x.Value, y.Value))
+func (x *Executor) sameArg(a, b expr.Value) bool {
+	if c, ok := a.(*expr.ClientText); ok {
+		d, ok := b.(*expr.ClientText)
+		return ok && (c == d || c != nil && d != nil && c.Text == d.Text && x.sameArg(c.Value, d.Value))
 	}
-	if expr.Same(a, b) {
+	if x != nil && x.evalLimit > 0 {
+		rem := x.evalLimit - x.evalSpent + 1
+		if rem <= 0 {
+			return false
+		}
+		same, used := expr.SameWithBudget(a, b, rem)
+		x.spendEval(used)
+		if same {
+			return !x.evalOver()
+		}
+	} else if expr.Same(a, b) {
 		return true
 	}
 	// Never fall back to unbounded reflect.DeepEqual on script arrays/maps (which may form shared-slice DAGs).
@@ -711,6 +773,9 @@ func (x *Executor) graphValues(name string, values []expr.Value) []expr.Value {
 // Lasting is the number of finished actions kept for their presentation.
 func (x *Executor) Lasting() int { return len(x.lasting) }
 
+// Halted reports whether the executor stopped the script after repeated expression budget overruns.
+func (x *Executor) Halted() bool { return x.halted }
+
 // args is the argument array of a call as the graphs read 0x4933.
 func args(values []expr.Value) runtime.VarValue {
 	return runtime.VarValue{Value: expr.Array(values)}
@@ -754,6 +819,13 @@ func (x *Executor) launchOn(comp *runtime.Component, step bool, frame int, c Cal
 	values := make([]expr.Value, len(c.Args))
 	for i, v := range c.Args {
 		values[i] = argValue(v, ev)
+		if x.evalOver() {
+			return nil
+		}
+	}
+	frozen := freezeAll(x.unreevaluated(x.ActionNames[c.Action], c.Args, values), ev)
+	if x.evalOver() {
+		return nil
 	}
 	g := x.Graph.Graph(a.Graph)
 	var inst *runtime.Instance
@@ -769,7 +841,7 @@ func (x *Executor) launchOn(comp *runtime.Component, step bool, frame int, c Cal
 			delete(x.calls, k) // a thread that never finished its action
 		}
 	}
-	x.calls[inst] = reeval{args: freezeAll(x.unreevaluated(x.ActionNames[c.Action], c.Args, values), ev), ev: ev, last: values}
+	x.calls[inst] = reeval{args: frozen, ev: ev, last: values}
 	inst.Launched = true // made while its entity runs: its StopScript ends it (runtime.Component.Stop)
 	if step {
 		comp.RunFrame(frame, nil)

@@ -15,6 +15,20 @@ import (
 	"openwatch/internal/game/combat"
 )
 
+func TestScaledNaNSign(t *testing.T) {
+	by, on := combat.NewMods(), combat.NewMods()
+	on.Mul[combat.DamageTaken] = 0
+	got := combat.Scaled(math.Inf(1), false, &by, &on)
+	if !math.IsNaN(got) || !math.Signbit(got) {
+		t.Errorf("infinity times zero: %016x, want a negative NaN", math.Float64bits(got))
+	}
+	amount := math.Float64frombits(0x7ff8000000000042)
+	got = combat.Scaled(amount, false, &by, &on)
+	if math.Float64bits(got) != math.Float64bits(amount) {
+		t.Errorf("input NaN: %016x, want %016x", math.Float64bits(got), math.Float64bits(amount))
+	}
+}
+
 // Catches: a damage or healing modifier that scales a strike or a heal by the wrong factor.
 // Oracle: 240 cases of testdata/status_scaled.txt that Gibraltar's retired C++ worked out (ccc8a8563c). It proves that the two
 // programs agree, not that the client does.

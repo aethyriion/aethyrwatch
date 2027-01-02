@@ -44,6 +44,9 @@ type Deps struct {
 	InputsDir string
 	// AimReport, when set, takes every ended match's aim statistics (aimstats.go), on the match's goroutine: it must not wait.
 	AimReport func(match string, all []aimstat.Summary)
+	// OnAntiCheat, when set, receives live Tier A or Tier C anti-cheat detections in non-custom PvP matches,
+	// on the match's goroutine: it must not wait.
+	OnAntiCheat func(accountID uint32, tier, reason, detail string)
 	// ReplaysDir is where every match writes its whole recording for the Replays tab (replay.go; "" none), and ReplayMaxBytes
 	// the most one may write (0: ReplayMaxBytes).
 	ReplaysDir     string
@@ -121,6 +124,10 @@ func (m *Match) spawnable() *catalog.GameHeroes {
 	}
 	return m.deps.Heroes
 }
+
+// commanded reports whether the match's rules on heroes (the queued role, a room's or a mission's roster, one hero a team) leave the player
+// alone with the hero: a command gave it, or put the player in the match.
+func (p *Player) commanded(hero uint64) bool { return p.with != 0 || hero != 0 && hero == p.given }
 
 // pickable is a hero the player may take: a playable one, or the NPC it plays or SwitchHero (.hero) gave it. A client can send any hero as
 // its hero select's pick, so an NPC is never one by the pick alone.

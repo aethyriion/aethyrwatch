@@ -4,6 +4,7 @@
 package combat
 
 import (
+	"math"
 	"slices"
 
 	"openwatch/internal/game/guidname"
@@ -201,7 +202,12 @@ func Scaled(amount float64, heal bool, by, on *Mods) float64 {
 	} else if !(0.5 < in) {
 		in = 0.5
 	}
-	return float64(amount * out * in)
+	scaled := float64(amount * out * in)
+	// x86 sets the sign bit of the NaN from zero times infinity. ARM64 clears it.
+	if math.IsNaN(scaled) && !math.IsNaN(amount) {
+		return math.Copysign(scaled, -1)
+	}
+	return scaled
 }
 
 // ModScale is the factor the modifiers of a dealer's component and a target's put on a strike or a heal with these tags

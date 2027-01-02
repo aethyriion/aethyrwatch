@@ -65,16 +65,35 @@ var reportNames = map[uint32]struct {
 	58400: {"screenTime", map[string]string{"+0x78": "screens", "+0x0": "start", "+0x8": "end", "+0x10": "screen"}},
 }
 
-// integrityCheckKinds maps known 38202 check identifiers to neutral category labels.
+// integrityCheckKinds maps confirmed 38202 tamper check identifiers to neutral category labels.
+// Check 0 and unmapped check identifiers are logged without triggering enforcement.
 var integrityCheckKinds = map[uint64]string{
 	3:   "memoryScan",
 	4:   "memoryScan",
 	5:   "memoryScan",
 	6:   "memoryScan",
 	7:   "memoryScan",
+	100: "debuggerCheck",
+	111: "threadCheck",
+	112: "debugRegisterCheck",
+	113: "stateCheck",
+	115: "debugWatchpoint",
+	120: "kernelDebugCheck",
+	130: "runtimeCheck",
+	141: "timingCheck",
+	170: "moduleCompare",
 	171: "moduleCompare",
 	172: "regionClone",
 	301: "moduleCompare",
+	350: "threadIntegrity",
+	390: "stateCheck",
+	410: "threadStartCheck",
+}
+
+// IntegrityCheckKind returns the neutral category label for a confirmed 38202 check identifier.
+func IntegrityCheckKind(checkID uint64) (string, bool) {
+	kind, ok := integrityCheckKinds[checkID]
+	return kind, ok
 }
 
 // reportName returns the friendly name of a telemetry report and its value with known fields renamed.
@@ -128,10 +147,7 @@ func (s *Session) decodeTelemetryReport(id uint32, value jamcodec.Message) (stri
 		}
 		settings.sanitizeIntegrityBlob(m, keep, now)
 	case 38202:
-		if integritySelfTest(m) {
-			m["checkKind"] = "selfTest"
-			m["selfTest"] = true
-		} else if checkID, ok := jamcodec.Uint(m["check"]); ok {
+		if checkID, ok := jamcodec.Uint(m["check"]); ok {
 			if kind, known := integrityCheckKinds[checkID]; known {
 				m["checkKind"] = kind
 			}

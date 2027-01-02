@@ -22,7 +22,8 @@ import (
 // mode's settings, and the host for what the graphs make, destroy, heal and send.
 type world struct {
 	runtime.BaseWorld
-	r *Runner
+	r       *Runner
+	modeBox expr.Value
 }
 
 var (
@@ -875,7 +876,10 @@ func (w *world) Native(cfg expr.Config, instance *runtime.Instance) expr.Value {
 		if w.r.mode == 0 {
 			return nil
 		}
-		return expr.Entity{ID: w.r.mode}
+		if e, ok := w.modeBox.(expr.Entity); !ok || e.ID != w.r.mode {
+			w.modeBox = expr.Entity{ID: w.r.mode}
+		}
+		return w.modeBox
 	case "STUConfigVarGetParametricMoverTotalDistance": // the length of the entity's route
 		return expr.F32(float64(w.RouteLength()))
 	case "STUConfigVarGetParametricMoverInfo": // the distance where a phase ends (m_infoType 0) or starts (1); 2, 3, 4: the place, yaw, pitch at m_progress

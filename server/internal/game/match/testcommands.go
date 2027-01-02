@@ -386,6 +386,7 @@ func (m *Match) Teleport(sp server.Player, position [3]float64) error {
 	}
 	eventlog.TestTeleport(p.teleportedAt)
 	p.stallSteps = 0 // a teleport is a move: the still time before a stall hop starts again (stallJump)
+	m.breakPlayerAim(p)
 	m.logf("%s was put at (%.3f, %.3f, %.3f) by a test command%s", p.Describe(), at[0], at[1], at[2], m.roofUnder(at))
 	m.record(map[string]any{"t": "teleport", "p": p.name, "k": m.tick, "at": position})
 	return nil
@@ -449,6 +450,7 @@ func (m *Match) Face(sp server.Player, aim gamehost.FaceAim) (gamehost.Facing, e
 	p.QueueReliable(messages.ViewTurnID, viewLook(p.body, yawUnits, pitchUnits))
 	p.mover.Yaw, p.mover.Pitch = yawUnits, pitchUnits
 	p.faceWant, p.faceLeft = [2]int{yawUnits, pitchUnits}, faceWatch
+	m.breakPlayerAim(p)
 	out := gamehost.Facing{Hero: p.hero.Name, Entity: p.body, Yaw: float64(yawUnits) * 360 / 65536, Pitch: -float64(pitchUnits) * 360 / 65536,
 		YawUnits: yawUnits, PitchUnits: pitchUnits}
 	m.logf("%s's view was turned to yaw %.2f pitch %.2f (units %d, %d) by a test command", p.Describe(), out.Yaw, out.Pitch, yawUnits, pitchUnits)

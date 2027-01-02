@@ -322,10 +322,24 @@ func (p *Player) TakeCommands(input []commands.Command) {
 	for i := range fresh {
 		m.flushBodyFrame(p)
 		before := p.lastCommand
-		if before != nil && fresh[i].HasClick && m.deps.Settings.Body.Get(bodyscript.EnvClickCheck, "") != "off" {
+		clickBefore := before
+		if m.clickBroken[p] {
+			clickBefore = nil
+			delete(m.clickBroken, p)
+		}
+		raw := fresh[i]
+		var clickOff float64
+		var clickHeld bool
+		var clickGap int
+		var clickChecked bool
+		if clickBefore != nil && fresh[i].HasClick && m.deps.Settings.Body.Get(bodyscript.EnvClickCheck, "") != "off" {
+			// HoldClick neutralizes silent-aim in gameplay while raw preserves pre-clamp angles for aimstat.
 			// the input recording (recordDatagram) keeps what the client sent
-			off, held := fresh[i].HoldClick(*before)
-			m.combat.NoteClick(p, off, held)
+			clickOff, clickHeld = fresh[i].HoldClick(*clickBefore)
+			if raw.Frame > clickBefore.Frame {
+				clickGap = int(raw.Frame - clickBefore.Frame)
+			}
+			clickChecked = true
 		}
 		c := &fresh[i] // Queue.Take copies the admitted commands.
 		command := *c
@@ -375,6 +389,7 @@ func (p *Player) TakeCommands(input []commands.Command) {
 						// there (Reaper's Shadow Step 0x1408: a TeleportTo put him there the frame before) is no second move.
 						mv.Relocate(placed)
 						mv.Discontinue()
+						m.breakPlayerAim(p)
 					}
 				}
 				var before *mover.Checkpoint
@@ -396,6 +411,7 @@ func (p *Player) TakeCommands(input []commands.Command) {
 					m.stallJump(p, mv, script, int(command.Frame))
 				}
 			} else if drive == nil {
+				m.markClickBroken(p)
 				m.stepDeadBody(mv, command, received, seconds)
 			}
 			if script != nil {
@@ -412,6 +428,7 @@ func (p *Player) TakeCommands(input []commands.Command) {
 					p.released = nil
 					m.releasedPetFrames(p, pet)
 					m.slotsAfterRelease(p)
+					m.breakPlayerAim(p)
 				}
 				if mv, script = p.steered(); script != nil {
 					if moved, ok := script.TakeMove(); ok {
@@ -422,6 +439,7 @@ func (p *Player) TakeCommands(input []commands.Command) {
 					}
 					if script.TakeJump() {
 						mv.Discontinue() // a TeleportTo: the owner's client takes the state without a replay
+						m.breakPlayerAim(p)
 					}
 					m.holdAttached(mv, script, p) // an Attach holds the body on its parent (attached.go)
 				}
@@ -433,7 +451,13 @@ func (p *Player) TakeCommands(input []commands.Command) {
 						mv.Unsure(f) // the client may have stepped it on the body it controlled before (takeHandover)
 					}
 				}
-				m.combat.Command(p, command)
+				m.combat.CommandRaw(p, command, combat.RawAim{
+					Command:      raw,
+					HasClickInfo: clickChecked,
+					ClickOff:     clickOff,
+					ClickHeld:    clickHeld,
+					FrameGap:     clickGap,
+				})
 			}
 		}
 		m.recordCommand(p, command)

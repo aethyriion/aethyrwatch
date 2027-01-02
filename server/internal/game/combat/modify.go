@@ -133,6 +133,15 @@ func (c *Combat) Modify(s *runtime.State, modify data.Object, entity uint32, sca
 		}
 		return
 	}
+	isHeal := pkg.Healing
+	if !isHeal {
+		if v, kind := modify[stuname.M_behavior]; kind && v != nil && data.Int(v) == healingKind {
+			isHeal = true
+		}
+	}
+	if target != nil && !isHeal && c.suppresses(shooter, *target) {
+		return
+	}
 	if target != nil && pushes && !c.phasedFrom(shooter, *target) { // a phased body refuses another's package, its push too (phasedFrom)
 		push.by, push.pusher = knockBy(shooter, fmt.Sprintf("graph %X n%d", s.Inst.Graph.Index, s.Node.Pos)), shooter
 		c.knock(*target, push)

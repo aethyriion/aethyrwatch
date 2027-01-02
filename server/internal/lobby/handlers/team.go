@@ -13,6 +13,33 @@ import (
 	"openwatch/internal/services"
 )
 
+// switchTeamCommand is .team alone: the player goes to the other team of its match at once, full or not, and a living hero stays where it
+// stands. A player seated in a custom game room takes a seat of that team in the room too, when it has one free.
+func switchTeamCommand(ctx context.Context, sess *lobby.Session) answer {
+	team, err := sess.Server.Game.ForceTeam(ctx, sess.Account().ID, gamehost.OtherTeam)
+	switch {
+	case errors.Is(err, gamehost.ErrNotPlaying):
+		return answer{teamUsage, commandUsage}
+	case errors.Is(err, gamehost.ErrNoTeam):
+		return answer{"Your match has no other team.", commandRefused}
+	case err != nil:
+		return noServer
+	}
+	putOnTeam(sess, team)
+	return answer{fmt.Sprintf("You play on team %d now.", team+1), commandDone}
+}
+
+// putOnTeam has the chats and the player's custom game room follow a team the game server put the player on.
+func putOnTeam(sess *lobby.Session, team int) {
+	movedTo(sess, team)
+	if party := roomOf(sess); party != nil {
+		if seat, free := teamSeat(party.Custom, sess.Account().ID, team); free {
+			party.Custom.Slots[sess.Account().ID] = seat
+			publishRoster(sess.Server, party)
+		}
+	}
+}
+
 // teamNumberCommand is .team1 (team 0) or .team2 (team 1), after Bogu's team commands (PR #36): the player goes to that team of
 // its match, where a living hero comes back in the team's spawn room at once and a dead one at its respawn. It is the numbered
 // form of .team attack and .team defend, for the modes that name no sides and for tests that need an enemy or a teammate. A

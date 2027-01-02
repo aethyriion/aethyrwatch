@@ -527,9 +527,54 @@ func identicalItems(a, b []driver.PayloadItem) bool {
 	return true
 }
 
+const (
+	maxIdenticalDepth = 32
+	maxIdenticalNodes = 4096
+)
+
 // identical reports whether two values are one to the bit (0 and -0 are two on the wire), where expr.Same and pyEqual call such a pair
 // the same: not a NaN, nor a type expr.Same does not name.
 func identical(a, b any) bool {
+	switch x := a.(type) {
+	case nil:
+		return b == nil
+	case bool:
+		y, ok := b.(bool)
+		return ok && x == y
+	case int:
+		y, ok := b.(int)
+		return ok && x == y
+	case string:
+		y, ok := b.(string)
+		return ok && x == y
+	case expr.Asset:
+		y, ok := b.(expr.Asset)
+		return ok && x == y
+	case expr.Entity:
+		y, ok := b.(expr.Entity)
+		return ok && x == y
+	case expr.Handle:
+		y, ok := b.(expr.Handle)
+		return ok && x == y
+	case expr.Color:
+		y, ok := b.(expr.Color)
+		return ok && x == y
+	case float64:
+		y, ok := b.(float64)
+		return ok && sameFloat(x, y)
+	case expr.Vec3:
+		y, ok := b.(expr.Vec3)
+		return ok && sameFloat(x.X, y.X) && sameFloat(x.Y, y.Y) && sameFloat(x.Z, y.Z)
+	}
+	budget := maxIdenticalNodes
+	return identicalBounded(a, b, 0, &budget)
+}
+
+func identicalBounded(a, b any, depth int, budget *int) bool {
+	if depth > maxIdenticalDepth || *budget <= 0 {
+		return false
+	}
+	*budget--
 	switch x := a.(type) {
 	case nil:
 		return b == nil
@@ -559,7 +604,7 @@ func identical(a, b any) bool {
 			return false
 		}
 		for i := range x {
-			if !identical(x[i], y[i]) {
+			if !identicalBounded(x[i], y[i], depth+1, budget) {
 				return false
 			}
 		}
@@ -570,14 +615,15 @@ func identical(a, b any) bool {
 			return false
 		}
 		for i := range x.Items {
-			if !identical(x.Items[i].Key, y.Items[i].Key) || !identical(x.Items[i].Value, y.Items[i].Value) {
+			if !identicalBounded(x.Items[i].Key, y.Items[i].Key, depth+1, budget) ||
+				!identicalBounded(x.Items[i].Value, y.Items[i].Value, depth+1, budget) {
 				return false
 			}
 		}
 		return true
 	case *expr.ClientText:
 		y, ok := b.(*expr.ClientText)
-		return ok && (x == y || x != nil && y != nil && x.Text == y.Text && identical(x.Value, y.Value))
+		return ok && (x == y || x != nil && y != nil && x.Text == y.Text && identicalBounded(x.Value, y.Value, depth+1, budget))
 	}
 	return false
 }

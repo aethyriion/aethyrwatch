@@ -40,6 +40,8 @@ const (
 	maxExternalServersBytes = 64 << 10
 	maxExternalServers      = 64
 	maxExternalLabelRunes   = 64
+	maxExternalHostRunes    = 32
+	maxExternalSignupBytes  = 128
 
 	launcherDanger      = 0x9e322c
 	launcherDangerHover = 0xb83c35
@@ -49,6 +51,8 @@ type launcherServer struct {
 	address      string
 	label        string
 	given        string // the name servers.json or the signed feed gives it
+	host         string // optional host name from the signed feed or local servers.json
+	signupCode   string // optional public signup code from the signed feed or local servers.json
 	savedAddress bool
 	preset       bool // one of launcherPresets, still at its address
 	external     bool
@@ -61,8 +65,10 @@ type launcherServer struct {
 }
 
 type externalServerEntry struct {
-	Address string `json:"address"`
-	Label   string `json:"label"`
+	Address    string `json:"address"`
+	Label      string `json:"label"`
+	Host       string `json:"host,omitempty"`
+	SignupCode string `json:"signup_code,omitempty"`
 }
 
 type externalServersFile struct {
@@ -83,6 +89,35 @@ func sanitizeServerLabel(raw string) string {
 	runes := []rune(cleaned)
 	if len(runes) > maxExternalLabelRunes {
 		cleaned = strings.TrimSpace(string(runes[:maxExternalLabelRunes]))
+	}
+	return cleaned
+}
+
+func sanitizeServerHost(raw string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, raw)
+	cleaned = strings.TrimSpace(cleaned)
+	runes := []rune(cleaned)
+	if len(runes) > maxExternalHostRunes {
+		cleaned = strings.TrimSpace(string(runes[:maxExternalHostRunes]))
+	}
+	return cleaned
+}
+
+func sanitizeSignupCode(raw string) string {
+	cleaned := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, raw)
+	cleaned = strings.TrimSpace(cleaned)
+	if len(cleaned) > maxExternalSignupBytes {
+		return ""
 	}
 	return cleaned
 }
@@ -116,8 +151,10 @@ func loadExternalServersFile(path string) []externalServerEntry {
 		}
 		seen[addr] = true
 		out = append(out, externalServerEntry{
-			Address: addr,
-			Label:   sanitizeServerLabel(entry.Label),
+			Address:    addr,
+			Label:      sanitizeServerLabel(entry.Label),
+			Host:       sanitizeServerHost(entry.Host),
+			SignupCode: sanitizeSignupCode(entry.SignupCode),
 		})
 	}
 	return out
@@ -151,6 +188,12 @@ func loadExternalServers(base, self string) []externalServerEntry {
 			if idx, ok := indexByAddr[entry.Address]; ok {
 				if entry.Label != "" {
 					merged[idx].Label = entry.Label
+				}
+				if entry.Host != "" {
+					merged[idx].Host = entry.Host
+				}
+				if entry.SignupCode != "" {
+					merged[idx].SignupCode = entry.SignupCode
 				}
 				continue
 			}
@@ -213,31 +256,35 @@ func (u *launcherUI) findServer(address string) *launcherServer {
 	return nil
 }
 
-func (u *launcherUI) findExternalServer(address string) (string, bool) {
+func (u *launcherUI) findExternalServer(address string) (string, string, bool) {
 	for _, entry := range loadExternalServers(u.base, u.self) {
 		if entry.Address == address {
-			return entry.Label, true
+			return entry.Label, entry.SignupCode, true
 		}
 	}
 	if cached, ok := selfupdate.LoadCachedServers(u.base); ok {
 		for _, entry := range cached {
 			if addr, err := launcherAddress(strings.TrimSpace(entry.Address)); err == nil && addr == address {
-				return sanitizeServerLabel(entry.Label), true
+				return sanitizeServerLabel(entry.Label), sanitizeSignupCode(entry.SignupCode), true
 			}
 		}
 	}
 	for _, preset := range launcherPresets {
 		if preset.address == address {
-			return preset.label, true
+			return preset.label, "", true
 		}
 	}
-	return "", false
+	return "", "", false
 }
 
 // applySyncedServers merges servers from a verified signed feed into u.servers while preserving user renames,
-// user-added servers, explicitly saved servers, hidden servers, and any active signed-in session.
-func (u *launcherUI) applySyncedServers(entries []selfupdate.ServerEntry, clear bool) (added, updated, removed int) {
+// user-added servers, hidden servers, and any active signed-in session. Official feed servers are kept in
+// canonical feed order ahead of custom user servers, and retired official servers (or entries named in retired)
+// are pruned from both the roster and settings.json.
+func (u *launcherUI) applySyncedServers(entries []selfupdate.ServerEntry, clear bool, retired []string) (added, updated, removed int) {
 	liveLabels := make(map[string]string, len(entries))
+	liveHosts := make(map[string]string, len(entries))
+	liveCodes := make(map[string]string, len(entries))
 	liveOrder := make([]string, 0, len(entries))
 	for _, entry := range entries {
 		if len(liveOrder) >= maxExternalServers {
@@ -251,32 +298,61 @@ func (u *launcherUI) applySyncedServers(entries []selfupdate.ServerEntry, clear 
 			continue
 		}
 		liveLabels[addr] = sanitizeServerLabel(entry.Label)
+		liveHosts[addr] = sanitizeServerHost(entry.Host)
+		liveCodes[addr] = sanitizeSignupCode(entry.SignupCode)
 		liveOrder = append(liveOrder, addr)
 	}
+	retiredSet := make(map[string]bool, len(retired))
+	for _, raw := range retired {
+		addr, err := launcherAddress(strings.TrimSpace(raw))
+		if err != nil {
+			continue
+		}
+		if _, stillLive := liveLabels[addr]; stillLive {
+			continue
+		}
+		retiredSet[addr] = true
+	}
 
-	// Prune retired feed-only servers unless saved by the user, also in local servers.json/presets, or currently selected.
-	localExt := make(map[string]bool)
+	// Prune retired feed servers (and explicitly retired official IPs even if migrated to cfg.Servers),
+	// unless in local servers.json/presets or holding an active sign-in session or auth modal.
+	localExt := make(map[string]externalServerEntry)
 	for _, ext := range loadExternalServers(u.base, u.self) {
-		localExt[ext.Address] = true
+		localExt[ext.Address] = ext
 	}
 	kept := u.servers[:0]
 	for _, s := range u.servers {
-		if s.synced {
-			if _, stillLive := liveLabels[s.address]; !stillLive {
-				if clear || (!s.savedAddress && !s.preset && !localExt[s.address] && s.address != u.server) {
-					if s.address != u.server || (u.session == nil && !u.authModalOpen) {
-						s.stopProbe()
-						if s.address == u.server {
-							u.server = ""
-						}
-						removed++
-						continue
-					}
+		_, stillLive := liveLabels[s.address]
+		ext, hasLocal := localExt[s.address]
+		if !stillLive && ((s.synced && (clear || (!s.preset && !hasLocal))) || (retiredSet[s.address] && !s.preset && !hasLocal)) {
+			if s.address != u.server || (u.session == nil && !u.authModalOpen) {
+				s.stopProbe()
+				if s.address == u.server {
+					u.server = ""
 				}
+				removed++
+				continue
+			}
+			if s.synced {
 				s.synced = false
-				if !localExt[s.address] {
+				if !hasLocal {
 					s.external = false
+					s.host = ""
+					s.signupCode = ""
+				} else {
+					s.host = ext.Host
+					s.signupCode = ext.SignupCode
 				}
+			}
+		} else if s.synced && !stillLive {
+			s.synced = false
+			if !hasLocal {
+				s.external = false
+				s.host = ""
+				s.signupCode = ""
+			} else {
+				s.host = ext.Host
+				s.signupCode = ext.SignupCode
 			}
 		}
 		kept = append(kept, s)
@@ -288,34 +364,79 @@ func (u *launcherUI) applySyncedServers(entries []selfupdate.ServerEntry, clear 
 			continue
 		}
 		label := liveLabels[addr]
+		host := liveHosts[addr]
+		code := liveCodes[addr]
 		existing := u.findServer(addr)
 		if existing == nil {
 			u.servers = append(u.servers, &launcherServer{
-				address:  addr,
-				label:    label,
-				given:    label,
-				external: true,
-				synced:   true,
+				address:    addr,
+				label:      label,
+				given:      label,
+				host:       host,
+				signupCode: code,
+				external:   true,
+				synced:     true,
 			})
 			added++
 			continue
 		}
 		existing.synced = true
 		existing.external = true
+		if code != "" {
+			existing.signupCode = code
+		} else if ext, hasLocal := localExt[addr]; hasLocal {
+			existing.signupCode = ext.SignupCode
+		} else {
+			existing.signupCode = ""
+		}
+		prevHost := existing.host
+		if host != "" {
+			existing.host = host
+		} else if ext, hasLocal := localExt[addr]; hasLocal {
+			existing.host = ext.Host
+		} else {
+			existing.host = ""
+		}
+		hostChanged := existing.host != prevHost
 		prevGiven := existing.given
+		labelChanged := false
 		if label != "" && label != prevGiven {
 			existing.given = label
 			if existing.label == "" || existing.label == prevGiven {
 				existing.label = label
 			}
+			labelChanged = true
+		}
+		if labelChanged || hostChanged {
 			updated++
 		}
+	}
+
+	// Keep official synced servers in exact feed order ahead of any non-synced / custom user servers.
+	if len(liveOrder) > 0 && len(u.servers) > 1 {
+		ordered := make([]*launcherServer, 0, len(u.servers))
+		placed := make(map[string]bool, len(liveOrder))
+		for _, addr := range liveOrder {
+			if s := u.findServer(addr); s != nil {
+				ordered = append(ordered, s)
+				placed[addr] = true
+			}
+		}
+		for _, s := range u.servers {
+			if !placed[s.address] {
+				ordered = append(ordered, s)
+			}
+		}
+		u.servers = ordered
 	}
 
 	if u.server == "" && u.session == nil && !u.authModalOpen && len(u.servers) > 0 {
 		u.server = u.servers[0].address
 		u.account.SetText(u.saved[u.server].Account)
 		u.remember.Value, u.manualLogin = u.canContinueSaved(), false
+	}
+	if removed > 0 && u.base != "" {
+		_ = u.save(u.settings())
 	}
 	if added > 0 || updated > 0 {
 		u.refreshServers(false)
@@ -356,9 +477,9 @@ func (u *launcherUI) selectServer(value string) error {
 	if address != u.server {
 		cfg.Server, cfg.Account = address, u.saved[address].Account
 	}
-	externalLabel, isExternal := "", false
+	externalLabel, externalCode, isExternal := "", "", false
 	if server == nil && wasHidden {
-		externalLabel, isExternal = u.findExternalServer(address)
+		externalLabel, externalCode, isExternal = u.findExternalServer(address)
 	}
 	if saveAddress {
 		if (server != nil && (server.preset || server.external)) || isExternal {
@@ -379,10 +500,11 @@ func (u *launcherUI) selectServer(value string) error {
 	u.confirmRemove = ""
 	if server == nil {
 		server = &launcherServer{
-			address:  address,
-			label:    externalLabel,
-			given:    externalLabel,
-			external: wasHidden && isExternal,
+			address:    address,
+			label:      externalLabel,
+			given:      externalLabel,
+			signupCode: externalCode,
+			external:   wasHidden && isExternal,
 		}
 		u.servers = append(u.servers, server)
 	}
@@ -398,6 +520,7 @@ func (u *launcherUI) selectServer(value string) error {
 	u.account.SetText(cfg.Account)
 	u.remember.Value, u.manualLogin = u.canContinueSaved(), false
 	u.registering = false
+	u.manualInvite = false
 	if wasSignedIn {
 		u.status = "Switched to " + serverDisplayName(server) + ". Signed out."
 	} else {
@@ -432,6 +555,7 @@ func (u *launcherUI) removeServer(address string) error {
 			return err
 		}
 	}
+	u.acknowledgedNoIntegrity = slices.DeleteFunc(u.acknowledgedNoIntegrity, func(s string) bool { return s == trimmed })
 
 	u.tunnelMu.Lock()
 	if u.tunnelOf == trimmed {
@@ -475,6 +599,7 @@ func (u *launcherUI) removeServer(address string) error {
 		}
 		u.remember.Value, u.manualLogin = u.canContinueSaved(), false
 		u.registering = false
+		u.manualInvite = false
 	}
 
 	if err := u.save(u.settings()); err != nil {
@@ -511,10 +636,12 @@ func (u *launcherUI) signOutSession() {
 	u.consentOpen, u.consentLaunch = false, false
 	u.noIntegrityOpen = false
 	u.confirmRemove = ""
-	u.page, u.activity = "Connection", ""
+	u.page = "Connection"
+	u.clearActivity()
 	u.password.SetText("")
 	u.confirm.SetText("")
 	u.invite.SetText("")
+	u.manualInvite = false
 	u.list.Position = layout.Position{}
 }
 
@@ -685,6 +812,18 @@ func (u *launcherUI) serverKeys(gtx layout.Context) {
 			}
 			if k, ok := ev.(key.Event); ok && k.State == key.Press && k.Name == key.NameEscape {
 				u.closeNoIntegrityWarning()
+				gtx.Execute(op.InvalidateCmd{})
+			}
+		}
+	}
+	if u.noUpdaterOpen {
+		for {
+			ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+			if !ok {
+				return
+			}
+			if k, ok := ev.(key.Event); ok && k.State == key.Press && k.Name == key.NameEscape {
+				u.dismissNoUpdaterNotice()
 				gtx.Execute(op.InvalidateCmd{})
 			}
 		}
@@ -1036,7 +1175,7 @@ func (u *launcherUI) serverRoster(gtx layout.Context) layout.Dimensions {
 
 	sbWidth := material.List(u.theme, &u.serverMenuList).ScrollbarStyle.Width()
 	header := launcherInset(layout.Inset{Left: 12, Right: 12 + sbWidth}, func(gtx layout.Context) layout.Dimensions {
-		return u.serverTableColumns(gtx, u.label(12, "Server", launcherMuted), "Ping", "Online", 68, 52)
+		return u.serverTableColumns(gtx, u.label(12, "Server", launcherMuted), "Host", "Ping", "Online", 92, 64, 48, 12)
 	})
 	if u.wide && u.page == "Connection" && u.playSplitFits {
 		children := []layout.FlexChild{layout.Rigid(heading)}
@@ -1088,6 +1227,8 @@ func (u *launcherUI) selectedServerRows() []layout.Widget {
 		name, region, _ = strings.Cut(server.label, " (")
 		if region != "" {
 			endpoint = strings.TrimSuffix(region, ")") + "  ·  " + endpoint
+		} else if server.host != "" {
+			endpoint = server.host + "  ·  " + endpoint
 		}
 		named = name != endpoint
 	}
@@ -1115,19 +1256,24 @@ func (u *launcherUI) selectedServerRows() []layout.Widget {
 	})
 }
 
-func (u *launcherUI) serverTableColumns(gtx layout.Context, name layout.Widget, ping, players string, pingWidth, playersWidth unit.Dp) layout.Dimensions {
-	cell := func(width unit.Dp, value string) layout.Widget {
+func (u *launcherUI) serverTableColumns(gtx layout.Context, name layout.Widget, host, ping, players string, hostWidth, pingWidth, playersWidth unit.Dp, fontSize unit.Sp) layout.Dimensions {
+	cell := func(width unit.Dp, value string, align text.Alignment) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(width))
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			label := material.Label(u.theme, 13, value)
+			label := material.Label(u.theme, fontSize, value)
 			label.MaxLines, label.Truncator = 1, "…"
-			label.Color, label.Alignment = launcherColor(launcherMuted), text.End
+			label.Color, label.Alignment = launcherColor(launcherMuted), align
 			return label.Layout(gtx)
 		}
 	}
-	return layout.Flex{Alignment: layout.Middle}.Layout(gtx, layout.Flexed(1, name),
-		layout.Rigid(cell(pingWidth, ping)), layout.Rigid(cell(playersWidth, players)))
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, name),
+		layout.Rigid(layout.Spacer{Width: 8}.Layout),
+		layout.Rigid(cell(hostWidth, host, text.Start)),
+		layout.Rigid(cell(pingWidth, ping, text.End)),
+		layout.Rigid(cell(playersWidth, players, text.End)),
+	)
 }
 
 func (u *launcherUI) serverOptions(gtx layout.Context) layout.Dimensions {
@@ -1188,7 +1334,7 @@ func (u *launcherUI) serverRosterRow(gtx layout.Context, server *launcherServer)
 					title := material.Label(u.theme, 13, serverDisplayName(server))
 					title.MaxLines, title.Truncator = 1, "…"
 					ping, players := serverReadouts(server)
-					return u.serverTableColumns(gtx, title.Layout, ping, players, 68, 52)
+					return u.serverTableColumns(gtx, title.Layout, server.host, ping, players, 92, 64, 48, 13)
 				})(gtx)
 			})
 		})

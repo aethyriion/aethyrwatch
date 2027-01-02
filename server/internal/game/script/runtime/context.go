@@ -40,11 +40,21 @@ func (c *InstanceContext) read(v *Var) expr.Value {
 func (c *InstanceContext) Var(scope, id int) expr.Value {
 	v := c.inst.FindVar(scope, id, c.watcher != nil)
 	value := c.read(v)
-	c.record(recheckRead{kind: readVar, v: v, scope: scope, id: id, value: value})
+	if c.inst.Comp.recording != nil {
+		c.record(recheckRead{kind: readVar, v: v, scope: scope, id: id, value: value})
+	}
 	return value
 }
 
 func (c *InstanceContext) ProxyVar(levels, scope, id int) expr.Value {
+	v, value := c.proxyVar(levels, scope, id)
+	if c.inst.Comp.recording != nil {
+		c.recordMore(recheckRead{kind: readProxyVar, v: v, scope: scope, id: id, value: value}, recheckMore{levels: levels})
+	}
+	return value
+}
+
+func (c *InstanceContext) proxyVar(levels, scope, id int) (*Var, expr.Value) {
 	var v *Var
 	inst := c.inst
 	for k := 0; k < levels && inst != nil; k++ {
@@ -57,9 +67,7 @@ func (c *InstanceContext) ProxyVar(levels, scope, id int) expr.Value {
 	if inst != nil {
 		v = inst.FindVar(scope, id, c.watcher != nil)
 	}
-	value := c.read(v)
-	c.recordMore(recheckRead{kind: readProxyVar, v: v, scope: scope, id: id, value: value}, recheckMore{levels: levels})
-	return value
+	return v, c.read(v)
 }
 
 // PlacedWorld is the world of a map's placed objects (package mapobjs): the graphs of the map's own objects run there.
@@ -100,7 +108,9 @@ func (c *InstanceContext) ProxyEntity(levels int) expr.Value {
 
 func (c *InstanceContext) Param(id int) expr.Value {
 	value := c.param(id)
-	c.record(recheckRead{kind: readParam, id: id, value: value})
+	if c.inst.Comp.recording != nil {
+		c.record(recheckRead{kind: readParam, id: id, value: value})
+	}
 	return value
 }
 
@@ -118,7 +128,9 @@ func (c *InstanceContext) param(id int) expr.Value {
 // hurts the mech.
 func (c *InstanceContext) Owner() expr.Value {
 	value := c.owner()
-	c.record(recheckRead{kind: readOwner, value: value})
+	if c.inst.Comp.recording != nil {
+		c.record(recheckRead{kind: readOwner, value: value})
+	}
 	return value
 }
 
@@ -157,7 +169,9 @@ func (i *Instance) EvaluateOwned(cfg any) expr.Value {
 // PolledSwitch).
 func (c *InstanceContext) EntityValid(entity uint32) bool {
 	valid := c.entityValid(entity)
-	c.record(recheckRead{kind: readValid, entity: entity, known: valid})
+	if c.inst.Comp.recording != nil {
+		c.record(recheckRead{kind: readValid, entity: entity, known: valid})
+	}
 	return valid
 }
 
@@ -170,6 +184,9 @@ func (c *InstanceContext) entityValid(entity uint32) bool {
 }
 
 func (c *InstanceContext) Member(entity uint32, id int) expr.Value {
+	if c.inst.Comp.recording == nil {
+		return c.member(entity, id)
+	}
 	value := c.asked(func() expr.Value { return c.member(entity, id) })
 	c.record(recheckRead{kind: readMember, entity: entity, id: id, value: value})
 	return value
@@ -218,13 +235,24 @@ func (c *InstanceContext) Position(entity uint32) expr.Vec3 {
 }
 
 func (c *InstanceContext) Ruleset(key int) expr.Value {
-	value := c.asked(func() expr.Value { return c.ruleset(key) })
-	c.record(recheckRead{kind: readRuleset, id: key, value: value})
+	if c.inst.Comp.recording == nil {
+		return c.ruleset(key)
+	}
+	var v *Var
+	value := c.asked(func() expr.Value {
+		v = c.inst.FindVar(expr.EntityScope, key, c.watcher != nil)
+		return c.rulesetWithVar(key, v)
+	})
+	c.record(recheckRead{kind: readRuleset, id: key, v: v, value: value})
 	return value
 }
 
 func (c *InstanceContext) ruleset(key int) expr.Value {
-	if found := c.Var(expr.EntityScope, key); found != nil {
+	return c.rulesetWithVar(key, c.inst.FindVar(expr.EntityScope, key, c.watcher != nil))
+}
+
+func (c *InstanceContext) rulesetWithVar(key int, v *Var) expr.Value {
+	if found := c.read(v); found != nil {
 		return found
 	}
 	if value := c.inst.Comp.World.Ruleset(key); value != nil {
@@ -237,6 +265,9 @@ func (c *InstanceContext) ruleset(key int) expr.Value {
 // hero when the world knows it (HeroOf) and answers rulesets by hero (BaseWorld.RulesetFor), else the own one (an entity
 // without a hero, as the settings entity, answers the mode's).
 func (c *InstanceContext) EntityRuleset(entity uint32, key int) expr.Value {
+	if c.inst.Comp.recording == nil {
+		return c.entityRuleset(entity, key)
+	}
 	value := c.asked(func() expr.Value { return c.entityRuleset(entity, key) })
 	c.record(recheckRead{kind: readEntityRuleset, entity: entity, id: key, value: value})
 	return value
@@ -265,7 +296,9 @@ func (c *InstanceContext) WouldStackToTop(ref *expr.VarRef, p expr.Priority) boo
 		return false
 	}
 	would := c.wouldStackToTop(*ref, p)
-	c.recordMore(recheckRead{kind: readWouldStack, scope: ref.Scope, id: ref.ID, known: would}, recheckMore{priority: p})
+	if c.inst.Comp.recording != nil {
+		c.recordMore(recheckRead{kind: readWouldStack, scope: ref.Scope, id: ref.ID, known: would}, recheckMore{priority: p})
+	}
 	return would
 }
 
@@ -280,6 +313,9 @@ func (c *InstanceContext) wouldStackToTop(ref expr.VarRef, p expr.Priority) bool
 // Native is a config var the world answers: it is no variable, so a state that reads it re-checks every update (the
 // client's poll list).
 func (c *InstanceContext) Native(cfg expr.Config) expr.Value {
+	if c.inst.Comp.recording == nil {
+		return c.native(cfg)
+	}
 	value := c.asked(func() expr.Value { return c.native(cfg) })
 	c.record(recheckRead{kind: readNative, cfg: cfg, value: value})
 	return value
@@ -333,7 +369,13 @@ func (i *Instance) AnsweredNone() bool { return i != nil && i.answeredNone }
 // Only a world that asks for it (its entities come and go: a controller's pawn) polls them; the hero bodies' did not and their
 // states keep the evaluation they were recorded with.
 func (c *InstanceContext) PollClass(class string) {
-	c.recordMore(recheckRead{kind: readPoll}, recheckMore{class: class})
+	if c.inst.Comp.recording != nil {
+		c.recordMore(recheckRead{kind: readPoll}, recheckMore{class: class})
+	}
+	c.pollClass(class)
+}
+
+func (c *InstanceContext) pollClass(class string) {
 	if w, ok := c.inst.Comp.World.(interface{ PollsEntityValidity() bool }); ok && w.PollsEntityValidity() {
 		c.poll(class)
 	}
@@ -524,13 +566,24 @@ func (c *InstanceContext) Asks() bool {
 
 // Setting implements expr.Asker: the entity's own variable of the key, else the world's setting (nil: none).
 func (c *InstanceContext) Setting(key int) expr.Value {
-	value := c.asked(func() expr.Value { return c.setting(key) })
-	c.record(recheckRead{kind: readSetting, id: key, value: value})
+	if c.inst.Comp.recording == nil {
+		return c.setting(key)
+	}
+	var v *Var
+	value := c.asked(func() expr.Value {
+		v = c.inst.FindVar(expr.EntityScope, key, c.watcher != nil)
+		return c.settingWithVar(key, v)
+	})
+	c.record(recheckRead{kind: readSetting, id: key, v: v, value: value})
 	return value
 }
 
 func (c *InstanceContext) setting(key int) expr.Value {
-	if found := c.Var(expr.EntityScope, key); found != nil {
+	return c.settingWithVar(key, c.inst.FindVar(expr.EntityScope, key, c.watcher != nil))
+}
+
+func (c *InstanceContext) settingWithVar(key int, v *Var) expr.Value {
+	if found := c.read(v); found != nil {
 		return found
 	}
 	if a, ok := c.inst.Comp.World.(Asked); ok {
@@ -542,7 +595,9 @@ func (c *InstanceContext) setting(key int) expr.Value {
 // GameMode implements expr.Asker.
 func (c *InstanceContext) GameMode() uint64 {
 	mode := c.gameMode()
-	c.recordMore(recheckRead{kind: readGameMode}, recheckMore{n: mode})
+	if c.inst.Comp.recording != nil {
+		c.recordMore(recheckRead{kind: readGameMode}, recheckMore{n: mode})
+	}
 	return mode
 }
 
@@ -556,6 +611,9 @@ func (c *InstanceContext) gameMode() uint64 {
 // Fact implements expr.Asker: a fact of the world is no variable, so the state that reads it re-checks every update, as
 // one that reads a Native.
 func (c *InstanceContext) Fact(class string, entity uint32, cfg expr.Config) (expr.Value, bool) {
+	if c.inst.Comp.recording == nil {
+		return c.fact(class, entity, cfg)
+	}
 	value, known := c.askedFact(class, entity, cfg)
 	c.recordMore(recheckRead{kind: readFact, entity: entity, cfg: cfg, value: value, known: known}, recheckMore{class: class})
 	return value, known
@@ -732,7 +790,9 @@ func (c *InstanceContext) ButtonHeld(entity uint32, button int) (held, known boo
 // frame, before the mech took over the controls, and would stay on its first branch for good.
 func (c *InstanceContext) ControllerOf(entity uint32) (expr.Value, bool) {
 	value, known := c.controllerOf(entity)
-	c.record(recheckRead{kind: readController, entity: entity, value: value, known: known})
+	if c.inst.Comp.recording != nil {
+		c.record(recheckRead{kind: readController, entity: entity, value: value, known: known})
+	}
 	return value, known
 }
 

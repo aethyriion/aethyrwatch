@@ -104,6 +104,15 @@ type Welcome struct {
 	ServerVersion  string `json:"server_version,omitempty"`
 	ServerCommit   string `json:"server_commit,omitempty"`
 	ServerProtocol int    `json:"server_protocol,omitempty"`
+	// RealmID is the server's public 32-byte hex realm identifier for per-server anonymized device tokens, omitted
+	// when device barring is disabled. Older launchers ignore this field.
+	RealmID string `json:"realm_id,omitempty"`
+	// LoginNonce is a per-login random 32-byte hex nonce used to blind federated peer ban-feed proofs so innocent
+	// logins cannot be correlated across sessions. Older launchers ignore this field.
+	LoginNonce string `json:"login_nonce,omitempty"`
+	// PeerRealms lists public 32-byte hex realm IDs of subscribed federated ban feeds for which the launcher may
+	// compute nonce-blinded proofs. Older launchers ignore this field.
+	PeerRealms []string `json:"peer_realms,omitempty"`
 }
 
 // IntegrityScope lists the built-in client integrity checks active on the server.
@@ -115,6 +124,8 @@ type IntegrityScope struct {
 	Attestation  bool `json:"attestation,omitempty"`
 	Handles      bool `json:"handles,omitempty"`
 	WindowHashes bool `json:"window_hashes,omitempty"`
+	AutoBan      bool `json:"auto_ban,omitempty"`
+	DeviceTokens bool `json:"device_tokens,omitempty"`
 }
 
 // IntegrityDisclosure describes the server's active integrity policy in Welcome so the launcher can show exact scope

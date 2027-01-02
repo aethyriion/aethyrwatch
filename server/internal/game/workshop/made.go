@@ -160,7 +160,11 @@ func (x *Executor) destroyMade(name string, c Call, ev Event) bool {
 	if !destroyKinds[name] || len(c.Args) == 0 {
 		return false
 	}
-	a, ok := c.Args[0].Eval(ev).(expr.Asset)
+	arg := c.Args[0].Eval(ev)
+	if x.evalOver() {
+		return false
+	}
+	a, ok := arg.(expr.Asset)
 	if !ok || a.GUID&tokenBase != tokenBase {
 		return false
 	}
@@ -242,19 +246,45 @@ func (x *Executor) noteScore(name string, c Call, ev Event) {
 			return
 		}
 		kind := map[string]string{"Set Ability Charge": "charge", "Set Ability Resource": "resource"}[name]
-		button, v := memberName(ev, c.Args[1].Eval(ev)), num(c.Args[2].Eval(ev))
+		btnVal := c.Args[1].Eval(ev)
+		if x.evalOver() {
+			return
+		}
+		numVal := c.Args[2].Eval(ev)
+		if x.evalOver() {
+			return
+		}
+		whoVal := c.Args[0].Eval(ev)
+		if x.evalOver() {
+			return
+		}
+		button, v := memberName(ev, btnVal), num(numVal)
 		if x.abilities == nil {
 			x.abilities = map[abilityKey]float64{}
 		}
-		for _, p := range expr.Entities(c.Args[0].Eval(ev)) {
+		for _, p := range expr.Entities(whoVal) {
+			if !x.spendEval(1) {
+				return
+			}
 			x.abilities[abilityKey{p, button, kind}] = v
 		}
 	case "Set Player Score", "Modify Player Score":
-		v := num(c.Args[1].Eval(ev))
+		numVal := c.Args[1].Eval(ev)
+		if x.evalOver() {
+			return
+		}
+		whoVal := c.Args[0].Eval(ev)
+		if x.evalOver() {
+			return
+		}
+		v := num(numVal)
 		if x.scores == nil {
 			x.scores = map[uint32]float64{}
 		}
-		for _, p := range expr.Entities(c.Args[0].Eval(ev)) {
+		for _, p := range expr.Entities(whoVal) {
+			if !x.spendEval(1) {
+				return
+			}
 			if name == "Set Player Score" {
 				x.scores[p] = v
 			} else {
@@ -262,11 +292,19 @@ func (x *Executor) noteScore(name string, c Call, ev Event) {
 			}
 		}
 	case "Set Team Score", "Modify Team Score":
-		v := num(c.Args[1].Eval(ev))
+		numVal := c.Args[1].Eval(ev)
+		if x.evalOver() {
+			return
+		}
+		teamVal := c.Args[0].Eval(ev)
+		if x.evalOver() {
+			return
+		}
+		v := num(numVal)
 		if x.teamScores == nil {
 			x.teamScores = map[uint64]float64{}
 		}
-		for _, team := range teamsOf(ev, c.Args[0].Eval(ev)) { // "one or both Teams"
+		for _, team := range teamsOf(ev, teamVal) { // "one or both Teams"
 			if name == "Set Team Score" {
 				x.teamScores[team] = v
 			} else {
@@ -300,14 +338,29 @@ func (x *Executor) noteStatus(name string, c Call, ev Event) {
 	if len(c.Args) <= at {
 		return
 	}
-	st, _ := c.Args[at].Eval(ev).(expr.Asset)
+	stVal := c.Args[at].Eval(ev)
+	if x.evalOver() {
+		return
+	}
+	st, _ := stVal.(expr.Asset)
 	until := -1
 	if name == "Set Status" && len(c.Args) > 3 {
-		if d := num(c.Args[3].Eval(ev)); d < 9999 { // 9999: "until a Clear Status Action is executed"; 0 or less: none
+		durVal := c.Args[3].Eval(ev)
+		if x.evalOver() {
+			return
+		}
+		if d := num(durVal); d < 9999 { // 9999: "until a Clear Status Action is executed"; 0 or less: none
 			until = x.frame + int(max(d, 0)*ticksPerSecond)
 		}
 	}
-	for _, p := range expr.Entities(c.Args[0].Eval(ev)) {
+	whoVal := c.Args[0].Eval(ev)
+	if x.evalOver() {
+		return
+	}
+	for _, p := range expr.Entities(whoVal) {
+		if !x.spendEval(1) {
+			return
+		}
 		k := [2]uint64{uint64(p), st.GUID}
 		if name == "Clear Status" {
 			delete(x.status, k)

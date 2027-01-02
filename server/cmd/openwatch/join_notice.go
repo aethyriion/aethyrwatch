@@ -9,6 +9,12 @@ type joinStep uint8
 
 const (
 	gameVerified joinStep = iota
+	policyFetching
+	policyWaiting
+	policyVerifying
+	policyVerified
+	policyMismatchAllowed
+	integritySent
 	routeNoReply
 	routePortBusy
 	routeDirect

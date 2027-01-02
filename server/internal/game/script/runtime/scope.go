@@ -29,7 +29,7 @@ func (c *Component) CreateScope(parent *Instance, parentState int) (*Instance, e
 	inst.Initialized, inst.Start = true, c.Now
 	c.instances.set(id, inst)
 	c.instanceSetID = 0
-	c.ofClass = c.ofClass[:0]
+	clear(c.ofClass)
 	c.Structure++
 	c.nextID = max(c.nextID, id+1)
 	return inst, nil

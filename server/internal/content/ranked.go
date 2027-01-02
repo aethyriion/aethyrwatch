@@ -331,6 +331,9 @@ type Ranked struct {
 	// EventCards are the event competitive cards in the profile's Arcade, for a client with or without the install
 	// add-on's change. The Arcade sets it.
 	EventCards func(p *accounts.Profile, patched bool) []uint64
+
+	// AnySpread lets a group queue for a competitive card however far apart its ratings are (.disablesrrestrict).
+	AnySpread atomic.Bool
 }
 
 type rankedSeasonCard struct {

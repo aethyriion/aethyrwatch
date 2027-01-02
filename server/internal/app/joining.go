@@ -274,25 +274,73 @@ func (s *Server) startJoining(ctx context.Context, l net.Listener) error {
 	if err != nil {
 		return err
 	}
+	var banFeedStore *signon.BanFeedStore
+	if len(s.cfg.BanFeeds) > 0 {
+		specs := make([]signon.FeedSpec, 0, len(s.cfg.BanFeeds))
+		for _, rawSpec := range s.cfg.BanFeeds {
+			spec, specErr := parseBanFeedSpec(rawSpec)
+			if specErr != nil {
+				return fmt.Errorf("ban feed %q: %w", rawSpec, specErr)
+			}
+			specs = append(specs, spec)
+		}
+		banFeedStore, err = signon.NewBanFeedStore(specs, signon.WithFeedLogger(s.log))
+		if err != nil {
+			return err
+		}
+	}
 	sign, err := signon.NewServer(signon.Config{
 		Records: s.security.passwords,
 		Welcome: func(account, joinHost string) signon.Welcome {
 			return s.relayedWelcome(account, joinHost, lobbyPort, gamePort)
 		},
-		Channel:    func(_ string, ch *signon.Channel) { channels.hand(ch) },
-		LobbyPort:  s.lobbyAddr.Port(),
-		Fallback:   signon.Fallback{Address: s.cfg.SSHFallback, Key: s.cfg.sshFallbackKey},
-		SignUps:    &signUps{srv: s},
-		Policy:     policyOf(ctx, s.policy),
-		Relays:     func() string { return s.switches.Lookup(RelaySwitch) },
-		Banned:     s.security.passwords.Banned,
-		BarredPath: s.barredPath,
-		Log:        s.log,
+		Channel:             func(_ string, ch *signon.Channel) { channels.hand(ch) },
+		LobbyPort:           s.lobbyAddr.Port(),
+		Fallback:            signon.Fallback{Address: s.cfg.SSHFallback, Key: s.cfg.sshFallbackKey},
+		SignUps:             &signUps{srv: s},
+		Policy:              policyOf(ctx, s.policy),
+		Relays:              func() string { return s.switches.Lookup(RelaySwitch) },
+		Banned:              s.security.passwords.BannedAnySpelling,
+		BarredPath:          s.barredPath,
+		DeviceStateDir:      s.deviceStateDir,
+		BanFeeds:            banFeedStore,
+		RequireDeviceTokens: s.cfg.RequireDeviceTokens,
+		OnDeviceBlock: func(account, matchedAccount, _, reason string) {
+			s.recordAudit("anticheat", "anticheat.device_block", map[string]string{
+				"name":    account,
+				"matched": matchedAccount,
+				"reason":  reason,
+			})
+		},
+		OnDeviceFlag: func(account, matchedAccount, _, reason string) {
+			s.recordAudit("anticheat", "anticheat.device_flag", map[string]string{
+				"name":    account,
+				"matched": matchedAccount,
+				"reason":  reason,
+			})
+		},
+		Log: s.log,
 	})
 	if err != nil {
 		return err
 	}
 	s.joined, s.signon, s.signOnAddr = joined, sign, addrOf(l)
+	s.onDeviceBan = func(account, reason string) error {
+		_, _, err := sign.BarDevice(account, reason, "auto")
+		return err
+	}
+	s.onDeviceUnban = func(account string) error {
+		_, err := sign.UnbarDevice(account)
+		return err
+	}
+	if banFeedStore != nil {
+		banFeedStore.Start(ctx)
+		s.run("federated ban feeds", func() error {
+			<-ctx.Done()
+			banFeedStore.Wait()
+			return nil
+		})
+	}
 	s.lobby.ReachHost = sign.JoinHost
 	s.lobby.GameHost = sign.GameHost
 	s.run("the login RPC of joined games", func() error { return joined.Serve(ctx, channels) })
@@ -324,6 +372,15 @@ func (s *Server) barAddresses(name string) (int, error) {
 		return 0, nil
 	}
 	return s.signon.Bar(name)
+}
+
+// barDevice bars the recently seen anonymized device tokens of a banned account and returns how many buckets were newly barred.
+func (s *Server) barDevice(name, reason string) (int, error) {
+	if s.signon == nil {
+		return 0, nil
+	}
+	n, _, err := s.signon.BarDevice(name, reason, "manual")
+	return n, err
 }
 
 // unbarAddresses lifts what account.ban-ip and account.ban-address barred for the account.

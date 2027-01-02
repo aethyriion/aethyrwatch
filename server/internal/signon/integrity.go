@@ -16,6 +16,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"openwatch/internal/deviceid"
 )
 
 // A signed-in launcher whose welcome carries an active IntegrityDisclosure submits explicit consent on a connection of
@@ -31,7 +33,7 @@ const (
 	// IntegrityDisclosureVersion is the current schema version for IntegrityDisclosure.
 	IntegrityDisclosureVersion = 1
 	// MaxIntegrityConsent is the maximum JSON size accepted for an IntegrityConsent payload.
-	MaxIntegrityConsent = 4096
+	MaxIntegrityConsent = 16384
 	// DefaultConsentsPerSession bounds how many consent submissions one session may send.
 	DefaultConsentsPerSession = 8
 	integrityConsentDomain    = "openwatch signon v3 integrity consent"
@@ -46,11 +48,44 @@ var ErrIntegrityConsentRefused = errors.New("signon: integrity consent refused")
 
 // IntegrityConsent is the launcher's signed consent message submitted over kindIntegrityConsent.
 type IntegrityConsent struct {
-	Digest          string `json:"digest"`
-	CleanPolicyHash string `json:"clean_policy_hash,omitempty"`
-	CleanInstallOK  bool   `json:"clean_install_ok,omitempty"`
-	LauncherCommit  string `json:"launcher_commit,omitempty"`
-	OwnDLLSHA256    string `json:"own_dll_sha256,omitempty"`
+	Digest          string                    `json:"digest"`
+	CleanPolicyHash string                    `json:"clean_policy_hash,omitempty"`
+	CleanInstallOK  bool                      `json:"clean_install_ok,omitempty"`
+	LauncherCommit  string                    `json:"launcher_commit,omitempty"`
+	OwnDLLSHA256    string                    `json:"own_dll_sha256,omitempty"`
+	DeviceTokens    map[int]string            `json:"device_tokens,omitempty"`
+	PeerProofs      map[string]map[int]string `json:"peer_proofs,omitempty"`
+}
+
+// AttachDeviceIdentity populates c.DeviceTokens and c.PeerProofs from raw locally collected
+// signals (deviceid.Collect) using the server's Welcome.RealmID, Welcome.LoginNonce, and
+// Welcome.PeerRealms. It is a no-op when signals is empty or Welcome omits those fields.
+func (s *Session) AttachDeviceIdentity(c *IntegrityConsent, signals map[int]string) {
+	if s == nil || c == nil || len(signals) == 0 {
+		return
+	}
+	if realmHex := strings.ToLower(strings.TrimSpace(s.Welcome.RealmID)); validHexSHA256(realmHex) {
+		if realmBytes, err := hex.DecodeString(realmHex); err == nil && len(realmBytes) == 32 {
+			c.DeviceTokens = deviceid.ComputeLocalTokens(realmBytes, signals)
+		}
+	}
+	if nonceHex := strings.ToLower(strings.TrimSpace(s.Welcome.LoginNonce)); validHexSHA256(nonceHex) && len(s.Welcome.PeerRealms) > 0 {
+		if nonceBytes, err := hex.DecodeString(nonceHex); err == nil && len(nonceBytes) == 32 {
+			peers := make(map[string][]byte, len(s.Welcome.PeerRealms))
+			for _, pr := range s.Welcome.PeerRealms {
+				norm := strings.ToLower(strings.TrimSpace(pr))
+				if !validHexSHA256(norm) {
+					continue
+				}
+				if b, err := hex.DecodeString(norm); err == nil && len(b) == 32 {
+					peers[norm] = b
+				}
+			}
+			if len(peers) > 0 {
+				c.PeerProofs = deviceid.ComputePeerProofs(nonceBytes, peers, signals)
+			}
+		}
+	}
 }
 
 func integrityConsentMAC(key, transcript []byte, id [idLen]byte, payload []byte) ([]byte, error) {
@@ -116,6 +151,25 @@ func (s *Server) Integrity() *IntegrityDisclosure {
 
 func (s *Server) requiresIntegrityConsentLocked() bool {
 	return s.integrity != nil && s.integrity.Mode != "" && s.integrity.Mode != "off"
+}
+
+// requiresDeviceIdentityMissingLocked reports whether RequireDeviceTokens is enabled and
+// sess lacks required device tokens or peer proofs for active block-mode ban feeds; s.mu is held.
+func (s *Server) requiresDeviceIdentityMissingLocked(sess *session) bool {
+	if !s.cfg.RequireDeviceTokens {
+		return false
+	}
+	if (s.devices != nil || s.banFeeds == nil) && len(sess.deviceTokens) == 0 {
+		return true
+	}
+	if s.banFeeds != nil {
+		for _, realm := range s.banFeeds.BlockPeerRealms() {
+			if len(sess.peerProofs[realm]) == 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // IntegrityConsent returns the verified consent digest and optional own-DLL SHA-256 of account's newest live consented session.
@@ -190,43 +244,102 @@ func (s *Server) serveIntegrityConsent(conn net.Conn) {
 		refuse("consent hash "+source, "invalid own_dll_sha256")
 		return
 	}
+	deviceTokens, okTokens := normalizeDeviceTokens(c.DeviceTokens)
+	if !okTokens {
+		refuse("consent device tokens "+source, "invalid device_tokens")
+		return
+	}
+	peerProofs, okProofs := normalizePeerProofs(c.PeerProofs)
+	if !okProofs {
+		refuse("consent peer proofs "+source, "invalid peer_proofs")
+		return
+	}
 
 	s.mu.Lock()
 	sess, ok := s.sessions[id]
 	live := ok && !sess.ended && s.cfg.Now().Sub(sess.created) < s.cfg.SessionLife && sess.consents < s.cfg.ConsentsPerSession
 	active := s.requiresIntegrityConsentLocked()
+	deviceOnlyOK := !active && (s.devices != nil || s.banFeeds != nil) && c.Digest == "" && (len(deviceTokens) > 0 || len(peerProofs) > 0)
 	wantDigest := ""
 	if active {
 		wantDigest = s.integrity.Digest
 	}
 	var account string
-	if live && active {
+	var loginNonce []byte
+	var banFeeds *BanFeedStore
+	if live && (active || deviceOnlyOK) {
 		wantMAC, macErr := integrityConsentMAC(sess.key, sess.transcript, id, payload)
 		if macErr != nil || !hmac.Equal(wantMAC, tag) {
 			s.mu.Unlock()
 			refuse("consent mac "+source, "invalid MAC")
 			return
 		}
-		if c.Digest == "" || c.Digest != wantDigest {
+		if active && (c.Digest == "" || c.Digest != wantDigest) {
 			s.mu.Unlock()
 			refuse("consent digest "+source, "digest does not match current server policy")
 			return
 		}
-		sess.consents++
-		sess.consentedDigest = c.Digest
-		sess.ownDLLSHA256 = ownHash
-		account = sess.account
-		s.mu.Unlock()
-		short := c.Digest
-		if len(short) > 12 {
-			short = short[:12]
+		if s.cfg.RequireDeviceTokens {
+			if (s.devices != nil || s.banFeeds == nil) && len(deviceTokens) == 0 {
+				s.mu.Unlock()
+				refuse("consent device tokens required "+source, "device tokens required")
+				return
+			}
+			if s.banFeeds != nil {
+				for _, realm := range s.banFeeds.BlockPeerRealms() {
+					if len(peerProofs[realm]) == 0 {
+						s.mu.Unlock()
+						refuse("consent peer proofs required "+source, "peer proofs required for active block ban feed")
+						return
+					}
+				}
+			}
 		}
-		s.cfg.Log.Infof("[signon] %s recorded integrity consent for %q (digest %s)", source, account, short)
+		sess.consents++
+		consentSeq := sess.consents
+		if active {
+			sess.consentedDigest = c.Digest
+		}
+		sess.ownDLLSHA256 = ownHash
+		if len(deviceTokens) > 0 {
+			sess.deviceTokens = deviceTokens
+		}
+		if len(peerProofs) > 0 {
+			sess.peerProofs = peerProofs
+			sess.peerCheckedStore = nil
+			sess.peerCheckedGen = 0
+			sess.peerCheckBlocked = false
+		}
+		account = sess.account
+		loginNonce = append([]byte(nil), sess.loginNonce...)
+		banFeeds = s.banFeeds
+		s.mu.Unlock()
+
+		peerChecked, peerGen, peerBlocked := s.recordAndEvaluateDevice(account, source, loginNonce, deviceTokens, peerProofs, banFeeds)
+		if peerChecked {
+			s.mu.Lock()
+			if cur := s.sessions[id]; cur == sess && !cur.ended && cur.consents == consentSeq {
+				cur.peerCheckedStore = banFeeds
+				cur.peerCheckedGen = peerGen
+				cur.peerCheckBlocked = peerBlocked
+			}
+			s.mu.Unlock()
+		}
+
+		if active {
+			short := c.Digest
+			if len(short) > 12 {
+				short = short[:12]
+			}
+			s.cfg.Log.Infof("[signon] %s recorded integrity consent for %q (digest %s)", source, account, short)
+		} else {
+			s.cfg.Log.Infof("[signon] %s recorded device identity for %q", source, account)
+		}
 		_, _ = conn.Write([]byte{statusGo})
 		return
 	}
 	s.mu.Unlock()
-	if !active {
+	if !active && !deviceOnlyOK {
 		refuse("consent inactive "+source, "integrity consent is not active")
 		return
 	}
