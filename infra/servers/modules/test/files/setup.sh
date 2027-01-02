@@ -13,7 +13,8 @@ if [[ ! -d $config ]]; then # once, before the server ran: afterwards the folder
   new=$(mktemp -d)
   mkdir "$new/local"
   printf '{"provider":"builtin","media_ports":[3850,4149]}\n' >"$new/local/voice.json"
-  printf '{"players_to_start":%d}\n' "$PLAYERS" >"$new/local/operator.json"
+  # The server takes the sign-up code from here or from its admin commands, not from its environment.
+  printf '{"players_to_start":%d,"settings":{"OW174_SIGNUP_CODE":"%s"}}\n' "$PLAYERS" "$SIGNUP_CODE" >"$new/local/operator.json"
   chown -R "$uid:$uid" "$new"
   install -d -m 0755 /srv/aethyrwatch
   mv "$new" "$config"

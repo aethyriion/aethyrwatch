@@ -13,9 +13,9 @@ locals {
       aws-sigv4 = "aws:amz:auto:s3"
       EOT
     }
-    "/etc/aethyrwatch/test.env" = { mode = "0600", content = "IMAGE=${var.server.image}\nPACK=${var.server.pack}\nPLAYERS=${var.server.players}\n" }
+    "/etc/aethyrwatch/test.env" = { mode = "0600", content = "IMAGE=${var.server.image}\nPACK=${var.server.pack}\nPLAYERS=${var.server.players}\nSIGNUP_CODE=${var.server.signup_code}\n" }
     "/etc/aethyrwatch/compose.yaml" = { mode = "0600", content = templatefile("${path.module}/files/compose.yaml", {
-      image = var.server.image, pack = var.server.pack, signup_code = var.server.signup_code
+      image = var.server.image, pack = var.server.pack
     }) }
     "/etc/aethyrwatch/metadata.nft"                    = { mode = "0644", content = file("${local.server}/metadata.nft") }
     "/usr/local/sbin/aethyrwatch-test"                 = { mode = "0755", content = file("${path.module}/files/setup.sh") }

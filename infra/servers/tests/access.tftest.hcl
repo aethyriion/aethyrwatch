@@ -161,6 +161,10 @@ run "test_server_has_no_secret_of_a_real_one" {
     condition     = length([for path, f in local.files : path if nonsensitive(strcontains(f.content, var.panel_token))]) == 0
     error_message = "A test server must not get a real server's token."
   }
+  assert {
+    condition     = nonsensitive(strcontains(local.files["/etc/aethyrwatch/test.env"].content, "SIGNUP_CODE=amber-fox-12345\n"))
+    error_message = "setup.sh needs the sign-up code, or nobody can make an account."
+  }
 }
 
 run "test_server_by_hand" {
