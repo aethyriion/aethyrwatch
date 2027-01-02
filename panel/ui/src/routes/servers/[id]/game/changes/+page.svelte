@@ -1,10 +1,11 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import { app } from '#lib/app.svelte.ts';
 	import { count } from '#lib/format.ts';
 	import { load } from '#lib/load.svelte.ts';
 	import type { Changes } from '#lib/types.ts';
 
-	const s = $derived(app.server);
+	const s = $derived(app.servers?.find((v) => v.id === page.params.id));
 	const id = $derived(s?.id);
 	const changes = load<Changes>(() => id && `/api/servers/${id}/changes`);
 	const now = $derived(changes.value);
@@ -12,14 +13,14 @@
 	const list = $derived.by(() => {
 		if (!now) return [];
 		const rows: { what: string; is: string; href: string }[] = [];
-		if (now.players_to_start) rows.push({ what: 'Players who start a match', is: String(now.players_to_start), href: '/game' });
-		if (now.forced_map) rows.push({ what: 'One map everywhere', is: now.forced_map.name, href: '/game' });
+		if (now.players_to_start) rows.push({ what: 'Players who start a match', is: String(now.players_to_start), href: `/servers/${id}/game` });
+		if (now.forced_map) rows.push({ what: 'One map everywhere', is: now.forced_map.name, href: `/servers/${id}/game` });
 		for (const c of now.cards ?? []) {
 			const own = [c.players_to_start && `starts with ${count(c.players_to_start, 'player')}`, c.fill_running && 'joins running matches', c.pairs_changed && 'other maps'].filter(Boolean);
-			rows.push({ what: `Queue ${c.name || 'without a name'}`, is: own.join(', '), href: '/game' });
+			rows.push({ what: `Queue ${c.name || 'without a name'}`, is: own.join(', '), href: `/servers/${id}/game` });
 		}
-		for (const a of now.arcade ?? []) rows.push({ what: `Arcade slot ${a.slot}`, is: a.name || 'empty', href: '/game/arcade' });
-		if (now.competitive_season) rows.push({ what: 'Competitive season', is: String(now.competitive_season), href: '/game/season' });
+		for (const a of now.arcade ?? []) rows.push({ what: `Arcade slot ${a.slot}`, is: a.name || 'empty', href: `/servers/${id}/game/arcade` });
+		if (now.competitive_season) rows.push({ what: 'Competitive season', is: String(now.competitive_season), href: `/servers/${id}/game/season` });
 		if (now.login_limit !== null) rows.push({ what: 'Sign-in limit', is: now.login_limit ? String(now.login_limit) : 'none', href: `/servers/${id}/settings` });
 		if (now.settings?.length) rows.push({ what: 'Settings', is: now.settings.map((v) => v.name.replace(/^OW174_/, '').toLowerCase().replaceAll('_', ' ')).join(', '), href: `/servers/${id}/settings` });
 		return rows;

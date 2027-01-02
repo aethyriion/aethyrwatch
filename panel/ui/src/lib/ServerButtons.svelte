@@ -18,6 +18,7 @@
 	<div class="buttons">
 		<button class="button" disabled={off || !!server.broken} onclick={() => restart(server)}>Restart</button>
 		<button class="button" disabled={off || busy || !!server.broken} onclick={back}>{busy ? 'Backing up…' : 'Back up'}</button>
+		<a class="button" href="/servers/{server.id}/game">Game</a>
 		<a class="button" href="/servers/{server.id}/settings">Settings</a>
 		{#if server.update || off}
 			<button class="button outline first" disabled={off} onclick={() => (app.updating = server.id)}>Update<span>&nbsp;to {server.update?.id}</span></button>
@@ -39,7 +40,7 @@
 			gap: 12px 10px;
 		}
 		.button {
-			flex: 1;
+			flex: 1 1 40%; /* two in a row */
 		}
 		.button.first {
 			order: -1;

@@ -30,7 +30,6 @@
 		{ href: '/accounts', name: 'Accounts', count: accounts(), on: path === '/accounts' }
 	]);
 	const more = $derived([
-		{ href: '/game', name: 'Game', on: path.startsWith('/game') },
 		{ href: '/audit', name: 'Audit log', on: path === '/audit' }
 	]);
 </script>

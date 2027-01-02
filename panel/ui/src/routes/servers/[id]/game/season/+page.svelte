@@ -1,10 +1,11 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import { app } from '#lib/app.svelte.ts';
 	import { load } from '#lib/load.svelte.ts';
 	import { season } from '#lib/questions.ts';
 	import type { Seasons } from '#lib/types.ts';
 
-	const s = $derived(app.server);
+	const s = $derived(app.servers?.find((v) => v.id === page.params.id));
 	const id = $derived(s?.id);
 	const seasons = load<Seasons>(() => id && `/api/servers/${id}/season`);
 	const now = $derived(seasons.value);

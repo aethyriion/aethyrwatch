@@ -48,7 +48,7 @@
 	{#if tests.length}
 		<Banner tone="warning" title="A test is on">
 			{tests.map((t) => t.title).join(', ')}. This spoils real matches.
-			{#snippet action()}<a class="button" href="/game/advanced">Open switches</a>{/snippet}
+			{#snippet action()}<a class="button" href="/servers/{s.id}/game/advanced">Open switches</a>{/snippet}
 		</Banner>
 	{/if}
 	{#if known}

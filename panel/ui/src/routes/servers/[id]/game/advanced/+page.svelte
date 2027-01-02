@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import { app } from '#lib/app.svelte.ts';
 	import Banner from '#lib/Banner.svelte';
 	import { load } from '#lib/load.svelte.ts';
@@ -6,7 +7,7 @@
 	import type { Toggle } from '#lib/types.ts';
 
 	/** The server's own switches, and what overwrites something of every account. */
-	const s = $derived(app.server);
+	const s = $derived(app.servers?.find((v) => v.id === page.params.id));
 	const read = load<{ switches: Toggle[] }>(() => (s ? `/api/servers/${s.id}/switches` : null));
 	const all = $derived(read.value?.switches ?? []);
 	const spoils = $derived(all.filter((t) => t.test && t.now));

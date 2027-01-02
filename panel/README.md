@@ -50,7 +50,7 @@ Port 8080 has the site, the API and the agents. Port 9090 has `/healthz`, `/read
 
 `internal/web` decides, for every request; the agent decides again. Moderators see servers, players, matches and accounts, and kick, silence, suspend, ban and end matches. They also message one player, give them a letter of the game, end who they avoid as teammates, see why somebody looks like a cheater, and see who plays what in a match. Everything else is for admins.
 
-The pages under **Game** are for admins: how many players start a match, the maps of each queue, the Arcade, the season, XP, loot boxes and reward codes, and a list of all that differs from a fresh server. They need agent 0.4.0. With an older one the panel says so and sends nothing. Single items, hero challenges and starting a map for one player need it too. The match tools too: bots, other heroes, moving and healing players, and the time left. OpenWatch has them for tests, so the page warns before it shows them.
+**Game** is a button on a server's page, and counts for that server alone. Its pages are for admins: how many players start a match, the maps of each queue, the Arcade, the season, XP, loot boxes and reward codes, and a list of all that differs from a fresh server. They need agent 0.4.0. With an older one the panel says so and sends nothing. Single items, hero challenges and starting a map for one player need it too. The match tools too: bots, other heroes, moving and healing players, and the time left. OpenWatch has them for tests, so the page warns before it shows them.
 
 **Game, Advanced** has the switches that are safe to offer, and sets the level or rank of every account. That overwrites the old values: the admin types the server's name, the panel makes a backup first, and the agent refuses without one from the last 15 minutes. The switches that are left out are in `../agent/README.md`, with the reason.
 
@@ -78,7 +78,7 @@ A server has three names:
 | Name in OTF | such as `chicago` | what the agent signs in with. The backups, the metrics, the audit log and the public status go by it, so it never changes either |
 | Name that people see | such as "Chicago" | an admin can change it at any time. Two servers may have the same one |
 
-**Every setting belongs to one server**: the server's page, "Settings". There are the invite code, the sign-in limit, the matches per core, the event, announcements, chat words, the name that people see, the public page and the agent's token. "Add a server" is on the page Servers, and so are the servers that are not connected yet.
+**Every setting belongs to one server**: the server's page, "Settings" and "Game" (`/servers/<id>/settings`, `/servers/<id>/game`). Settings has the invite code, the sign-in limit, the matches per core, the event, announcements, chat words, the name that people see, the public page and the agent's token. "Add a server" is on the page Servers, and so are the servers that are not connected yet.
 
 **A test server** comes and goes (`../infra/servers/README.md`, "A test server for a few hours"). An admin ticks it when adding the server, or changes it in its settings. Such a server has no metrics and so sets off no alert, its players get no history, no update is offered, and it leaves the list ten minutes after its last answer. Everything else works as on a real one.
 

@@ -122,7 +122,7 @@ try {
 		await wait(2500);
 		await shot(desk, 'd01-servers');
 		await shot(hand, 'p01-servers', true);
-		for (const [path, name] of [[chicago, '03-detail'], ['/players', '05-players'], ['/matches', '07-matches'], ['/accounts', '09-accounts'], ['/game', '13-game'], [`${chicago}/settings`, '10-settings'], ['/audit', '11-audit']]) {
+		for (const [path, name] of [[chicago, '03-detail'], ['/players', '05-players'], ['/matches', '07-matches'], ['/accounts', '09-accounts'], [`${chicago}/game`, '13-game'], [`${chicago}/settings`, '10-settings'], ['/audit', '11-audit']]) {
 			await go(desk, path);
 			await shot(desk, `d${name}`, true);
 			await go(hand, path);
@@ -134,7 +134,7 @@ try {
 		// The moderator, who has none of the admins' pages.
 		await shot(mod, 'd14-moderator');
 		await shot(modHand, 'p14-moderator', true);
-		for (const path of ['/game', `${chicago}/settings`, '/audit']) {
+		for (const path of [`${chicago}/game`, `${chicago}/settings`, '/audit']) {
 			await go(mod, path);
 			await expect(mod, 'Only an admin can see');
 		}
@@ -343,7 +343,7 @@ try {
 
 	if (part('game')) {
 		// The game's rules: two players are enough, one queue has its own number, and one map is played everywhere.
-		await go(desk, '/game');
+		await go(desk, `${chicago}/game`);
 		await button(desk, '2').click();
 		await expect(desk, 'all players together, not per team');
 		await shot(desk, 'd13-two');
@@ -373,29 +373,29 @@ try {
 		await button(desk, 'Force this map').last().click();
 		await expect(desk, 'Every queue plays Map H');
 		await shot(desk, 'd13-changed', true);
-		await go(hand, '/game');
+		await go(hand, `${chicago}/game`);
 		await button(hand, 'Change Casual').click();
 		await expect(hand, 'Mode 2');
 		await shot(hand, 'p13-queue');
 		await button(hand, 'Close').click();
 		await shot(hand, 'p13-changed', true);
-		await go(desk, '/game/arcade');
+		await go(desk, `${chicago}/game/arcade`);
 		await desk.getByLabel('Group for slot 3').selectOption({ label: 'Duel' });
 		await button(desk, 'Put it into slot 3').click();
 		await button(desk, 'Put it there').click();
 		await expect(desk, 'The Arcade is changed');
 		await expect(desk, '3. Duel');
 		await shot(desk, 'd13-arcade', true);
-		await go(hand, '/game/arcade');
+		await go(hand, `${chicago}/game/arcade`);
 		await shot(hand, 'p13-arcade', true);
-		await go(desk, '/game/season');
+		await go(desk, `${chicago}/game/season`);
 		await button(desk, '30').click();
 		await shot(desk, 'd13-season');
 		await button(desk, 'Play season 30').click();
 		await expect(desk, 'Season 30 runs');
-		await go(hand, '/game/season');
+		await go(hand, `${chicago}/game/season`);
 		await shot(hand, 'p13-season');
-		await go(desk, '/game/rewards');
+		await go(desk, `${chicago}/game/rewards`);
 		await button(desk, '2 ×').click();
 		await expect(desk, 'XP is 2 times the usual');
 		await desk.getByLabel('Code', { exact: true }).fill('welcome');
@@ -407,16 +407,16 @@ try {
 		await button(desk, 'End it').click();
 		await expect(desk, 'OLD-CODE has ended');
 		await shot(desk, 'd13-rewards', true);
-		await go(hand, '/game/rewards');
+		await go(hand, `${chicago}/game/rewards`);
 		await shot(hand, 'p13-rewards', true);
-		await go(desk, '/game/changes');
+		await go(desk, `${chicago}/game/changes`);
 		await expect(desk, 'Arcade slot 3');
 		await shot(desk, 'd13-changes', true);
-		await go(hand, '/game/changes');
+		await go(hand, `${chicago}/game/changes`);
 		await shot(hand, 'p13-changes', true);
 
 		// Switches, and a change of every account.
-		await go(desk, '/game/advanced');
+		await go(desk, `${chicago}/game/advanced`);
 		await desk.getByRole('group', { name: 'Players cannot be hurt' }).getByRole('button', { name: 'On' }).click();
 		await expect(desk, 'spoils real matches');
 		await shot(desk, 'd13-switch');
@@ -432,7 +432,7 @@ try {
 		await button(desk, 'Back up and change all').click();
 		await expect(desk, 'Every account is being changed');
 		await shot(desk, 'd13-advanced', true);
-		await go(hand, '/game/advanced');
+		await go(hand, `${chicago}/game/advanced`);
 		await shot(hand, 'p13-advanced', true);
 		await go(desk, chicago);
 		await expect(desk, 'Players cannot be hurt');
@@ -666,11 +666,29 @@ try {
 		await go(desk, '/players');
 		await shot(desk, 'd02-players');
 
+		// The game's rules are of one server alone: what changes on one stays as it was on the others.
+		const address = async (label) => `/servers/${(await desk.evaluate(async () => (await (await fetch('/api/tokens')).json()).tokens)).find((v) => v.label === label).id}`;
+		const frankfurt = await address('Frankfurt');
+		const full = async (path) => {
+			await go(desk, `${path}/game`);
+			return button(desk, 'Full teams').getAttribute('aria-pressed');
+		};
+		for (const path of [chicago, frankfurt]) if ((await full(path)) !== 'true') problems.push(`${path} does not start with full teams`);
+		await go(desk, `${chicago}/game`);
+		await button(desk, '4').click();
+		await button(desk, 'Save').last().click();
+		await expect(desk, 'Matches start with 4 players');
+		if ((await full(chicago)) !== 'false') problems.push('the change did not reach its server');
+		if ((await full(frankfurt)) !== 'true') problems.push('a change on one server reached another one too');
+		await shot(desk, 'd02-game-of-another');
+		await go(desk, `${await address('Singapore')}/game`);
+		await shot(desk, 'd02-game-offline');
+
 		// Sizes between the two.
 		await go(desk, '/');
 		for (const width of [820, 1000, 1200, 1920]) {
 			await desk.setViewportSize({ width, height: 900 });
-			for (const path of ['/', chicago, '/players', '/game', '/game/arcade', '/game/rewards', `${chicago}/settings`]) {
+			for (const path of ['/', chicago, '/players', `${chicago}/game`, `${chicago}/game/arcade`, `${chicago}/game/rewards`, `${chicago}/settings`]) {
 				await go(desk, path);
 				await shot(desk, `w${width}${path.replace(chicago, '/server').replace(/\//g, '-')}`);
 			}

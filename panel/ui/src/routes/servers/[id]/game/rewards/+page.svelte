@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import { app } from '#lib/app.svelte.ts';
 	import { count, date } from '#lib/format.ts';
 	import { load } from '#lib/load.svelte.ts';
@@ -6,7 +7,7 @@
 	import { endCode } from '#lib/questions.ts';
 	import type { RewardCode, Rewards } from '#lib/types.ts';
 
-	const s = $derived(app.server);
+	const s = $derived(app.servers?.find((v) => v.id === page.params.id));
 	const id = $derived(s?.id);
 	const rewards = load<Rewards>(() => id && `/api/servers/${id}/rewards`);
 	const now = $derived(rewards.value);
