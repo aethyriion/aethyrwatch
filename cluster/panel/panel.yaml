@@ -30,6 +30,7 @@ spec:
             - { name: OIDC_ISSUER, value: "https://auth.aethyrwatch.gg/application/o/panel/" }
             - { name: OIDC_CLIENT_ID, value: panel }
             - { name: IMAGE_REPOSITORY, value: ghcr.io/aethyriion/aethyrwatch-server }
+            - { name: SOURCE_REPOSITORY, value: aethyriion/aethyrwatch } # public: to see the pull request with a new OpenWatch version
             - { name: CLIENT_IP_HEADER, value: Cf-Connecting-Ip } # only cloudflared can reach the port, and Cloudflare sets it
             - { name: BACKUP_ENDPOINT, value: "https://${R2_HOST}" }
             - { name: BACKUP_BUCKET, value: aethyrwatch-backups }
