@@ -144,6 +144,7 @@ CREATE OR REPLACE VIEW stats.edits AS SELECT server, account, at, text FROM play
 DO $$
 BEGIN
   IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'grafana') THEN
+    EXECUTE format('GRANT CONNECT ON DATABASE %I TO grafana', current_database()); -- CloudNativePG takes it from everybody
     GRANT USAGE ON SCHEMA stats TO grafana;
     GRANT SELECT ON ALL TABLES IN SCHEMA stats TO grafana;
   END IF;
