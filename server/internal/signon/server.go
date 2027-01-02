@@ -9,9 +9,11 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/netip"
 	"strings"
@@ -87,9 +89,21 @@ type Config struct {
 	// BarredPath is the file that keeps them, "" for none.
 	Banned     func(account string) bool
 	BarredPath string
-	Log        logx.Logger
-	Rand       io.Reader        // crypto/rand when nil
-	Now        func() time.Time // the system's clock when nil
+	// DeviceStateDir holds realm_id, device_pepper, and barred_devices.json when non-empty.
+	// DeviceStore, if provided directly, overrides DeviceStateDir.
+	DeviceStateDir string
+	DeviceStore    *DeviceStore
+	// BanFeeds subscribes the server to Ed25519-signed federated ban feeds checked via nonce-blinded peer proofs.
+	BanFeeds *BanFeedStore
+	// RequireDeviceTokens refuses integrity consent without anonymized device tokens (and peer proofs for active block-mode feeds).
+	RequireDeviceTokens bool
+	// OnDeviceBlock and OnDeviceFlag are optional audit hooks invoked when incoming device tokens or peer proofs
+	// match a local or federated ban entry for a non-banned account.
+	OnDeviceBlock func(account, matchedAccount, source, reason string)
+	OnDeviceFlag  func(account, matchedAccount, source, reason string)
+	Log           logx.Logger
+	Rand          io.Reader        // crypto/rand when nil
+	Now           func() time.Time // the system's clock when nil
 
 	ExchangeTimeout         time.Duration
 	ChannelTimeout          time.Duration
@@ -179,29 +193,37 @@ type Server struct {
 	ended     map[string]time.Time  // when End last ended each account's sessions, for the exchanges under way then
 	stopped   bool
 	bars      *bars
+	devices   *DeviceStore
+	banFeeds  *BanFeedStore
 	used      map[string]map[string]time.Time // the addresses each account signed in from within usedFor, and when last (Bar)
 	wg        sync.WaitGroup
 }
 
 // session is a signed-in launcher's: the keys its channels are derived from, and what they have used.
 type session struct {
-	id              [idLen]byte
-	account         string
-	joinHost        string // host the launcher dialed for sign-in (no port)
-	gameHost        string // the game server's host for its matches when not joinHost (LoopbackGame)
-	key             []byte
-	transcript      []byte
-	created         time.Time
-	indexes         map[uint32]bool
-	channels        map[*Channel]struct{}
-	policies        int // policy requests answered
-	policyPolls     int // pending policy replies answered
-	probes          int // freeze probes answered
-	consents        int // integrity consent submissions accepted
-	loopbackGames   int // loopback game requests accepted
-	consentedDigest string
-	ownDLLSHA256    string
-	ended           bool
+	id               [idLen]byte
+	account          string
+	joinHost         string // host the launcher dialed for sign-in (no port)
+	gameHost         string // the game server's host for its matches when not joinHost (LoopbackGame)
+	key              []byte
+	transcript       []byte
+	created          time.Time
+	indexes          map[uint32]bool
+	channels         map[*Channel]struct{}
+	policies         int // policy requests answered
+	policyPolls      int // pending policy replies answered
+	probes           int // freeze probes answered
+	consents         int // integrity consent submissions accepted
+	loopbackGames    int // loopback game requests accepted
+	consentedDigest  string
+	ownDLLSHA256     string
+	loginNonce       []byte                    // per-login 32-byte nonce for blinded federated peer proofs
+	deviceTokens     map[int]string            // RAM-only realm-scoped tokens from kind 9
+	peerProofs       map[string]map[int]string // RAM-only nonce-blinded peer proofs from kind 9
+	peerCheckedStore *BanFeedStore             // BanFeedStore instance for peerCheckedGen
+	peerCheckedGen   uint64                    // BanFeedStore.Generation() last checked (0 = unchecked)
+	peerCheckBlocked bool                      // cached result of CheckPeerProofs at peerCheckedGen
+	ended            bool
 }
 
 // Channel is an opened channel: the sealed connection of one of the game's Battle.net streams, and the account whose
@@ -301,18 +323,152 @@ func NewServer(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
+	devices := cfg.DeviceStore
+	if devices == nil && cfg.DeviceStateDir != "" {
+		devices, err = OpenDeviceStore(cfg.DeviceStateDir, cfg.Now)
+		if err != nil {
+			return nil, err
+		}
+	}
 	s := &Server{
-		cfg: cfg, integrity: normalizeDisclosure(cfg.Integrity), bars: bars, limits: newLimits(cfg), sessions: map[[idLen]byte]*session{}, conns: map[net.Conn]string{},
+		cfg: cfg, integrity: normalizeDisclosure(cfg.Integrity), bars: bars, devices: devices, banFeeds: cfg.BanFeeds,
+		limits: newLimits(cfg), sessions: map[[idLen]byte]*session{}, conns: map[net.Conn]string{},
 		reading: map[string]int{}, channels: map[*Channel]struct{}{}, ended: map[string]time.Time{}, used: map[string]map[string]time.Time{},
 	}
 	s.infoReply = s.serverInfoPayload()
 	return s, nil
 }
 
+// DeviceStore returns the server's device-barring store, or nil when disabled.
+func (s *Server) DeviceStore() *DeviceStore { return s.devices }
+
+// RealmID returns the server's public 32-byte hex realm ID, or empty when device barring is disabled.
+func (s *Server) RealmID() string {
+	if s.devices == nil {
+		return ""
+	}
+	return s.devices.RealmIDHex()
+}
+
+// BanFeeds returns the server's subscribed federated ban feed store, or nil.
+func (s *Server) BanFeeds() *BanFeedStore {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.banFeeds
+}
+
+// SetBanFeeds sets or clears the server's subscribed federated ban feed store.
+func (s *Server) SetBanFeeds(store *BanFeedStore) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.banFeeds = store
+}
+
+// BarDevice bars all recently seen anonymized device tokens for a banned account, persists
+// peppered tokens to barred_devices.json, and returns the bucket count and publishable ban_fp[b].
+func (s *Server) BarDevice(account, reason, tier string) (bucketsBarred int, banFPs map[int]string, err error) {
+	if s.devices == nil {
+		return 0, nil, nil
+	}
+	return s.devices.BarDevice(account, reason, tier)
+}
+
+// UnbarDevice removes all barred device entries for account and marks their IDs removed for bans.json.
+func (s *Server) UnbarDevice(account string) (int, error) {
+	if s.devices == nil {
+		return 0, nil
+	}
+	return s.devices.UnbarDevice(account)
+}
+
+func (s *Server) recordAndEvaluateDevice(account, source string, loginNonce []byte, deviceTokens map[int]string, peerProofs map[string]map[int]string, banFeeds *BanFeedStore) (peerChecked bool, peerGen uint64, peerBlocked bool) {
+	if s.devices != nil && len(deviceTokens) > 0 {
+		s.devices.RecordSeen(account, deviceTokens)
+		if s.banned(account) && s.devices.Follows(account) {
+			if n, _, err := s.devices.BarDeviceTokens(account, "followed banned account", "", deviceTokens); err != nil {
+				s.cfg.Log.Warnf("[signon] %s device could not be barred for banned account %q: %v", source, account, err)
+			} else if n > 0 {
+				s.cfg.Log.Infof("[signon] %s barred %d device buckets for banned account %q", source, n, account)
+			}
+		}
+	}
+	if s.banned(account) {
+		return false, 0, false
+	}
+	if s.devices != nil && len(deviceTokens) > 0 {
+		if matched, hardBlock, softFlag := s.devices.CheckDevice(deviceTokens); hardBlock {
+			s.limited("device bar "+source+" "+account, "[signon] %s device of %q hard-blocked (matches barred %q)", source, account, matched)
+			if s.cfg.OnDeviceBlock != nil {
+				s.cfg.OnDeviceBlock(account, matched, source, "local barred device match")
+			}
+			return false, 0, false
+		} else if softFlag {
+			s.limited("device flag "+source+" "+account, "[signon] %s device of %q soft-flagged (1-bucket match with barred %q)", source, account, matched)
+			if s.cfg.OnDeviceFlag != nil {
+				s.cfg.OnDeviceFlag(account, matched, source, "local 1-bucket device match")
+			}
+		}
+	}
+	if banFeeds != nil && len(peerProofs) > 0 && len(loginNonce) > 0 {
+		gen := banFeeds.Generation()
+		hit, block := banFeeds.CheckPeerProofs(loginNonce, peerProofs)
+		blocked := block && hit != nil
+		if hit != nil {
+			reason := fmt.Sprintf("federated feed %q entry %s", hit.Publisher, hit.EntryID)
+			if block {
+				s.limited("feed bar "+source+" "+account, "[signon] %s device of %q hard-blocked by %s", source, account, reason)
+				if s.cfg.OnDeviceBlock != nil {
+					s.cfg.OnDeviceBlock(account, hit.EntryID, source, reason)
+				}
+			} else {
+				s.limited("feed flag "+source+" "+account, "[signon] %s device of %q soft-flagged by %s", source, account, reason)
+				if s.cfg.OnDeviceFlag != nil {
+					s.cfg.OnDeviceFlag(account, hit.EntryID, source, reason)
+				}
+			}
+		}
+		return true, gen, blocked
+	}
+	return false, 0, false
+}
+
+func (s *Server) checkChannelDeviceBarred(account, source string, loginNonce []byte, deviceTokens map[int]string, peerProofs map[string]map[int]string, banFeeds *BanFeedStore, peerChecked, peerBlocked bool) (barred, computedPeer, computedBlocked bool) {
+	if s.banned(account) {
+		return false, false, false
+	}
+	if s.devices != nil && len(deviceTokens) > 0 {
+		if matched, hardBlock, _ := s.devices.CheckDevice(deviceTokens); hardBlock {
+			s.limited("barred device channel "+source+" "+account, "[signon] %s channel of %q refused: device matches barred account %q", source, account, matched)
+			return true, false, false
+		}
+	}
+	if banFeeds != nil {
+		if peerChecked {
+			if peerBlocked {
+				s.limited("feed barred channel "+source+" "+account, "[signon] %s channel of %q refused: federated ban feed match", source, account)
+				return true, false, false
+			}
+			return false, false, false
+		}
+		if len(peerProofs) > 0 && len(loginNonce) > 0 {
+			hit, block := banFeeds.CheckPeerProofs(loginNonce, peerProofs)
+			blocked := block && hit != nil
+			if blocked {
+				s.limited("feed barred channel "+source+" "+account, "[signon] %s channel of %q refused: federated ban feed %q entry %s", source, account, hit.Publisher, hit.EntryID)
+			}
+			return blocked, true, blocked
+		}
+	}
+	return false, false, false
+}
+
 // Serve answers the connections of l until ctx ends, then closes them and the channels it opened and returns once they
 // are done: nil when ctx ended, else the listener's error.
 func (s *Server) Serve(ctx context.Context, l net.Listener) error {
+	serveCtx, cancelServe := context.WithCancel(ctx)
+	defer cancelServe()
 	closeAll := func() {
+		cancelServe()
 		l.Close()
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -326,6 +482,24 @@ func (s *Server) Serve(ctx context.Context, l net.Listener) error {
 	}
 	stop := context.AfterFunc(ctx, closeAll)
 	defer stop()
+	if s.devices != nil {
+		s.wg.Add(1)
+		go func() {
+			defer s.wg.Done()
+			ticker := time.NewTicker(time.Hour)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-serveCtx.Done():
+					return
+				case <-ticker.C:
+					if _, err := s.devices.PruneExpired(); err != nil {
+						s.cfg.Log.Warnf("[signon] pruning expired barred devices failed: %v", err)
+					}
+				}
+			}
+		}()
+	}
 	s.cfg.Log.Infof("[signon] sign-in listening on %s", l.Addr())
 	for {
 		conn, err := l.Accept()
@@ -628,6 +802,17 @@ func (s *Server) signIn(conn net.Conn, accepted time.Time) {
 			w.ServerProtocol = CurrentServerProtocol
 		}
 	}
+	if w.RealmID == "" && s.devices != nil {
+		w.RealmID = s.devices.RealmIDHex()
+	}
+	if bf := s.BanFeeds(); len(w.PeerRealms) == 0 && bf != nil {
+		w.PeerRealms = bf.PeerRealms()
+	}
+	if w.LoginNonce == "" && (w.RealmID != "" || len(w.PeerRealms) > 0) {
+		if nonce := s.sessionLoginNonce(id); len(nonce) > 0 {
+			w.LoginNonce = hex.EncodeToString(nonce)
+		}
+	}
 	welcome, err := w.Bytes()
 	if err != nil {
 		s.EndSession(id)
@@ -706,9 +891,32 @@ func (s *Server) newSession(account, joinHost string, key, transcript []byte, be
 	if _, taken := s.sessions[id]; taken {
 		return id, errors.New("a session id came up twice")
 	}
+	var loginNonce []byte
+	if s.devices != nil || s.banFeeds != nil {
+		loginNonce = make([]byte, 32)
+		if _, err := rand.Read(loginNonce); err != nil {
+			return id, fmt.Errorf("no random login nonce: %w", err)
+		}
+	}
 	s.sessions[id] = &session{id: id, account: account, joinHost: joinHost, key: key, transcript: transcript, created: now,
-		indexes: map[uint32]bool{}, channels: map[*Channel]struct{}{}}
+		indexes: map[uint32]bool{}, channels: map[*Channel]struct{}{}, loginNonce: loginNonce}
 	return id, nil
+}
+
+func (s *Server) sessionLoginNonce(id [idLen]byte) []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess := s.sessions[id]
+	if sess == nil {
+		return nil
+	}
+	if len(sess.loginNonce) == 0 {
+		nonce := make([]byte, 32)
+		if _, err := rand.Read(nonce); err == nil {
+			sess.loginNonce = nonce
+		}
+	}
+	return append([]byte(nil), sess.loginNonce...)
 }
 
 // validJoinHost is a host name or IPv4 for lobby/game dials: no port, slash, or spaces.
@@ -793,7 +1001,7 @@ func (s *Server) openChannel(conn net.Conn) (*Channel, bool) {
 	if live {
 		account, joinHost = sess.account, sess.joinHost
 		consentDigest, ownDLL = sess.consentedDigest, sess.ownDLLSHA256
-		if s.requiresIntegrityConsentLocked() && sess.consentedDigest != s.integrity.Digest {
+		if (s.requiresIntegrityConsentLocked() && sess.consentedDigest != s.integrity.Digest) || s.requiresDeviceIdentityMissingLocked(sess) {
 			missingConsent = true
 			live = false
 		} else {
@@ -809,8 +1017,8 @@ func (s *Server) openChannel(conn net.Conn) (*Channel, bool) {
 		s.limited("channel "+source, "[signon] %s a channel of no live session, or one over its limits, refused", source)
 		return nil, false
 	}
-	if s.barred(source, sess.account) {
-		s.limited("barred channel "+source, "[signon] %s a channel of %q refused: a banned account used this address", source, sess.account)
+	if s.barred(source, account) {
+		s.limited("barred channel "+source, "[signon] %s a channel of %q refused: a banned account used this address", source, account)
 		return nil, false
 	}
 	keys, err := securechan.DeriveKeys(key, transcript, index)
@@ -829,15 +1037,62 @@ func (s *Server) openChannel(conn net.Conn) (*Channel, bool) {
 	}
 	ch := &Channel{Conn: sealed, account: account, joinHost: joinHost, consentDigest: consentDigest, ownDLLSHA256: ownDLL}
 	copy(ch.packageID[:], first[:n])
+
+	s.mu.Lock()
+	if sess.ended || !s.roomLocked(sess, index) || s.stopped ||
+		(s.requiresIntegrityConsentLocked() && sess.consentedDigest != s.integrity.Digest) ||
+		s.requiresDeviceIdentityMissingLocked(sess) {
+		s.mu.Unlock()
+		return nil, false
+	}
+	// Consume index once the session proof succeeded so a barred or malicious session
+	// cannot replay the same index=0 in an infinite loop.
+	sess.indexes[index] = true
+	loginNonce := append([]byte(nil), sess.loginNonce...)
+	deviceTokens := maps.Clone(sess.deviceTokens)
+	banFeeds := s.banFeeds
+	var peerGen uint64
+	var peerChecked, peerBlocked bool
+	var peerProofs map[string]map[int]string
+	if banFeeds != nil {
+		peerGen = banFeeds.Generation()
+		if sess.peerCheckedStore == banFeeds && sess.peerCheckedGen == peerGen {
+			peerChecked = true
+			peerBlocked = sess.peerCheckBlocked
+		} else if len(sess.peerProofs) > 0 && len(loginNonce) > 0 {
+			peerProofs = make(map[string]map[int]string, len(sess.peerProofs))
+			for r, m := range sess.peerProofs {
+				peerProofs[r] = maps.Clone(m)
+			}
+		}
+	}
+	consentSeq := sess.consents
+	s.mu.Unlock()
+
+	barred, computedPeer, computedBlocked := s.checkChannelDeviceBarred(account, source, loginNonce, deviceTokens, peerProofs, banFeeds, peerChecked, peerBlocked)
+	if computedPeer {
+		s.mu.Lock()
+		if cur := s.sessions[id]; cur == sess && !cur.ended && cur.consents == consentSeq {
+			cur.peerCheckedStore = banFeeds
+			cur.peerCheckedGen = peerGen
+			cur.peerCheckBlocked = computedBlocked
+		}
+		s.mu.Unlock()
+	}
+	if barred {
+		return nil, false
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if sess.ended || !s.roomLocked(sess, index) || s.stopped || (s.requiresIntegrityConsentLocked() && sess.consentedDigest != s.integrity.Digest) {
+	if sess.ended || s.stopped || len(sess.channels) >= s.cfg.ChannelsPerSession ||
+		(s.requiresIntegrityConsentLocked() && sess.consentedDigest != s.integrity.Digest) ||
+		s.requiresDeviceIdentityMissingLocked(sess) {
 		return nil, false
 	}
 	ch.consentDigest = sess.consentedDigest
 	ch.ownDLLSHA256 = sess.ownDLLSHA256
 	s.remember(sess.account, source)
-	sess.indexes[index] = true
 	sess.channels[ch] = struct{}{}
 	s.channels[ch] = struct{}{}
 	if err := conn.SetDeadline(time.Time{}); err != nil {

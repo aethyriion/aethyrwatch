@@ -140,6 +140,9 @@ func (t TeamSettings) Allows(hero uint64) bool {
 // SpectatorTeam is the team of a custom game's spectator (PlayerSpec.Team): in the match with no team and no hero.
 const SpectatorTeam = -1
 
+// OtherTeam asks ForceTeam for the team the player is not on.
+const OtherTeam = -2
+
 // AITeam is a team of the AI (0 the first team, 1 the second) and the difficulty level of the card that gave it (1 to 3).
 type AITeam struct {
 	Team  int `json:"team"`
@@ -178,6 +181,9 @@ type PlayerSpec struct {
 	Rank       *Rank  `json:"rank,omitempty"`
 	// Admin: the account is an admin. A match it is in is never cancelled to make room for another admin's.
 	Admin bool `json:"admin,omitempty"`
+	// With is the account whose match an admin's .forcejoin put the player in; 0: none. Such a player takes no place of the match, may play
+	// any hero, and neither its leave nor its result counts.
+	With uint64 `json:"with,omitempty"`
 	// Card is the player's card as the lobby shows it, a JAM value the game server forwards to the
 	// players' loading screens. It is opaque here, kept as JSON so large numbers survive.
 	Card json.RawMessage `json:"card,omitempty"`
@@ -618,6 +624,8 @@ type Left struct {
 	// one a team left empty) and this player sent home, or the player left a ranked match whose other team was gone: no leave and no
 	// rating for it.
 	Cancelled bool `json:"cancelled,omitempty"`
+	// Unseated: an admin who force-joined without taking a match seat; leaving never counts for anyone or triggers safe-to-leave.
+	Unseated bool `json:"unseated,omitempty"`
 	// NoShow: the player's game never connected in the time the game server keeps its seat.
 	NoShow bool `json:"no_show,omitempty"`
 	// Conn is the Handoff.Conn of the seat, as a player whose game went silent may have another in the match by now; 0 when it is not known.

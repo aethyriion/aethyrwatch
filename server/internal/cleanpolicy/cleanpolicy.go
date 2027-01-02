@@ -33,7 +33,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -453,18 +452,7 @@ func Verify(root string, p Policy) ([]string, error) {
 }
 
 func hashFile(full string, buf []byte) (File, error) {
-	f, err := os.Open(full)
-	if err != nil {
-		return File{}, err
-	}
-	defer f.Close()
-	h := sha256.New()
-	// Hide File.WriteTo so CopyBuffer uses the worker's buffer.
-	n, err := io.CopyBuffer(h, struct{ io.Reader }{f}, buf)
-	if err != nil {
-		return File{}, err
-	}
-	return File{Size: n, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
+	return hashFileProgress(context.Background(), full, buf, nil)
 }
 
 // Allowed reports whether the slash path rel matches one of the patterns, without regard to letter case: "**" matches

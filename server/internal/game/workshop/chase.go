@@ -52,14 +52,25 @@ func (x *Executor) chaseAction(name string, c Call, ev Event) bool {
 		if len(args) == 0 {
 			return true
 		}
-		targets = entitiesOfValue(args[0].Eval(ev))
+		val := args[0].Eval(ev)
+		if x.evalOver() {
+			return true
+		}
+		targets = entitiesOfValue(val)
 		args = args[1:]
 	}
 	if len(args) == 0 {
 		return true
 	}
-	key := int(expr.EntityVarKey(int(num(args[0].Eval(ev)))))
+	keyVal := args[0].Eval(ev)
+	if x.evalOver() {
+		return true
+	}
+	key := int(expr.EntityVarKey(int(num(keyVal))))
 	for _, e := range targets {
+		if !x.spendEval(1) {
+			return true
+		}
 		k := [2]uint64{uint64(e), uint64(key)}
 		if kind.stop {
 			delete(x.chases, k)
@@ -70,12 +81,31 @@ func (x *Executor) chaseAction(name string, c Call, ev Event) bool {
 		}
 		// the inputs keep the rule's Event Player ("The Player executing this Rule"), not the chased player's or settings entity
 		ch := &chase{entity: e, key: key, dest: Freeze(args[1], ev), amount: Freeze(args[2], ev), rate: kind.rate, ev: ev}
+		if x.evalOver() {
+			return true
+		}
 		if len(args) > 3 {
-			if m, ok := args[3].Eval(ev).(expr.Asset); ok && x.noneMembers[m.GUID] {
-				ch.dest, ch.amount = Literal{V: ch.dest.Eval(ch.ev)}, Literal{V: ch.amount.Eval(ch.ev)}
+			reevalArg := args[3].Eval(ev)
+			if x.evalOver() {
+				return true
+			}
+			if m, ok := reevalArg.(expr.Asset); ok && x.noneMembers[m.GUID] {
+				destV := ch.dest.Eval(ch.ev)
+				if x.evalOver() {
+					return true
+				}
+				amtV := ch.amount.Eval(ch.ev)
+				if x.evalOver() {
+					return true
+				}
+				ch.dest, ch.amount = Literal{V: destV}, Literal{V: amtV}
 			}
 		}
-		ch.left = num(ch.amount.Eval(ch.ev))
+		leftV := ch.amount.Eval(ch.ev)
+		if x.evalOver() {
+			return true
+		}
+		ch.left = num(leftV)
 		if x.chases == nil {
 			x.chases = map[[2]uint64]*chase{}
 		}
@@ -105,14 +135,26 @@ func entitiesOfValue(v expr.Value) []uint32 {
 func (x *Executor) stepChases() {
 	const tick = 1 / ticksPerSecond
 	for k, ch := range x.chases {
+		if !x.spendEval(1) {
+			break
+		}
 		cur, _ := x.Vars.PlayerVar(ch.entity, ch.key)
 		if ch.entity == x.Vars.Entity {
 			cur = x.Vars.EntityVar(ch.entity, ch.key)
 		}
-		dest := ch.dest.Eval(ch.ev)
+		ev := ch.ev
+		ev.X = x
+		dest := ch.dest.Eval(ev)
+		if x.evalOver() {
+			break
+		}
 		var next expr.Value
 		if ch.rate {
-			next = chaseToward(cur, dest, num(ch.amount.Eval(ch.ev))*tick)
+			amt := ch.amount.Eval(ev)
+			if x.evalOver() {
+				break
+			}
+			next = chaseToward(cur, dest, num(amt)*tick)
 		} else {
 			if ch.left <= tick {
 				next = chaseValueOf(dest)

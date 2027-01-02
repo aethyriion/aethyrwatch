@@ -34,13 +34,15 @@ import (
 // (or of an NPC of the install: .bot list [page] names them; a difficulty gives a mission's unit its stats there) on the other team, or the player's with self, in front of the
 // player, and steers it with 1 (.puppet takes the bot under the crosshair, and gives it back; .bot remove takes it away),
 // .bots off takes the player's bots away, and .forcemap <name> sets the map every queue plays
-// (.forcemap none gives the choice back, .forcemap alone says which map it is), and .team attack|defend|none is the side
+// (.forcemap none gives the choice back, .forcemap alone says which map it is), .forcejoin <player> <0|1> puts the admin in the match of any
+// player and .forcejoingroup <player> in its group (forcejoin.go), .team alone changes sides at once, and .team attack|defend|none, the side
 // the player plays in the modes with an attacking and a defending team, now and in its next matches, and .team1 and .team2, which
 // move the player to that team (team.go). .kick, .silence, .suspend, .ban and .testban act on another player's account, and
 // .unsilence, .unsuspend and .unban lift that (moderate.go). .rename, .border and .resetlevels change players' cards (card.go).
 // .endgame ends the match (endgame.go), .theme sets everyone's event (theme.go), .que searches a mode for the player's group
-// (que.go) and .gmmode marks the player's name (gmmode.go). The commands are for the players the server allows them
-// (Server.ChatCommands); from anyone else they are ordinary text. Those players have a chat channel of their own too, the Staff
+// (que.go), .disablesrrestrict lifts the SR limits of groups (competitive.go), .noinvalid lets a custom game, and .selfnoinvalid the
+// player's own, take any map in any mode (anysetup.go) and .gmmode marks the player's name (gmmode.go). The commands are for the
+// players the server allows them (Server.ChatCommands); from anyone else they are ordinary text. Those players have a chat channel of their own too, the Staff
 // room (staff.go). The test switches are no command: only the local admin surface sets them.
 
 const botReply = "%s, I hear you: %s"
@@ -96,8 +98,7 @@ func chat(sess *lobby.Session, value jamcodec.Message) {
 		return
 	}
 	starred, blocked := readLine(s, text)
-	if blocked {
-		refuseWords(sess, "chat")
+	if blocked && refuseWords(sess, "chat") {
 		return
 	}
 	deliverChat(s, members, channel, sess.Account(), text, starred, int(jamcodec.UintAt(value, "+0xB8")))
@@ -279,6 +280,12 @@ var matchCommands = map[string]func(ctx context.Context, sess *lobby.Session, re
 	"theme":       themeCommand,
 	"que":         queCommand,
 	"gmmode":      gmModeCommand,
+
+	"disablesrrestrict": anySpreadCommand,
+	"noinvalid":         anySetupCommand,
+	"selfnoinvalid":     selfAnySetupCommand,
+
+	"forcejoin": forceJoinCommand, "forcejoingroup": forceJoinGroupCommand,
 }
 
 // matchCommand runs a match command. It returns false when it is not one, so the text goes out as chat. The log has the
@@ -349,11 +356,14 @@ func forceMapCommand(_ context.Context, sess *lobby.Session, rest string) answer
 }
 
 // teamUsage is how .team is used.
-const teamUsage = "Use .team attack, .team defend or .team none."
+const teamUsage = "Use .team in a match to change sides at once, or .team attack or .team defend (.team none: no choice)."
 
 // teamCommand keeps the side the player asks for and, in a match, moves the player to it. In the menu it counts for the next
 // match.
 func teamCommand(ctx context.Context, sess *lobby.Session, rest string) answer {
+	if rest == "" {
+		return switchTeamCommand(ctx, sess)
+	}
 	side, ok := gamehost.ParseSide(rest)
 	if !ok {
 		return answer{teamUsage, commandUsage}
@@ -456,13 +466,23 @@ func playerInMatch(ctx context.Context, sess *lobby.Session, typed string) (*acc
 	if mine == nil {
 		return nil, notInMatch
 	}
+	a, refusal := onlinePlayer(s, typed, func(a *accounts.Account) bool {
+		in, err := s.Game.PlayerOf(ctx, a.ID)
+		return err == nil && in != nil && in.Match == mine.Match
+	})
+	if a == nil && refusal.reply == "" {
+		return nil, answer{fmt.Sprintf("No player called '%s' in your match.", typed), commandUsage}
+	}
+	return a, refusal
+}
+
+// onlinePlayer is the player online that fits and whose name, shown or the account's, starts with the typed text, in any letter case; a
+// whole shown name goes before a start. With several (nil), the answer says so; with none it is empty.
+func onlinePlayer(s *lobby.Server, typed string, fit func(*accounts.Account) bool) (*accounts.Account, answer) {
 	start, _, _ := strings.Cut(strings.ToLower(typed), "#") // a BattleTag's number
 	var fits []*accounts.Account
 	for _, a := range s.Social.Online() {
-		if a.Virtual || !strings.HasPrefix(strings.ToLower(a.Profile.PlayerName), start) && !strings.HasPrefix(strings.ToLower(a.Name), start) {
-			continue
-		}
-		if in, err := s.Game.PlayerOf(ctx, a.ID); err != nil || in == nil || in.Match != mine.Match {
+		if a.Virtual || !strings.HasPrefix(strings.ToLower(a.Profile.PlayerName), start) && !strings.HasPrefix(strings.ToLower(a.Name), start) || !fit(a) {
 			continue
 		}
 		if accounts.SameName(a.Profile.PlayerName, start) {
@@ -474,7 +494,7 @@ func playerInMatch(ctx context.Context, sess *lobby.Session, typed string) (*acc
 		return fits[0], answer{}
 	}
 	if len(fits) == 0 {
-		return nil, answer{fmt.Sprintf("No player called '%s' in your match.", typed), commandUsage}
+		return nil, answer{}
 	}
 	names := make([]string, len(fits))
 	for i, a := range fits {
@@ -868,8 +888,7 @@ func whisper(sess *lobby.Session, value jamcodec.Message) {
 		return
 	}
 	starred, blocked := readLine(s, text)
-	if blocked {
-		refuseWords(sess, "whisper")
+	if blocked && refuseWords(sess, "whisper") {
 		return
 	}
 	sess.Logf("[whisper] %s -> %s: %d characters", sess.Account().Name, target.Name, utf8.RuneCountInString(text))

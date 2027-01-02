@@ -85,7 +85,7 @@ channel; the game opens an admin's chat on Staff first.
 | `.bot list [page]` | List the hero and NPC identifiers the install holds |
 | `.bot remove` | Remove the hero bot under your crosshair |
 | `.bots off` | Remove every hero bot you spawned |
-| `.hero <hero> [player] [difficulty]` | Play the hero, an NPC or a robot, named as for `.bot`; with the start of a player's name, that player of your match plays it. The difficulty is as for `.bot`: `.hero 1ba Xref legendary`. Each has the communication wheel (HELLO and the others); a voice only where the game gives the NPC one |
+| `.hero <hero> [player] [difficulty]` | Play the hero, an NPC or a robot, named as for `.bot`; with the start of a player's name, that player of your match plays it. A role queue's role does not hold it back. The difficulty is as for `.bot`: `.hero 1ba Xref legendary`. Each has the communication wheel (HELLO and the others); a voice only where the game gives the NPC one |
 | `.heal` | Fill your hero's health |
 | `.nano [player]` | Nano Boost on you, or on the named player of your match, until the command is used again |
 | `.dmgboost` | Mercy's damage boost on you, until the command is used again |
@@ -111,7 +111,13 @@ channel; the game opens an admin's chat on Staff first.
 | `.endgame [victory\|defeat\|draw\|cheat]` | End the match now: your team wins, loses or draws (left out: a draw). `cheat` cancels it: no result, no replay, and each player reads that a cheater was found |
 | `.theme <event\|off>` | Run an event (`halloween`, `lunar`, `winter`, `summer`, `anniversary`, `archives`) for every account; connected players get it at once. `.theme` alone lists every event |
 | `.que <mode> [difficulty] [all]` | Search `uprising`, `retribution`, `stormrising`, `junkensteins` or `endless` with your group. The difficulty is `normal` when left out; `all` is All Heroes |
-| `.gmmode` | Your name in chat is red with the Overwatch logo, for the others and for you, until the command is used again |
+| `.disablesrrestrict` | A group can queue for competitive however far apart the SR of its players is, for everyone, until the command is used again or the server stops. Group members show no rank to each other meanwhile |
+| `.noinvalid` | The custom game you are in takes any map in any mode, until the command is used again. Without it a custom game takes the maps and modes that go together. The owner needs the launcher of this version: the game checks the settings itself. On a map that is not made for the mode, the mode's own rules do not run |
+| `.selfnoinvalid` | The same for every custom game you own, until the command is used again |
+| `.gmmode` | GM mode, until the command is used again: your name in chat is red with the Overwatch logo, for the others and for you. You can join any group and any custom game, with no invite and not as a friend, and nobody can remove you from one. The word filter stops none of your lines; a player whose own filter is on sees asterisks |
+| `.forcejoingroup <player>` | In GM mode: go into the player's group at once, and into the custom game it is in. A group still has 6 places |
+| `.forcejoin <player> <0\|1>` | Go into the match of a player at once, whatever it is: `1` on its team, `0` against it. You take no place of the match, may play any hero, and your leave and your result count for nothing. On the enemy side of a mission you come in behind the player |
+| `.team` | Change to the other team of your match at once, full or not. Your hero stays where it stands. `.team attack` and `.team defend` choose a side |
 | `.puppet` | Steer the bot under your crosshair: not available yet (docs/KNOWN-GAPS.md, gap-pr79) |
 
 The boosts (`.nano` to `.infammo`) are refused in a competitive match.

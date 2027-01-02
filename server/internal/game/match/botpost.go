@@ -369,7 +369,7 @@ func (m *Match) stepTeamPlan(team int, s *teamSense) {
 	}
 	var lead *Player
 	for _, p := range m.players {
-		if p.team == team && p.bot != nil && p.bot.fill && p.hasBody && p.mover != nil && !m.combat.IsDead(p) {
+		if p.team == team && p.bot != nil && p.bot.fill && !p.bot.pocket && p.hasBody && p.mover != nil && !m.combat.IsDead(p) {
 			lead = p
 			break
 		}

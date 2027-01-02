@@ -431,7 +431,13 @@ func (r *route) cleanSince(now time.Time) time.Duration {
 // best first), until ctx ends; it then closes its sockets. n is how many fresh sockets a re-pick times. Probe answers
 // are never passed to the game.
 func Bridge(ctx context.Context, local Conn, routes []Conn, server netip.AddrPort, n int, log logx.Logger) {
-	b := &bridge{local: local, server: server, n: n, log: log, lastMove: time.Now()}
+	BridgeWithGuard(ctx, local, routes, server, n, log, nil)
+}
+
+// BridgeWithGuard is Bridge with an optional read-only outbound anti-cheat guard inspecting client->server UDP
+// datagrams without disrupting or reordering normal traffic.
+func BridgeWithGuard(ctx context.Context, local Conn, routes []Conn, server netip.AddrPort, n int, log logx.Logger, guard *Guard) {
+	b := &bridge{local: local, server: server, n: n, log: log, guard: guard, lastMove: time.Now()}
 	b.heard.Store(time.Now().UnixNano())
 	for _, c := range routes {
 		r := newRoute(c)
@@ -457,6 +463,7 @@ type bridge struct {
 	server netip.AddrPort
 	n      int
 	log    logx.Logger
+	guard  *Guard
 	wg     sync.WaitGroup
 	game   atomic.Pointer[netip.AddrPort]
 	heard  atomic.Int64 // unix nanoseconds of the game's last datagram
@@ -479,6 +486,9 @@ func (b *bridge) fromGame() {
 			continue // a reset from an earlier send (Windows)
 		}
 		b.game.Store(&from)
+		if b.guard != nil {
+			b.guard.Inspect(buf[:n])
+		}
 		b.mu.Lock()
 		b.heard.Store(time.Now().UnixNano())
 		_, _ = b.routes[0].c.Write(buf[:n])

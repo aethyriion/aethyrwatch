@@ -20,21 +20,33 @@ python3 tools/build.py # OpenWatchServer, OpenWatchServer.exe, openwatch.exe, Op
 
 If the distro’s Go package is older than 1.27.2, install Go from https://go.dev/dl/ and put it on `PATH`.
 
-## Proton stack (for `join` / `play`)
+## GUI launcher (`OpenWatchLauncher.exe`) under Proton / umu-launcher
 
-`tools/OpenWatchLauncher` (also installed as `build/OpenWatchLauncher`) runs `openwatch.exe` under **GE-Proton** inside **SteamLinuxRuntime_4**.
-It uses `build/openwatch.exe` in the repo, or `openwatch.exe` beside the script.
-The public launcher zip does not ship a Linux folder. It installs nothing; you set the pieces up once.
-With no arguments it reads `OpenWatchLauncher.env` beside the script and joins.
+`OpenWatchLauncher.exe` is self-contained (with `openwatch.dll` embedded; it does not need `openwatch.exe`). You can run it directly on Linux via `umu-launcher`, Lutris, Faugus, or Steam:
 
-Defaults (override with env vars):
+- **With `umu-launcher` / Lutris / Faugus (recommended):** Point your launcher at `OpenWatchLauncher.exe` with a dedicated prefix (for example `~/.local/share/openwatch/prefix`), `GAMEID=umu-0`, and **GE-Proton** (11+ recommended) or **Proton Experimental**.
+- **From a terminal:** Place `OpenWatchLauncher.exe` beside `tools/OpenWatchLauncher` (or in `build/`) and run `./tools/OpenWatchLauncher --gui` (or `./tools/OpenWatchLauncher` with no `OpenWatchLauncher.env` present). The wrapper automatically uses `umu-run` when installed (with `GAMEID=umu-0` and a dedicated XDG prefix `~/.local/share/openwatch/prefix` outside Steam's `compatdata`), falling back to Steam Linux Runtime + Proton if `umu-run` is not installed.
+- **Through Steam:** Add `OpenWatchLauncher.exe` as a Non-Steam Game, enable **Force the use of a specific Steam Play compatibility tool**, and select **GE-Proton** or **Proton Experimental**.
 
-| Piece | Default path | Env |
+Proton tips:
+- Clicking **Browse…** in Settings automatically opens in your Linux home directory (`Z:\home\...`), and pasting a Linux path like `/home/user/Games/Overwatch/_retail_/Overwatch.exe` automatically translates to `Z:\...`.
+- If your Linux window manager or Wayland compositor has trouble dragging the custom frameless title bar, set `OPENWATCH_DECORATED=1` (`OPENWATCH_DECORATED=1 %command%`) to use native window decorations.
+
+## Proton stack (for CLI `join` / `play`)
+
+`tools/OpenWatchLauncher` (also installed as `build/OpenWatchLauncher`) runs `OpenWatchLauncher.exe` (with `--gui` or when beside the script without `OpenWatchLauncher.env`) or `openwatch.exe` via **`umu-run`** (preferred when installed) or **GE-Proton** / **Proton Experimental** inside **Steam Linux Runtime**.
+With no arguments and an `OpenWatchLauncher.env` beside the script, it joins via CLI.
+
+Defaults (auto-detected when unset; override with env vars):
+
+| Piece | Auto-detection / Default | Env |
 |---|---|---|
-| Steam | `$HOME/.local/share/Steam` | `STEAM_COMPAT_CLIENT_INSTALL_PATH` |
-| Proton | `$HOME/.steam/root/compatibilitytools.d/GE-Proton11-12-x86_64/proton` | `PROTON` |
-| Runtime | `$STEAM/steamapps/common/SteamLinuxRuntime_4` | `STEAM_LINUX_RUNTIME` |
-| Wine prefix | `$STEAM/steamapps/compatdata/openwatch` | `STEAM_COMPAT_DATA_PATH` |
+| Runner | `umu-run` when on `PATH` (set `OPENWATCH_NO_UMU=1` to bypass), else Steam Linux Runtime | `OPENWATCH_NO_UMU` |
+| Game ID | `umu-0` (for `umu-protonfixes` non-Steam compatibility) | `GAMEID` |
+| Wine prefix | `${XDG_DATA_HOME:-$HOME/.local/share}/openwatch/prefix` (outside Steam `compatdata`) | `WINEPREFIX` / `STEAM_COMPAT_DATA_PATH` |
+| Steam | `~/.local/share/Steam`, `~/.steam/steam`, or Flatpak Steam | `STEAM_COMPAT_CLIENT_INSTALL_PATH` |
+| Proton | `GE-Proton11-12`, newest `GE-Proton*`, `Proton - Experimental`, or newest `Proton 9+` | `PROTON` / `PROTONPATH` |
+| Runtime | `SteamLinuxRuntime_4` or `SteamLinuxRuntime_sniper` (only needed without `umu-run`) | `STEAM_LINUX_RUNTIME` |
 
 ### 1. Steam
 

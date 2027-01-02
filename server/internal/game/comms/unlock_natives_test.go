@@ -4,6 +4,9 @@
 package comms_test
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"slices"
 	"testing"
 
@@ -72,5 +75,84 @@ func TestBlizzardsUnlockSwitchIsTheEmoteInSlotZerosTag(t *testing.T) {
 	}
 	if got := ask(loadoutWorld{}, cond); got != false {
 		t.Errorf("an empty loadout answers %v, want false", got)
+	}
+}
+
+// TestIsNativeClassMatchesTablesNative verifies IsNativeClass agrees with Tables.Native for every handled class
+// and that IsNativeClass stays in sync with Tables.Native's switch cases in natives.go.
+func TestIsNativeClassMatchesTablesNative(t *testing.T) {
+	t.Parallel()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "natives.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nativeCases, helperCases int
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil {
+			continue
+		}
+		countCases := func(body *ast.BlockStmt) int {
+			n := 0
+			for _, st := range body.List {
+				if sw, ok := st.(*ast.SwitchStmt); ok {
+					for _, c := range sw.Body.List {
+						if cc, ok := c.(*ast.CaseClause); ok {
+							n += len(cc.List)
+						}
+					}
+				}
+			}
+			return n
+		}
+		switch fn.Name.Name {
+		case "Native":
+			if fn.Recv != nil {
+				nativeCases = countCases(fn.Body)
+			}
+		case "IsNativeClass":
+			if fn.Recv == nil {
+				helperCases = countCases(fn.Body)
+			}
+		}
+	}
+	if nativeCases == 0 || nativeCases != helperCases {
+		t.Fatalf("Tables.Native has %d switch cases, IsNativeClass has %d", nativeCases, helperCases)
+	}
+
+	tables := &comms.Tables{}
+	evalNil := func(any) expr.Value { return nil }
+	handled := []string{
+		stuname.STUConfigVarIsLogicalButtonInCategory,
+		stuname.STUConfigVarGetEmoteSlotfromLogicalButton,
+		stuname.STUConfigVarGetVoiceLinesSlotfromLogicalButton,
+		stuname.STUConfigVarGetSpraySlotfromLogicalButton,
+		stuname.STUConfigVarGetPlayerResponsible,
+		stuname.STUConfigVarGetSelectedSpray,
+		stuname.STUConfigVarGetEquippedEmoteAnimBlendTreeSet,
+		stuname.STUConfigVarEquippedEmote,
+		comms.EquippedUnlockClass,
+		comms.UnlockTagClass,
+	}
+	if len(handled) != nativeCases {
+		t.Fatalf("test list has %d classes, Tables.Native has %d", len(handled), nativeCases)
+	}
+	for _, class := range handled {
+		_, ok := tables.Native(loadoutWorld{}, data.Object{"$": class}, evalNil, 2)
+		if !ok {
+			t.Errorf("Tables.Native(%q) returned handled=false, want true", class)
+		}
+		if !comms.IsNativeClass(class) {
+			t.Errorf("IsNativeClass(%q) = false, want true", class)
+		}
+	}
+	for _, other := range []string{"", "STUConfigVarGetEntityHealth", "STUConfigVarGetOwner"} {
+		if _, ok := tables.Native(loadoutWorld{}, data.Object{"$": other}, evalNil, 2); ok {
+			t.Errorf("Tables.Native(%q) returned handled=true, want false", other)
+		}
+		if comms.IsNativeClass(other) {
+			t.Errorf("IsNativeClass(%q) = true, want false", other)
+		}
 	}
 }

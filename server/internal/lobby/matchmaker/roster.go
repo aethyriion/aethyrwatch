@@ -4,9 +4,11 @@
 package matchmaker
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"maps"
 	"slices"
+	"strings"
 
 	"openwatch/internal/accounts"
 	"openwatch/internal/content"
@@ -197,17 +199,153 @@ type filler struct {
 	avoid    Apart
 	chosen   [][]chosenSeat
 	steps    int
+	// dead holds the points of the search (point) that led to no roster: another way to the same point leads to none either.
+	dead map[string]bool
+	// foe is, per account, the last party with a player it is kept apart from.
+	foe map[uint64]int
+	// left is, per ticket and set of roles (setOf), how many players of the tickets from it on can play a role of the set.
+	left [][]int
+	// kinds are the roles with slots, in order.
+	kinds []int
 }
 
 // fill takes at least goal players from the waiting parties, oldest first: a party always on one team, the
 // emptiest team first, and each player in a role they picked while roles gives the slots.
 func fill(tickets []*Ticket, ruleset Ruleset, capacity []int, roles map[int]int, goal int, avoid Apart) *Roster {
 	f := &filler{tickets: tickets, ruleset: ruleset, capacity: capacity, roles: roles, goal: goal, avoid: avoid,
-		chosen: make([][]chosenSeat, len(capacity))}
+		chosen: make([][]chosenSeat, len(capacity)), dead: map[string]bool{}, foe: foesOf(tickets, avoid),
+		kinds: slices.Sorted(maps.Keys(roles))}
+	f.countLeft()
 	if !f.search(0, 0) {
 		return nil
 	}
 	return f.roster()
+}
+
+// foesOf is, per account of the tickets, the index of the last ticket with a player it is kept apart from.
+func foesOf(tickets []*Ticket, avoid Apart) map[uint64]int {
+	if len(avoid) == 0 {
+		return nil
+	}
+	at := map[uint64]int{}
+	for i, t := range tickets {
+		for _, m := range t.Members {
+			at[m.Account.ID] = i
+		}
+	}
+	foe := map[uint64]int{}
+	for pair := range avoid {
+		a, inA := at[pair[0]]
+		b, inB := at[pair[1]]
+		if inA && inB {
+			foe[pair[0]] = max(foe[pair[0]], b)
+			foe[pair[1]] = max(foe[pair[1]], a)
+		}
+	}
+	return foe
+}
+
+// setOf is the roles with slots that the player picked, a bit for each in the order of the role numbers.
+func (f *filler) setOf(m Member) int {
+	set := 0
+	for i, r := range f.kinds {
+		if slices.Contains(m.picks(), r) {
+			set |= 1 << i
+		}
+	}
+	return set
+}
+
+// countLeft fills left for teams with role slots.
+func (f *filler) countLeft() {
+	if f.ruleset.FreeForAll || len(f.roles) == 0 {
+		return
+	}
+	f.left = make([][]int, len(f.tickets)+1)
+	f.left[len(f.tickets)] = make([]int, 1<<len(f.roles))
+	for i := len(f.tickets) - 1; i >= 0; i-- {
+		f.left[i] = slices.Clone(f.left[i+1])
+		for _, m := range f.tickets[i].Members {
+			can := f.setOf(m)
+			for set := range f.left[i] {
+				if set&can != 0 {
+					f.left[i][set]++
+				}
+			}
+		}
+	}
+}
+
+// short says that the tickets from start on have too few players for the roles the teams still lack, whoever goes where.
+// For a set of roles, a team has no more players without them than it has other slots.
+func (f *filler) short(start int) bool {
+	if f.left == nil {
+		return false
+	}
+	spare := -f.goal
+	for _, c := range f.capacity {
+		spare += c
+	}
+	can := make([][]int, len(f.chosen))
+	for t, team := range f.chosen {
+		for _, s := range team {
+			can[t] = append(can[t], f.setOf(s.member))
+		}
+	}
+	for set := 1; set < len(f.left[start]); set++ {
+		others := 0
+		for i, r := range f.kinds {
+			if set&(1<<i) == 0 {
+				others += f.roles[r]
+			}
+		}
+		lack := 0
+		for t := range f.chosen {
+			need := f.capacity[t] - others
+			for _, c := range can[t] {
+				if c&set != 0 {
+					need--
+				}
+			}
+			lack += max(0, need)
+		}
+		if lack-spare > f.left[start][set] {
+			return true
+		}
+	}
+	return false
+}
+
+// point names all that decides whether the parties from start on can complete the teams chosen so far: each team's size,
+// the roles its players picked, and those of its players whom a party still to come is kept apart from. Which team is
+// which makes no difference. It is empty in a free for all.
+func (f *filler) point(start int) string {
+	if f.dead == nil || f.ruleset.FreeForAll {
+		return ""
+	}
+	teams := make([]string, len(f.chosen))
+	for t, team := range f.chosen {
+		picks := make([]uint64, 0, len(team))
+		var apart []uint64
+		for _, s := range team {
+			picks = append(picks, uint64(f.setOf(s.member)))
+			if last, ok := f.foe[s.member.Account.ID]; ok && last >= start {
+				apart = append(apart, s.member.Account.ID)
+			}
+		}
+		slices.Sort(picks)
+		slices.Sort(apart)
+		name := binary.AppendUvarint(nil, uint64(f.capacity[t]))
+		for _, list := range [][]uint64{picks, apart} {
+			name = binary.AppendUvarint(name, uint64(len(list)))
+			for _, v := range list {
+				name = binary.AppendUvarint(name, v)
+			}
+		}
+		teams[t] = string(name)
+	}
+	slices.Sort(teams)
+	return string(binary.AppendUvarint(nil, uint64(start))) + strings.Join(teams, "")
 }
 
 func picksOf(seats []chosenSeat) [][]int {
@@ -243,6 +381,10 @@ func (f *filler) search(start, count int) bool {
 	if count >= f.goal {
 		return f.ruleset.Mode != guidname.ModeYetiHunter || len(f.chosen) == 2 && len(f.chosen[0]) > 0 && len(f.chosen[1]) > 0
 	}
+	point := f.point(start)
+	if f.dead[point] || f.short(start) {
+		return false
+	}
 	for index := start; index < len(f.tickets); index++ {
 		f.steps++
 		if f.steps > searchLimit {
@@ -262,6 +404,9 @@ func (f *filler) search(start, count int) bool {
 		if found {
 			return true
 		}
+	}
+	if point != "" {
+		f.dead[point] = true
 	}
 	return false
 }

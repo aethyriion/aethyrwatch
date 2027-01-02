@@ -343,6 +343,7 @@ Every file under `cmd/`, `internal/`, `pkg/`, `dll/` and `data/` matches a row h
 | `dll/relay.cpp` | ow-private-server@0ce61e97d6 `relay/owwfd_relay.cpp`, rewritten: the log holds no payload, the table of streams is bounded and cleaned, the pipe has no Nagle delay, the heap is read in chunks under one guard, the method tables are read-only, the receive wait is a setting; the heap's low bound under Wine after coolekuh's `lucio` 5b215a8b (PR 64, this repository) `dll/relay.cpp` | MIT |
 | `dll/warden.*` | new: runtime-configured Warden loader guard (drops lobby message 20820 on group 0x1A9879A4 when armed via OWSB build descriptor; zero client RVAs or code bytes committed) | LicenseRef-OpenWatch-Snapshot-1.0 |
 | `dll/tests/*` | new | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `dll/anysetup.*` | new: shows Co-op, the event modes and the menu maps in the editor of custom games, and every mode with every map for `.noinvalid`, by changes of the client's loaded data (docs/CUSTOM-GAMES.md) | LicenseRef-OpenWatch-Snapshot-1.0 |
 | `internal/game/heroptions/*` | new | LicenseRef-OpenWatch-Snapshot-1.0 |
 | `internal/game/match/herooptions.go`, `herooptions_test.go`, `lucio_wallride_test.go` | new; changed: `lucio_wallride_test.go` TestLucioWallSwitchOnTheJumpIsSent (0x263 n108 is sent while jump is held) | LicenseRef-OpenWatch-Snapshot-1.0 |
 | `internal/game/match/lucio_ride_lift_test.go` | new: the held ride's floor-scaled lift toward the minimum vertical speed | LicenseRef-OpenWatch-Snapshot-1.0 |
@@ -439,6 +440,7 @@ Every file under `cmd/`, `internal/`, `pkg/`, `dll/` and `data/` matches a row h
 | `data/game_queues_174.json` | ow-private-server@0ce61e97d6 `data/game_queues_174.json`; changed: kept each card's name, competitive flag, parent, roles, rule sets, maps and modes, with the season number read from the name; notes and sources left out; `"endorsements": false` on the 14 cards whose install queue card (0C7) has `m_endorsementsEnabled` 0 (absent means on), which keeps the post-match endorse screen off after their matches | MIT |
 | `data/lobby_items_174.json` | ow-private-server@0ce61e97d6 `data/extracted_heroes.json`, `extracted_items.json` and `extracted_general_unlocks.json`, derived: hero ids, names and roles; for each unlock its id, type, rarity, owner, group, box, categories, links and golden flag; no unlock's name or description | MIT |
 | `data/lobby_mapswaps_174.json` | ow-private-server@0ce61e97d6 `data/extracted_maps.json`, derived: each celebration's type, base map and variant | MIT |
+| `data/menu_maps_174.json` | made here from the 1.74 install with `tools/menumaps`: the menu scenes that custom games take as maps, each with its real map, its modes and the spawn points it borrows, by their numbers in that map | LicenseRef-OpenWatch-Snapshot-1.0 |
 | `data/lobby_collection_174.json` | Gibraltar@ccc8a8563c `gibraltar/1.74/data/hero-unlocks-1.74.txt` and `account-unlocks-1.74.txt`, derived: each unlock's id, class, flags and frame level; no prices | MIT |
 | `data/lobby_preload_174.json` | Gibraltar@ccc8a8563c `gibraltar/1.74/data/lobby-lists-1.74.txt`, derived: the client registry's three preload lists | MIT |
 | `internal/jamhandshake/*` | ow-private-server@0ce61e97d6 `go/internal/jamhandshake`; changed: the handshake is keyed by the four 64-byte keys of the client's login service referral looked up by the connection id the client sends first, in place of an all-zero key; refused or weak keys go on like a wrong proof; one deadline for the whole handshake, cleared on return | MIT |
@@ -1369,3 +1371,31 @@ Every file under `cmd/`, `internal/`, `pkg/`, `dll/` and `data/` matches a row h
 | `tools/feedgen/*` | OpenWatch: Ed25519 keygen, signing, and verification CLI for `latest.json` update and server-list feeds | LicenseRef-OpenWatch-Snapshot-1.0 |
 | `tools/winicon.py` | OpenWatch: pure-Python multi-resolution `.ico` and x86-64 COFF `.syso` Windows launcher icon generator | LicenseRef-OpenWatch-Snapshot-1.0 |
 | `tools/test_winicon.py` | OpenWatch: unit tests for `.ico` and `.syso` Windows icon generation | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `cmd/openwatch/fonts/*.ttf` | Google Noto static fallback fonts (`NotoSans-Regular.ttf`, `NotoSansArabic-Regular.ttf`, `NotoSansThai-Regular.ttf`) embedded in the Windows GUI launcher | OFL-1.1 |
+| `cmd/openwatch/launcher_fonts_windows.go` | OpenWatch: embedded Go + Noto font theme with safe lazy on-demand OS allowlisted CJK/symbol fallback (no `fontscan.UseSystemFonts`) | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/game/workshop/words.go` | OpenWatch: file of the names and texts the Workshop reads, for a server with a data pack and no install | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/game/workshop/words_test.go` | OpenWatch: tests of the Workshop words file | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `cmd/wswords/main.go` | OpenWatch: command that writes the Workshop words file from the operator's own install | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/lobby/matchmaker/roster_search_test.go` | OpenWatch: tests of the matchmaker's search with mixed roles and avoided players | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/lobby/handlers/all_roles_switch_test.go` | OpenWatch: tests of the `OW174_ALL_ROLES` switch | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/lobby/handlers/general_match_test.go` | OpenWatch: tests of the `OW174_GENERAL_IN_MATCHES` switch | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/game/script/expr/dag_bounds_test.go` | new: checks depth and node bounds for recursive array walkers on shared-slice DAGs | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/game/observers/dag_bounds_test.go` | new: checks depth and node bounds for snapshot value comparisons on shared-slice DAGs | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/game/workshop/eval_bounds_test.go` | new: checks Workshop array node limits and per-tick expression budget halting | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/deviceid/*` | OpenWatch: zero-PII 4-bucket local hardware/install signal collector and realm-scoped / nonce-blinded HMAC-SHA256 device token derivation | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/signon/barred_devices.go` | OpenWatch: RAM-only 7-day player device token LRU and peppered cheater-only `barred_devices.json` with 180-day auto-expiry and ban-feed export | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/signon/barred_devices_test.go` | OpenWatch: unit tests for anonymized device barring, privacy persistence guarantees, and unban cleanup | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/signon/banfeed.go` | OpenWatch: Ed25519-signed federated ban feed (`bans.json`) verification, polling, rollback protection, and constant-time nonce-blinded peer proof matching | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/signon/banfeed_test.go` | OpenWatch: unit tests for signed federated ban feeds and unlinkable peer-proof verification | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/game/aimstat/spin.go` | OpenWatch: zero-allocation sliding-window live spinbot, raw pSilent, impossible wire pitch, and behavioral soft-aim detector | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/game/aimstat/spin_test.go` | OpenWatch: unit tests and zero-alloc benchmarks for `SpinDetector` and false-positive resistance | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/game/match/anticheat.go` | OpenWatch: live PvP match anti-cheat gate, rolling outgoing damage suppression, and `OnAntiCheat` dispatch | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/lobby/knownmod_test.go` | OpenWatch: multi-version `openwatch.dll` release manifest and Ed25519 signature verification tests | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/app/autoban.go` | OpenWatch: 3-tier automated anti-cheat sanction engine (Tier A/B/C/KickOnly, 24h strikes, admin immunity), signed DLL manifest loader, `anticheat.status` and `banfeed.export` acts | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/app/autoban_test.go` | OpenWatch: unit tests for tiered auto-ban escalation, strike expiry, admin immunity, and DLL manifest verification | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/gameroute/anticheat.go` | OpenWatch: launcher-side local UDP game-traffic guard decrypting own outbound frames via handoff credentials to detect spinbots and impossible wire pitch on any server | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/gameroute/anticheat_test.go` | OpenWatch: unit tests for local `gameroute.Guard` decryption, spinbot/impossible-pitch detection, and handoff re-arming | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/selfupdate/banlist.go` | OpenWatch: Ed25519-signed launcher feed `banlist.json` fetcher, rollback-protected cache, and zero-upload in-RAM local bucket matching | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `internal/selfupdate/banlist_test.go` | OpenWatch: unit tests for signed feed ban list signature verification, caching, rollback rejection, and matching rules | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `cmd/openwatch/banlist_check.go` | OpenWatch: launcher pre-launch zero-upload local ban list check wired to `internal/deviceid` | LicenseRef-OpenWatch-Snapshot-1.0 |
+| `cmd/openwatch/local_anticheat_test.go` | OpenWatch: end-to-end tests for launcher local `38202` tamper interception, `20600` handoff arming, local ban list matching, and process termination | LicenseRef-OpenWatch-Snapshot-1.0 |

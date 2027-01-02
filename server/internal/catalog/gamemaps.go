@@ -100,7 +100,8 @@ type GameMaps struct {
 	modeLabels map[uint64]uint64
 	// variants are the event variants of maps (lobby_mapswaps_174.json, the headers' m_celebrationOverrides), each with its base.
 	variants map[uint64]uint64
-	spawns   sync.Map // spawnKey to []Spawn for map and mode pairs in the install
+	menus    map[uint64]bool // the menu scenes that are played as maps (MenuMap)
+	spawns   sync.Map        // spawnKey to []Spawn for map and mode pairs in the install
 }
 
 type spawnKey struct {
@@ -140,6 +141,20 @@ func LoadGameMaps(dataDir string, install Install) (*GameMaps, error) {
 		}
 	}
 	m.nameMaps()
+	menus, err := LoadMenuMaps(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	m.menus = map[uint64]bool{}
+	for _, menu := range menus {
+		m.menus[menu.GUID] = true
+		l := m.listed[menu.GUID]
+		l.Modes = slices.DeleteFunc(slices.Clone(m.listed[menu.Real].Modes), func(mode [2]string) bool {
+			g, err := guid.Parse(mode[0])
+			return err != nil || !slices.Contains(menu.Modes, g)
+		})
+		m.listed[menu.GUID] = l
+	}
 	return m, nil
 }
 
@@ -148,8 +163,9 @@ func LoadGameMaps(dataDir string, install Install) (*GameMaps, error) {
 // (0x438520, 0x43C490), and checks nothing else of the map, so two kinds of map would show a second time: a menu scene, whose
 // header's m_mapName names a lobby ("Maps\LobbyMaps\Paris_Lobby_Final", a "Paris" in Hybrid), and an event variant with no
 // name of its own whose base is hosted (Numbani 0x751, a second "Numbani" beside 0x1D4). INFERRED: retail's list left them out.
+// The menu scenes that are played as maps (MenuMap) are in it.
 func (m *GameMaps) CustomGameMap(mapGUID uint64) bool {
-	if m.install == nil {
+	if m.install == nil || m.menus[mapGUID] {
 		return true
 	}
 	if strings.Contains(strings.ToLower(m.install.FileName(mapGUID)), "lobby") {
@@ -271,6 +287,9 @@ type MapChoice struct {
 
 // Catalog lists every map of the client's list the install holds (plus the Practice Range), sorted by name.
 func (m *GameMaps) Catalog() []MapChoice {
+	if m == nil {
+		return nil
+	}
 	out := []MapChoice{{GUID: fmt.Sprintf("0x%016X", uint64(guidname.MapPracticeRange)), Name: PracticeRange.Name}}
 	for _, guid := range m.lorder {
 		if guid == guidname.MapPracticeRange || !m.hosts(guid) {
@@ -432,6 +451,32 @@ func (m *GameMaps) listsMode(mapGUID, modeGUID uint64) bool {
 		g, err := guid.Parse(mode[0])
 		return err == nil && g == modeGUID
 	})
+}
+
+// PlaysMode reports whether the map is made for the mode: the client's list plays it in the mode, and a mode of a mission's own map
+// (type PVE) is played on those alone. Havana 0xA44 lists Storm Rising too, but has nothing of the mission, and a match of it there
+// never leaves the loading screen (user report 2027-01-01).
+func (m *GameMaps) PlaysMode(mapGUID, modeGUID uint64) bool {
+	if mapGUID == guidname.MapPracticeRange {
+		return modeGUID == guidname.ModePracticeRange || modeGUID == guidname.ModeRecorded
+	}
+	if !m.listsMode(mapGUID, modeGUID) {
+		return false
+	}
+	return m.listed[mapGUID].Type == missionMap || m.MissionMap(modeGUID) == 0
+}
+
+// missionMap is the type of a mission's own map in the client's list.
+const missionMap = "PVE"
+
+// MissionMap is the map made for the mission of a mode; 0 for a mode without one.
+func (m *GameMaps) MissionMap(modeGUID uint64) uint64 {
+	for _, g := range m.lorder {
+		if m.listed[g].Type == missionMap && m.listsMode(g, modeGUID) && m.CustomGameMap(g) {
+			return g
+		}
+	}
+	return 0
 }
 
 // Find is the map as it is played in that mode with that many players per team, or false when the server can't

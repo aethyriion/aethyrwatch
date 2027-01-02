@@ -263,9 +263,13 @@ func TestDecode38201FallbackAndNeutralCheckKinds(t *testing.T) {
 	for checkID, wantKind := range map[uint64]string{
 		3:   "memoryScan",
 		7:   "memoryScan",
+		112: "debugRegisterCheck",
+		115: "debugWatchpoint",
 		171: "moduleCompare",
 		172: "regionClone",
 		301: "moduleCompare",
+		350: "threadIntegrity",
+		410: "threadStartCheck",
 	} {
 		checkName, checkVal := sess.decodeTelemetryReport(38202, jamcodec.Message{
 			"+0x78": checkID,
@@ -489,9 +493,14 @@ func TestIntegrityDetectionsAndBudget(t *testing.T) {
 		want  bool
 	}{
 		{38202, jamcodec.Message{"check": uint64(4)}, true},
-		{38202, jamcodec.Message{"check": uint64(115), "code": uint64(0), "value": int64(992)}, false},
-		{38202, jamcodec.Message{"check": uint64(115), "code": uint64(2), "value": int64(17)}, false},
-		{38202, jamcodec.Message{"check": uint64(115), "code": uint64(1), "value": int64(1)}, true},
+		{38202, jamcodec.Message{"check": uint64(115), "code": uint64(0), "value": int64(992)}, true},
+		{38202, jamcodec.Message{"check": uint64(115), "code": uint64(1), "value": int64(6752)}, true},
+		{38202, jamcodec.Message{"check": uint64(115), "code": uint64(2), "value": int64(9972)}, true},
+		{38202, jamcodec.Message{"check": uint64(112), "code": uint64(40), "value": int64(1)}, true},
+		{38202, jamcodec.Message{"check": uint64(350), "code": uint64(5), "value": int64(9)}, true},
+		{38202, jamcodec.Message{"check": uint64(410), "code": uint64(0), "value": int64(1)}, true},
+		{38202, jamcodec.Message{"check": uint64(0), "code": uint64(64), "value": int64(0)}, false},
+		{38202, jamcodec.Message{"check": uint64(999), "code": uint64(1), "value": int64(1)}, false},
 		{38201, jamcodec.Message{"kind": "window", "id": "x"}, true},
 		{38201, jamcodec.Message{"kind": "handles", "detections": []string{"x.exe"}}, true},
 		{38201, jamcodec.Message{"kind": "module", "impersonation": true}, true},

@@ -173,6 +173,12 @@ type BodyScript struct {
 	capHint       [3]int                     // the sizes of the last capture's instance, variable and state maps (capture)
 	varRoom       Table[VarKey, SnapVar]     // for capture's SortRuns
 	stateRoom     Table[StateKey, StateInfo] // for capture's SortRuns
+	underRoom     []runtime.Link             // for putVar's un-bound links
+	viewVal       expr.Vec3                  // backing storage for World.View
+	lookVal       [2]int                     // backing storage for World.Look
+	velVal        expr.Vec3                  // backing storage for World.Velocity
+	speedScaleVal float64                    // backing storage for World.SpeedScale
+	knockScaleVal float64                    // backing storage for World.KnockScale
 	entitySegment *varSegment                // capture's kept entity variables
 	entityMemo    varMemo                    // what capture last put of each entity variable
 	spareCapture  *Snapshot                  // a capture no one holds (rollback.replaceSeen, an ack: BodyScript.delta)
@@ -699,12 +705,14 @@ func (b *BodyScript) Run(c Command) (skipped int) {
 	b.World.Throttles = [2]int{c.Forward, c.Right}
 	b.World.CommandButtons = c.Buttons
 	if c.View != nil {
-		v := ViewVector(c.View.Yaw, c.View.Pitch)
-		b.World.View = &v
-		b.World.Look = &[2]int{c.View.Yaw, c.View.Pitch}
+		b.viewVal = ViewVector(c.View.Yaw, c.View.Pitch)
+		b.World.View = &b.viewVal
+		b.lookVal = [2]int{c.View.Yaw, c.View.Pitch}
+		b.World.Look = &b.lookVal
 	}
 	if c.Velocity != nil {
-		b.World.Velocity = &expr.Vec3{X: expr.F32(c.Velocity[0]), Y: expr.F32(c.Velocity[1]), Z: expr.F32(c.Velocity[2])}
+		b.velVal = expr.Vec3{X: expr.F32(c.Velocity[0]), Y: expr.F32(c.Velocity[1]), Z: expr.F32(c.Velocity[2])}
+		b.World.Velocity = &b.velVal
 	}
 	if c.SpeedScale != nil && (b.World.SpeedScale == nil || !b.heldNow()) {
 		// The speed scale (STUConfigVarGetEntityVisualMovementSpeedScalar) is the client mover's +0x4D8 (CODE: its evaluator reads component 0x1F at
@@ -715,12 +723,12 @@ func (b *BodyScript) Run(c Command) (skipped int) {
 		// Stack n195) = 1/3 with it, so the catch's radius #9149 (n189) is 1.8167 m; the server's mover runs the charge at a
 		// speed scale of 3, which made #9339 1 and the radius 2 m, and the catch came two frames before the client's (after
 		// commit c6a7e5c6).
-		scale := expr.F32(*c.SpeedScale)
-		b.World.SpeedScale = &scale
+		b.speedScaleVal = expr.F32(*c.SpeedScale)
+		b.World.SpeedScale = &b.speedScaleVal
 	}
 	if c.KnockScale != nil {
-		knock := expr.F32(*c.KnockScale)
-		b.World.KnockScale = &knock
+		b.knockScaleVal = expr.F32(*c.KnockScale)
+		b.World.KnockScale = &b.knockScaleVal
 	}
 	b.World.Facing = c.Facing
 	if c.Collision != nil {

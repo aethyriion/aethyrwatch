@@ -110,6 +110,9 @@ func (c *Combat) modifyMade(shooter Combatant, s *runtime.State, modify data.Obj
 		v.setBlow(shooter, pkg, false, amount)
 		return true
 	}
+	if c.cfg.SuppressOutgoing != nil && shooter != nil && s.Inst.Comp.Entity != entity && pkg.Source != entity && c.cfg.SuppressOutgoing(shooter) {
+		return true
+	}
 	if c.refuses(pkg, entity) {
 		if amount > 0 {
 			c.tellHitInvincible(shooter, entity, false, pkg.Tags)

@@ -127,27 +127,41 @@ func loadPrivateKey(path string) (ed25519.PrivateKey, error) {
 	}
 }
 
-func loadServersFile(path string) ([]selfupdate.ServerEntry, error) {
+type retiredFlagList []string
+
+func (r *retiredFlagList) String() string { return "" }
+
+func (r *retiredFlagList) Set(val string) error {
+	addr := strings.TrimSpace(val)
+	if addr == "" {
+		return errors.New("retire-server must be a non-empty address")
+	}
+	*r = append(*r, addr)
+	return nil
+}
+
+func loadServersFile(path string) ([]selfupdate.ServerEntry, []string, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	// Accept either {"version":1,"servers":[...]} (servers.json format) or a bare JSON array [...].
+	// Accept either {"version":1,"servers":[...],"retired_servers":[...]} (servers.json format) or a bare JSON array [...].
 	trimmed := strings.TrimSpace(string(raw))
 	if strings.HasPrefix(trimmed, "[") {
 		var list []selfupdate.ServerEntry
 		if err := json.Unmarshal(raw, &list); err != nil {
-			return nil, fmt.Errorf("parse servers JSON array: %w", err)
+			return nil, nil, fmt.Errorf("parse servers JSON array: %w", err)
 		}
-		return list, nil
+		return list, nil, nil
 	}
 	var doc struct {
-		Servers []selfupdate.ServerEntry `json:"servers"`
+		Servers        []selfupdate.ServerEntry `json:"servers"`
+		RetiredServers []string                 `json:"retired_servers"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("parse servers JSON object: %w", err)
+		return nil, nil, fmt.Errorf("parse servers JSON object: %w", err)
 	}
-	return doc.Servers, nil
+	return doc.Servers, doc.RetiredServers, nil
 }
 
 func runSign(args []string, stdout, stderr io.Writer) int {
@@ -163,7 +177,9 @@ func runSign(args []string, stdout, stderr io.Writer) int {
 	clearServers := fs.Bool("clear-servers", false, "clear previously synced community servers on clients")
 	outPath := fs.String("out", selfupdate.ManifestName, "output manifest path")
 	var inlineServers serverFlagList
+	var inlineRetired retiredFlagList
 	fs.Var(&inlineServers, "server", "inline server entry address[=Label] (repeatable)")
+	fs.Var(&inlineRetired, "retire-server", "retired official server address to remove from clients (repeatable)")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -206,15 +222,19 @@ func runSign(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if *serversPath != "" {
-		loaded, err := loadServersFile(*serversPath)
+		loaded, retired, err := loadServersFile(*serversPath)
 		if err != nil {
 			fmt.Fprintf(stderr, "feedgen sign: %v\n", err)
 			return 1
 		}
 		rel.Servers = append(rel.Servers, loaded...)
+		rel.RetiredServers = append(rel.RetiredServers, retired...)
 	}
 	if len(inlineServers) > 0 {
 		rel.Servers = append(rel.Servers, inlineServers...)
+	}
+	if len(inlineRetired) > 0 {
+		rel.RetiredServers = append(rel.RetiredServers, inlineRetired...)
 	}
 
 	signed, err := selfupdate.Sign(priv, rel)

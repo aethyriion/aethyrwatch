@@ -340,7 +340,8 @@ func (srv *Server) registerActs(a *admin.Server) {
 		if err := srv.aim.Forget(name); err != nil {
 			srv.log.Warnf("[anti-cheat] the aim book still names the deleted %s: %v", name, err)
 		}
-		if err := srv.unbarAddresses(name); err != nil {
+		srv.autoBan.Clear(name)
+		if err := errors.Join(srv.unbarAddresses(name), srv.unbarDevice(name)); err != nil {
 			return nil, fmt.Errorf("the password record is gone, but the addresses of its ban are still barred: %w", err)
 		}
 		ended := srv.kick(name, guidname.TextKickedByAdmin)
@@ -396,14 +397,22 @@ func (srv *Server) registerActs(a *admin.Server) {
 		if err != nil {
 			srv.log.Warnf("[signon] The addresses of the banned account %q are not barred: %v", name, err)
 		}
-		return srv.cancelMatch(name) + srv.kick(name, guidname.TextKickedBanned) + fmt.Sprintf("; %d addresses barred", barred), nil
+		devBarred, devErr := srv.barDevice(name, args["reason"])
+		if devErr != nil {
+			srv.log.Warnf("[signon] The device of the banned account %q is not barred: %v", name, devErr)
+		}
+		suffix := fmt.Sprintf("; %d addresses barred", barred)
+		if devBarred > 0 {
+			suffix += fmt.Sprintf("; %d device buckets barred", devBarred)
+		}
+		return srv.cancelMatch(name) + srv.kick(name, guidname.TextKickedBanned) + suffix, nil
 	}, "name", "reason")
 	a.HandleAudited("account.ban-address", func(args map[string]string) (any, error) {
 		name, err := argName(args)
 		if err != nil {
 			return nil, err
 		}
-		if !sec.passwords.Banned(name) {
+		if !sec.passwords.BannedAnySpelling(name) {
 			return nil, fmt.Errorf("%q is not banned: account.ban first", name)
 		}
 		if srv.signon == nil {
@@ -419,7 +428,8 @@ func (srv *Server) registerActs(a *admin.Server) {
 		if err := sec.passwords.SetBanned(name, false, ""); err != nil {
 			return nil, err
 		}
-		return "unbanned", srv.unbarAddresses(name)
+		srv.autoBan.Clear(name)
+		return "unbanned", errors.Join(srv.unbarAddresses(name), srv.unbarDevice(name))
 	}, "name")
 	a.HandleAudited("account.suspend", func(args map[string]string) (any, error) {
 		name, err := argName(args)
@@ -790,7 +800,7 @@ func (srv *Server) registerActs(a *admin.Server) {
 		}
 		srv.lobby.LockState()
 		defer srv.lobby.UnlockState()
-		if err := mm.JoinPlayer(accounts.ID(name), info.Match, team); err != nil {
+		if err := mm.JoinPlayer(accounts.ID(name), info.Match, team, 0); err != nil {
 			return nil, err
 		}
 		return fmt.Sprintf("%s joins %s on team %d", name, info.Match.Label(), team), nil

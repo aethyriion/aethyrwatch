@@ -126,6 +126,22 @@ func TestServeIntegrityFlagsValidation(t *testing.T) {
 	if len(cfg.DLL) != 2 {
 		t.Fatalf("dll list = %v, want 2 entries", cfg.DLL)
 	}
+
+	// --integrity-strict-dll accepts --dll-manifest without --dll; --require-device-tokens defaults false and parses true.
+	if cfg, err := parse("--integrity=enforce", "--integrity-strict-dll", "--dll-manifest=dll-manifest.json", "--integrity-autoban=off", "--ban-feed=https://bans.example/bans.json#0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef:block"); err != nil {
+		t.Fatalf("valid manifest/autoban/ban-feed flags rejected: %v", err)
+	} else if cfg.IntegrityDLLManifest != "dll-manifest.json" || cfg.IntegrityAutoBan != app.AutoBanOff || len(cfg.BanFeeds) != 1 || cfg.RequireDeviceTokens {
+		t.Fatalf("unexpected manifest/autoban/ban-feed config: %+v", cfg)
+	}
+	if cfg, err := parse("--require-device-tokens"); err != nil || !cfg.RequireDeviceTokens {
+		t.Fatalf("--require-device-tokens: cfg=%+v err=%v", cfg, err)
+	}
+	if _, err := parse("--integrity=enforce", "--integrity-autoban=bogus"); err == nil {
+		t.Fatal("invalid --integrity-autoban accepted")
+	}
+	if _, err := parse("--integrity=off", "--integrity-autoban=enforce"); err == nil {
+		t.Fatal("--integrity-autoban with --integrity=off accepted")
+	}
 }
 
 func TestServeAndPlayEconomyFlagsValidation(t *testing.T) {

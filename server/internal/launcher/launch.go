@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"openwatch/internal/logx"
@@ -16,6 +17,7 @@ import (
 const (
 	bnetOption   = "--BNetServer="
 	localeOption = "--tank_Locale="
+	regionOption = "--tank_Region="
 	// SecondGameArgument keeps a second game from taking the screen from the first in exclusive fullscreen. The client only
 	// masks that mode while it runs; the display setting it saves stays as it was.
 	SecondGameArgument = "--tank_NoFullScreen=1"
@@ -62,14 +64,56 @@ func (c Config) Arguments() ([]string, error) {
 	if c.Second {
 		args = append(args, SecondGameArgument)
 	}
-	locale, err := GameLocale(c.Game, c.Locale, c.SystemLocale)
-	if err != nil {
-		return nil, err
+	needLocale := (c.Locale == LocaleAuto || c.Locale == "") && !hasFlag(c.Extra, "--tank_Locale")
+	needRegion := !hasFlag(c.Extra, "--tank_Region")
+	var info buildInfoRow
+	var haveInfo bool
+	if needLocale || needRegion {
+		var err error
+		info, haveInfo, err = readBuildInfo(c.Game)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var locale string
+	switch c.Locale {
+	case LocaleNone:
+	case LocaleAuto, "":
+		if needLocale && haveInfo {
+			locale = chooseLocale(info.locales(), c.SystemLocale)
+		}
+	default:
+		locale = c.Locale
 	}
 	if locale != "" {
 		args = append(args, localeOption+locale)
 	}
+	if needRegion && haveInfo {
+		if region := info.region(); region != "" {
+			args = append(args, regionOption+region)
+		}
+	}
 	return append(args, c.Extra...), nil
+}
+
+// hasFlag reports whether args passes the double-dash Tank option flagName with a non-empty value.
+func hasFlag(args []string, flagName string) bool {
+	for i := 0; i < len(args); i++ {
+		key, val, hasEq := strings.Cut(args[i], "=")
+		if !strings.EqualFold(key, flagName) {
+			continue
+		}
+		if hasEq {
+			if strings.TrimSpace(val) != "" {
+				return true
+			}
+			continue
+		}
+		if i+1 < len(args) && strings.TrimSpace(args[i+1]) != "" && !strings.HasPrefix(args[i+1], "-") && !strings.HasPrefix(args[i+1], "=") {
+			return true
+		}
+	}
+	return false
 }
 
 // Game is a game that was started.
@@ -189,7 +233,13 @@ func (l *Launcher) Launch(cfg Config) (game *Game, err error) {
 
 	module, err := process.LoadLibrary(dll, timeout)
 	if err != nil {
-		return nil, fmt.Errorf("the DLL could not be loaded into the game: %w", err)
+		if errors.Is(err, ErrLoadLibrary) {
+			return nil, fmt.Errorf("the DLL could not be loaded into the game: %w", err)
+		}
+		return nil, fmt.Errorf("the DLL could not be loaded into the game: %w: %w", ErrLoadLibrary, err)
+	}
+	if module == 0 {
+		return nil, fmt.Errorf("the DLL could not be loaded into the game: %w: zero module base", ErrLoadLibrary)
 	}
 	log.Infof("The DLL is loaded into the game at 0x%X.", module)
 	address, err := process.Alloc(len(block))

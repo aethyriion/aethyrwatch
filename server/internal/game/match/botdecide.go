@@ -7,6 +7,7 @@ import (
 	"math"
 	"slices"
 
+	"openwatch/internal/game/archives"
 	"openwatch/internal/game/commands"
 	"openwatch/internal/game/mover"
 	"openwatch/internal/game/script/driver"
@@ -525,11 +526,15 @@ func (m *Match) runTactics(p *Player, c *commands.Command, tick int) {
 	mi.nextTactic = tick + decideEvery
 	ctx := m.senseBot(p)
 	graphButtons := m.heroGraphActionMask(p)
+	boarding := p.bot.pocket && m.waves != nil && m.objectivePhase(m.waves) == archives.PhaseDropship
 	away := m.leavesCharge(p)
 	for i := range list {
 		t := &list[i]
+		if boarding && !boardingTacticAllowed(t) {
+			continue // boarding the dropship uses no movement, combat, or ultimate abilities
+		}
 		if away && (t.aim == nil || t.aim(ctx) != m.chargeOf(p)) {
-			continue // a bodyguard on its way back starts nothing but its charge's heals
+			continue // returning to its charge starts no other abilities
 		}
 		if t.button&graphButtons != 0 || t.level > p.bot.level || tick < mi.tacticAt[t.name] || (t.ult && !(t.answer && ctx.ultReady) && !ctx.ultAllowed()) || !t.when(ctx) {
 			continue
@@ -560,6 +565,20 @@ func (m *Match) runTactics(p *Player, c *commands.Command, tick int) {
 		}
 		m.startSteer(p, mi, t.steer, tick)
 		return
+	}
+}
+
+// boardingTacticAllowed reports whether a tactic is safe to use while boarding Retribution's escape dropship: only stationary,
+// non-ultimate ally heals and bubbles (never Mercy's Guardian Angel, which flies out of the cabin, nor Ana's Nano Boost).
+func boardingTacticAllowed(t *tactic) bool {
+	if t.aim == nil || t.ult {
+		return false
+	}
+	switch t.name {
+	case "heal", "nade", "harmony", "pack", "ally bubble":
+		return true
+	default:
+		return false
 	}
 }
 

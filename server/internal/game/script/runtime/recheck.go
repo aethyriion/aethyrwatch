@@ -111,65 +111,64 @@ func (r *Recheck) same() bool {
 				return false
 			}
 		case readProxyVar:
-			if !expr.Same(ctx.ProxyVar(r.moreOf(read).levels, read.scope, read.id), read.value) {
+			if _, v := ctx.proxyVar(r.moreOf(read).levels, read.scope, read.id); !expr.Same(v, read.value) {
 				return false
 			}
 		case readMember:
-			if !expr.Same(ctx.Member(read.entity, read.id), read.value) {
+			if !expr.Same(ctx.member(read.entity, read.id), read.value) {
 				return false
 			}
 		case readNative:
-			if !expr.Same(ctx.Native(read.cfg), read.value) {
+			if !expr.Same(ctx.native(read.cfg), read.value) {
 				return false
 			}
 		case readFact:
-			v, known := ctx.Fact(r.moreOf(read).class, read.entity, read.cfg)
+			v, known := ctx.fact(r.moreOf(read).class, read.entity, read.cfg)
 			if known != read.known || !expr.Same(v, read.value) {
 				return false
 			}
 		case readParam:
-			if !expr.Same(ctx.Param(read.id), read.value) {
+			if !expr.Same(ctx.param(read.id), read.value) {
 				return false
 			}
 		case readOwner:
-			if !expr.Same(ctx.Owner(), read.value) {
+			if !expr.Same(ctx.owner(), read.value) {
 				return false
 			}
 		case readRuleset:
-			if !expr.Same(ctx.Ruleset(read.id), read.value) {
+			if !expr.Same(ctx.rulesetAgain(read), read.value) {
 				return false
 			}
 		case readSetting:
-			if !expr.Same(ctx.Setting(read.id), read.value) {
+			if !expr.Same(ctx.settingAgain(read), read.value) {
 				return false
 			}
 		case readGameMode:
-			if ctx.GameMode() != r.moreOf(read).n {
+			if ctx.gameMode() != r.moreOf(read).n {
 				return false
 			}
 		case readPoll:
-			ctx.PollClass(r.moreOf(read).class)
+			ctx.pollClass(r.moreOf(read).class)
 		case readValid:
-			if ctx.EntityValid(read.entity) != read.known {
+			if ctx.entityValid(read.entity) != read.known {
 				return false
 			}
 		case readEntityRuleset:
-			if !expr.Same(ctx.EntityRuleset(read.entity, read.id), read.value) {
+			if !expr.Same(ctx.entityRuleset(read.entity, read.id), read.value) {
 				return false
 			}
 		case readController:
-			v, known := ctx.ControllerOf(read.entity)
+			v, known := ctx.controllerOf(read.entity)
 			if known != read.known || !expr.Same(v, read.value) {
 				return false
 			}
 		case readWouldStack:
-			ref := expr.VarRef{Scope: read.scope, ID: read.id}
-			if ctx.WouldStackToTop(&ref, r.moreOf(read).priority) != read.known {
+			if ctx.wouldStackToTop(expr.VarRef{Scope: read.scope, ID: read.id}, r.moreOf(read).priority) != read.known {
 				return false
 			}
 		case readHeroBody:
 			more := r.moreOf(read)
-			if body, known := ctx.HeroBody(more.key); known != read.known || body != more.n {
+			if body, known := ctx.heroBody(more.key); known != read.known || body != more.n {
 				return false
 			}
 		}
@@ -232,9 +231,32 @@ func (c *InstanceContext) askedFact(class string, entity uint32, cfg expr.Config
 func (c *InstanceContext) varAgain(read *recheckRead) expr.Value {
 	v := read.v
 	if v == nil {
-		return c.Var(read.scope, read.id)
+		v = c.inst.FindVar(read.scope, read.id, c.watcher != nil)
+		if v != nil {
+			read.v = v
+		}
 	}
-	value := c.read(v)
-	c.record(recheckRead{kind: readVar, v: v, scope: read.scope, id: read.id, value: value})
-	return value
+	return c.read(v)
+}
+
+func (c *InstanceContext) rulesetAgain(read *recheckRead) expr.Value {
+	v := read.v
+	if v == nil {
+		v = c.inst.FindVar(expr.EntityScope, read.id, c.watcher != nil)
+		if v != nil {
+			read.v = v
+		}
+	}
+	return c.rulesetWithVar(read.id, v)
+}
+
+func (c *InstanceContext) settingAgain(read *recheckRead) expr.Value {
+	v := read.v
+	if v == nil {
+		v = c.inst.FindVar(expr.EntityScope, read.id, c.watcher != nil)
+		if v != nil {
+			read.v = v
+		}
+	}
+	return c.settingWithVar(read.id, v)
 }

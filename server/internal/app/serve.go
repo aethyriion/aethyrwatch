@@ -81,12 +81,17 @@ type Server struct {
 	ingestLog           *telemetry.Log              // optional daily telemetry ingest log (--ingest-save)
 	integrityDir        string                      // private daily folder for sanitized integrity reports
 	integrityDisclosure *signon.IntegrityDisclosure // active signon disclosure when integrity checks are enabled
-	signon              *signon.Server              // the password sign-in of games that join
-	signOnKept          string                      // signon.Server.Keep's file
-	barredPath          string                      // signon.Config.BarredPath
-	policy              *cleanpolicy.Source         // the clean-install policy signed-in launchers are sent
-	joined              *rpc.Server                 // the login RPC of games that join, over the sign-in's channels
-	logins              *rpc.Queue                  // the login queue of both login RPCs
+	autoBan             autoBanTracker              // 24h Tier B strike window and recent automated bans
+	autoBanClock        func() time.Time            // optional clock override for tests (nil uses time.Now)
+	onDeviceBan         func(account, reason string) error
+	onDeviceUnban       func(account string) error
+	signon              *signon.Server      // the password sign-in of games that join
+	signOnKept          string              // signon.Server.Keep's file
+	barredPath          string              // signon.Config.BarredPath
+	deviceStateDir      string              // signon.Config.DeviceStateDir (realm_id, device_pepper, barred_devices.json)
+	policy              *cleanpolicy.Source // the clean-install policy signed-in launchers are sent
+	joined              *rpc.Server         // the login RPC of games that join, over the sign-in's channels
+	logins              *rpc.Queue          // the login queue of both login RPCs
 	admin               *admin.Server
 	addons              *addons.Launcher    // the optional add-ons, which run as programs of their own
 	parts               []<-chan error      // the parts that stop with the server's context
@@ -213,9 +218,10 @@ func Start(ctx context.Context, cfg Config, p paths.Paths, log logx.Logger) (*Se
 		}
 	}
 	s := &Server{cfg: cfg, log: log, started: time.Now(), logFile: p.LogFile, store: signin.New(signin.Config{}), games: gamesOf(cfg), cancel: cancel,
-		done: make(chan struct{}), security: sec, signOnKept: p.SignOnSessions, barredPath: p.BarredAddresses, reports: reports, ingestLog: ingestLog, integrityDir: integrityFolder(p)}
+		done: make(chan struct{}), security: sec, signOnKept: p.SignOnSessions, barredPath: p.BarredAddresses, deviceStateDir: p.Local, reports: reports, ingestLog: ingestLog, integrityDir: integrityFolder(p)}
 	undo = append(undo, s.waitStarted)
-	s.switches = switches.New(append(match.SwitchNames(), handlers.RestartSwitch, handlers.WorkshopFetchSwitch, handlers.ChatBlockSwitch, handlers.ChatStarSwitch, lobby.CaptureSwitch, SignUpSwitch, RelaySwitch, GameRelaySwitch))
+	s.switches = switches.New(append(match.SwitchNames(), handlers.RestartSwitch, handlers.WorkshopFetchSwitch, handlers.ChatBlockSwitch, handlers.ChatStarSwitch, lobby.CaptureSwitch, SignUpSwitch, RelaySwitch, GameRelaySwitch,
+		matchmaker.AllRolesSwitch, matchmaker.GeneralSwitch))
 	// The settings are in force from here on; the kept map and number of players go to the matchmaker below.
 	s.kept = &keeper{path: p.Operator, sw: s.switches}
 	kept := readKept(p.Operator, log)
@@ -252,6 +258,7 @@ func Start(ctx context.Context, cfg Config, p paths.Paths, log logx.Logger) (*Se
 	s.kept.mm = s.mm
 	s.lobby.PrepareWorkshop = s.deps.PrepareWorkshop
 	s.aim, s.deps.AimReport = aim, s.reportAim
+	s.deps.OnAntiCheat = s.onMatchAntiCheat
 	s.lobby.ParseWorkshopSettings = s.deps.ParseWorkshopSettings
 	if replayListener != nil {
 		replaysDone, err := startReplays(ctx, cfg, p, replayListener, s.lobby, s.store, log)
@@ -328,7 +335,7 @@ func Start(ctx context.Context, cfg Config, p paths.Paths, log logx.Logger) (*Se
 	if err := s.startJoining(ctx, signOnListener); err != nil {
 		return fail(err)
 	}
-	if d := buildIntegrityDisclosure(cfg, s.policy.Available(), ""); d != nil {
+	if d := buildIntegrityDisclosure(cfg, s.policy.Available(), "", s.signon != nil && s.signon.DeviceStore() != nil); d != nil {
 		s.integrityDisclosure = d
 		s.signon.SetIntegrity(d)
 		s.lobby.IntegrityConsent = s.lookupIntegrityConsent(d.Digest)

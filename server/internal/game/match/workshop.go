@@ -126,7 +126,7 @@ func (m *Match) WorkshopGlobals() *workshop.Globals {
 // A panic in a graph stops the rule set (logged), not the match.
 func (m *Match) stepWorkshop() {
 	w := m.workshop
-	if w == nil || w.failed {
+	if w == nil || w.failed || w.x.Halted() {
 		return
 	}
 	defer func() {

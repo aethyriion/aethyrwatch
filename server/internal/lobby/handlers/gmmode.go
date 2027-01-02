@@ -33,6 +33,16 @@ func deliverAsGM(s *lobby.Server, members []*accounts.Account, message jamcodec.
 	}
 }
 
+// staysAsMaster reports whether the player is a game master, whom nobody removes from a group or a custom game, and tells the player who tried.
+func staysAsMaster(sess *lobby.Session, target *accounts.Account) bool {
+	if !sess.Server.Social.GameMaster(target) {
+		return false
+	}
+	sess.Send(jamgroups.ChatIn, 20400, services.ServerLine("You cannot kick a game master."))
+	sess.Logf("[chat] %s is a game master: not removed", target.Name)
+	return true
+}
+
 // gmModeCommand turns GM mode on or off for the admin who types it. It is kept in the profile.
 func gmModeCommand(_ context.Context, sess *lobby.Session, rest string) answer {
 	if rest != "" {
@@ -43,7 +53,7 @@ func gmModeCommand(_ context.Context, sess *lobby.Session, rest string) answer {
 	sess.Save()
 	sess.SendAll(sess.OwnCard())
 	if p.GMMode {
-		return answer{"GM mode is on: your name in chat is red with the Overwatch logo, for the others and for you.", commandDone}
+		return answer{"GM mode is on: your name in chat is red with the Overwatch logo, any group and custom game takes you, and nobody can remove you.", commandDone}
 	}
 	return answer{"GM mode is off: your name in chat is plain again.", commandDone}
 }

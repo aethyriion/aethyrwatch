@@ -54,12 +54,12 @@ func TestAnUpdateWaitsForThePlayer(t *testing.T) {
 
 func TestApplySyncedServersClearDoesNotDropOpenAuthTarget(t *testing.T) {
 	u := newLauncherUI(t.TempDir(), "")
-	u.applySyncedServers([]selfupdate.ServerEntry{{Address: "auth.example:13726", Label: "Auth Server"}}, false)
+	u.applySyncedServers([]selfupdate.ServerEntry{{Address: "auth.example:13726", Label: "Auth Server"}}, false, nil)
 	if u.server != "auth.example:13726" {
 		t.Fatalf("expected auto-selected synced server, got %q", u.server)
 	}
 	u.openAuthModal(false)
-	_, _, removed := u.applySyncedServers(nil, true)
+	_, _, removed := u.applySyncedServers(nil, true, nil)
 	if removed != 0 || u.server != "auth.example:13726" || u.findServer("auth.example:13726") == nil {
 		t.Fatalf("feed clear dropped active auth modal server: removed=%d server=%q", removed, u.server)
 	}
@@ -72,7 +72,7 @@ func TestApplySyncedServersRespectsRenamesHiddenAndRetirement(t *testing.T) {
 	added, updated, removed := u.applySyncedServers([]selfupdate.ServerEntry{
 		{Address: "na.example:13726", Label: "NA East"},
 		{Address: "eu.example:13726", Label: "EU Central"},
-	}, false)
+	}, false, nil)
 	if added != 2 || updated != 0 || removed != 0 {
 		t.Fatalf("first sync: got (%d,%d,%d), want (2,0,0)", added, updated, removed)
 	}
@@ -94,7 +94,7 @@ func TestApplySyncedServersRespectsRenamesHiddenAndRetirement(t *testing.T) {
 		{Address: "na.example:13726", Label: "NA East v2"},
 		{Address: "eu.example:13726", Label: "EU Central"},
 		{Address: "ap.example:13726", Label: "Asia"},
-	}, false)
+	}, false, nil)
 	if added != 1 || updated != 1 || removed != 0 {
 		t.Fatalf("second sync: got (%d,%d,%d), want (1,1,0)", added, updated, removed)
 	}
@@ -111,12 +111,230 @@ func TestApplySyncedServersRespectsRenamesHiddenAndRetirement(t *testing.T) {
 	// Retiring Asia from the feed removes it cleanly while keeping explicitly saved NA East.
 	_, _, removed = u.applySyncedServers([]selfupdate.ServerEntry{
 		{Address: "na.example:13726", Label: "NA East v2"},
-	}, false)
+	}, false, nil)
 	if removed != 1 || u.findServer("ap.example:13726") != nil {
 		t.Fatalf("retired server was not pruned: removed=%d", removed)
 	}
 	if u.findServer("na.example:13726") == nil {
 		t.Fatal("saved server was pruned")
+	}
+}
+
+func TestRetiredOfficialServerRemovedEvenWhenPreviouslySavedAndOnRestart(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := selfupdate.Sign(priv, selfupdate.Release{
+		Servers: []selfupdate.ServerEntry{
+			{Address: "na.example:13726", Label: "(NA East) Live"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.URL.Path == "/"+selfupdate.ManifestName {
+			w.Write(manifest)
+			return
+		}
+		http.NotFound(w, q)
+	}))
+	oldURL, oldKey := selfupdate.URL, selfupdate.Key
+	selfupdate.URL = srv.URL
+	selfupdate.Key = base64.StdEncoding.EncodeToString(pub)
+	t.Cleanup(func() { srv.Close(); selfupdate.URL, selfupdate.Key = oldURL, oldKey })
+
+	base := t.TempDir()
+	u := newLauncherUI(base, "")
+	u.applySyncedServers([]selfupdate.ServerEntry{
+		{Address: "na.example:13726", Label: "(NA East) Live"},
+		{Address: "old-eu.example:13726", Label: "(EU) Retired"},
+	}, false, nil)
+	// User explicitly selects the EU server (saving it into savedPresets) and also adds a custom server.
+	if err := u.selectServer("old-eu.example:13726"); err != nil {
+		t.Fatal(err)
+	}
+	u.addingServer = true
+	if err := u.selectServer("custom.example:13726"); err != nil {
+		t.Fatal(err)
+	}
+	u.addingServer = false
+	if err := u.selectServer("old-eu.example:13726"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Feed retires old-eu even without ClearServers: must drop old-eu, switch away, persist cleanup, and keep custom.
+	_, _, removed := u.applySyncedServers([]selfupdate.ServerEntry{
+		{Address: "na.example:13726", Label: "(NA East) Live"},
+	}, false, nil)
+	if removed != 1 || u.findServer("old-eu.example:13726") != nil {
+		t.Fatalf("retired official server was not removed: removed=%d", removed)
+	}
+	if u.findServer("custom.example:13726") == nil {
+		t.Fatal("user-added custom server was removed")
+	}
+	if u.server == "old-eu.example:13726" || u.server == "" {
+		t.Fatalf("unexpected selected server after retirement: %q", u.server)
+	}
+
+	// Simulate an older client upgrading with old-eu still lingering in settings.json savedPresets + server,
+	// while synced-servers.json only advertises na.example:13726.
+	if _, err := selfupdate.SyncFrom(context.Background(), "", base); err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"server":"old-eu.example:13726","servers":["custom.example:13726"],"savedPresets":["na.example:13726","old-eu.example:13726"]}`
+	if err := os.WriteFile(filepath.Join(base, "settings.json"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	u2 := newLauncherUI(base, "")
+	if u2.findServer("old-eu.example:13726") != nil {
+		t.Fatal("startup resurrected retired official server from savedPresets as a bare IP")
+	}
+	if u2.findServer("custom.example:13726") == nil {
+		t.Fatal("startup dropped user-added custom server")
+	}
+	if u2.findServer("na.example:13726") == nil {
+		t.Fatal("startup dropped live synced server")
+	}
+	if u2.server == "old-eu.example:13726" || u2.server == "" {
+		t.Fatalf("startup kept retired server selected: %q", u2.server)
+	}
+	// Verify settings.json on disk was also cleaned of old-eu.
+	diskRaw, err := os.ReadFile(filepath.Join(base, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(diskRaw, []byte("old-eu.example")) {
+		t.Fatalf("retired official server lingered in settings.json after startup cleanup: %s", string(diskRaw))
+	}
+}
+
+func TestSyncedServerHostFieldLoadsAndUpdates(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := selfupdate.Sign(priv, selfupdate.Release{
+		Servers: []selfupdate.ServerEntry{
+			{Address: "east1.example:13726", Label: "NA East 1", Host: "Glorp"},
+			{Address: "eu.example:13726", Label: "EU Frankfurt", Host: "Logo"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.URL.Path == "/"+selfupdate.ManifestName {
+			w.Write(manifest)
+			return
+		}
+		http.NotFound(w, q)
+	}))
+	oldURL, oldKey := selfupdate.URL, selfupdate.Key
+	selfupdate.URL = srv.URL
+	selfupdate.Key = base64.StdEncoding.EncodeToString(pub)
+	t.Cleanup(func() { srv.Close(); selfupdate.URL, selfupdate.Key = oldURL, oldKey })
+
+	base := t.TempDir()
+	if _, err := selfupdate.SyncFrom(context.Background(), "", base); err != nil {
+		t.Fatal(err)
+	}
+	u := newLauncherUI(base, "")
+	if s := u.findServer("east1.example:13726"); s == nil || s.label != "NA East 1" || s.host != "Glorp" {
+		t.Fatalf("unexpected east1 after cached load: %+v", s)
+	}
+	if s := u.findServer("eu.example:13726"); s == nil || s.label != "EU Frankfurt" || s.host != "Logo" {
+		t.Fatalf("unexpected eu after cached load: %+v", s)
+	}
+
+	_, updated, _ := u.applySyncedServers([]selfupdate.ServerEntry{
+		{Address: "east1.example:13726", Label: "NA East 1", Host: "Glorp"},
+		{Address: "eu.example:13726", Label: "EU Frankfurt", Host: "Logo2K"},
+	}, false, nil)
+	if updated != 1 || u.findServer("eu.example:13726").host != "Logo2K" {
+		t.Fatalf("host update failed: updated=%d host=%q", updated, u.findServer("eu.example:13726").host)
+	}
+}
+
+func TestFeedOrderPreservedAndRetiredServersPrunesMigratedEntries(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := selfupdate.Sign(priv, selfupdate.Release{
+		Servers: []selfupdate.ServerEntry{
+			{Address: "east1.example:13726", Label: "NA East 1", Host: "Glorp"},
+			{Address: "east2.example:13726", Label: "NA East 2", Host: "Logo2K"},
+			{Address: "eu.example:13726", Label: "EU Frankfurt", Host: "Logo2K"},
+		},
+		RetiredServers: []string{"old-triple.example:13726"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.URL.Path == "/"+selfupdate.ManifestName {
+			w.Write(manifest)
+			return
+		}
+		http.NotFound(w, q)
+	}))
+	oldURL, oldKey := selfupdate.URL, selfupdate.Key
+	selfupdate.URL = srv.URL
+	selfupdate.Key = base64.StdEncoding.EncodeToString(pub)
+	t.Cleanup(func() { srv.Close(); selfupdate.URL, selfupdate.Key = oldURL, oldKey })
+
+	base := t.TempDir()
+	if _, err := selfupdate.SyncFrom(context.Background(), "", base); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate v1.0.19 having migrated old-triple into cfg.Servers, selected NA East 2, plus a real custom server.
+	raw := `{"server":"east2.example:13726","servers":["old-triple.example:13726","custom.example:13726"],"savedPresets":["east2.example:13726","east1.example:13726"]}`
+	if err := os.WriteFile(filepath.Join(base, "settings.json"), []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	u := newLauncherUI(base, "")
+	if u.findServer("old-triple.example:13726") != nil {
+		t.Fatal("retired_servers entry survived startup from cfg.Servers")
+	}
+	if u.server != "east2.example:13726" {
+		t.Fatalf("selected server changed unexpectedly: %q", u.server)
+	}
+	wantOrder := []string{"east1.example:13726", "east2.example:13726", "eu.example:13726", "custom.example:13726"}
+	if len(u.servers) != len(wantOrder) {
+		t.Fatalf("server count = %d, want %d", len(u.servers), len(wantOrder))
+	}
+	for i, addr := range wantOrder {
+		if u.servers[i].address != addr {
+			t.Fatalf("row %d = %q, want %q", i, u.servers[i].address, addr)
+		}
+	}
+	diskRaw, err := os.ReadFile(filepath.Join(base, "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(diskRaw, []byte("old-triple.example")) {
+		t.Fatalf("retired server lingered on disk: %s", string(diskRaw))
+	}
+
+	// Live applySyncedServers also prunes a retired IP migrated into cfg.Servers and snaps order to feed order.
+	u.servers = append([]*launcherServer{{address: "migrated.example:13726", savedAddress: true}}, u.servers...)
+	_, _, removed := u.applySyncedServers([]selfupdate.ServerEntry{
+		{Address: "eu.example:13726", Label: "EU Frankfurt", Host: "Logo2K"},
+		{Address: "east1.example:13726", Label: "NA East 1", Host: "Glorp"},
+		{Address: "east2.example:13726", Label: "NA East 2", Host: "Logo2K"},
+	}, false, []string{"migrated.example:13726"})
+	if removed != 1 || u.findServer("migrated.example:13726") != nil {
+		t.Fatalf("live retired_servers did not prune migrated entry: removed=%d", removed)
+	}
+	wantLive := []string{"eu.example:13726", "east1.example:13726", "east2.example:13726", "custom.example:13726"}
+	for i, addr := range wantLive {
+		if u.servers[i].address != addr {
+			t.Fatalf("live row %d = %q, want %q", i, u.servers[i].address, addr)
+		}
 	}
 }
 
@@ -156,6 +374,56 @@ func TestLauncherLoadsVerifiedCachedFeedServersOffline(t *testing.T) {
 	s := u.findServer("vps.example:13726")
 	if s == nil || s.label != "Community VPS" || !s.synced {
 		t.Fatalf("cached VPS server not loaded on startup: %+v", s)
+	}
+}
+
+func TestSyncedSignupCodeAutoFillAndFallback(t *testing.T) {
+	base := t.TempDir()
+	u := newLauncherUI(base, "")
+
+	u.applySyncedServers([]selfupdate.ServerEntry{
+		{Address: "public.example:13726", Label: "Public Server", SignupCode: "open-123"},
+		{Address: "private.example:13726", Label: "Private Server"},
+	}, false, nil)
+
+	if u.server != "public.example:13726" {
+		t.Fatalf("expected public server selected, got %q", u.server)
+	}
+	if got := u.serverSignupCode(u.server); got != "open-123" {
+		t.Fatalf("serverSignupCode = %q, want open-123", got)
+	}
+	if u.needsManualInvite() {
+		t.Fatal("expected synced signup code to hide manual invite field")
+	}
+
+	// Fallback when server rejects auto-filled code must reveal the manual invite field.
+	u.openAuthModal(true)
+	u.manualInvite = true
+	if !u.needsManualInvite() {
+		t.Fatal("expected manualInvite fallback to require manual invite field")
+	}
+	u.closeAuth()
+	if u.manualInvite {
+		t.Fatal("closeAuth did not reset manualInvite")
+	}
+
+	// Private server without a synced signup code still requires manual entry.
+	if err := u.selectServer("private.example:13726"); err != nil {
+		t.Fatal(err)
+	}
+	if !u.needsManualInvite() {
+		t.Fatal("expected private server without synced code to require manual invite")
+	}
+
+	// Clearing signup_code upstream clears it on the live server entry immediately.
+	if err := u.selectServer("public.example:13726"); err != nil {
+		t.Fatal(err)
+	}
+	u.applySyncedServers([]selfupdate.ServerEntry{
+		{Address: "public.example:13726", Label: "Public Server"},
+	}, false, nil)
+	if !u.needsManualInvite() || u.serverSignupCode("public.example:13726") != "" {
+		t.Fatal("clearing signup_code upstream did not restore manual invite requirement")
 	}
 }
 

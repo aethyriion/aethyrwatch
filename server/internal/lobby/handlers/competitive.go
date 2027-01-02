@@ -91,6 +91,9 @@ func competitiveLeft(s *lobby.Server, ev gamehost.Left, drop *lobby.Rejoin) {
 	if drop != nil {
 		leftAt = drop.At
 	}
+	if ev.Unseated {
+		return
+	}
 	if ev.Cancelled {
 		if l.Asked || drop != nil { // nothing for this player, but its team plays on without it when an enemy comes back
 			safeForTeammates(s, ev, leftAt.Add(rules.SafeLeave))
@@ -259,7 +262,7 @@ func competitiveRefused(s *lobby.Server, party *services.Party, card uint64) boo
 			CompetitiveLevel, young)
 		return true
 	}
-	if low, high, limit, ok := groupSpread(s, party, card); ok && high-low > limit {
+	if low, high, limit, ok := groupSpread(s, party, card); ok && high-low > limit && !s.Content.Ranked.AnySpread.Load() {
 		s.Log.Infof("[MM] %s's party (%d) is refused card 0x%X: skill ratings %d to %d, more than %d apart", party.Leader.Name,
 			len(party.Members), card, low, high, limit)
 		return true
@@ -284,6 +287,30 @@ func competitiveRefused(s *lobby.Server, party *services.Party, card uint64) boo
 	s.Log.Infof("[MM] %s's party (%d) is refused card 0x%X: %d of its members may not play competitive", party.Leader.Name,
 		len(party.Members), card, len(blocked))
 	return true
+}
+
+// anySpreadCommand turns the limits on a group's skill ratings off or on for everyone (content.Ranked.AnySpread), until the server stops.
+func anySpreadCommand(_ context.Context, sess *lobby.Session, rest string) answer {
+	if rest != "" {
+		return answer{"Use .disablesrrestrict alone: it turns the SR limits of groups off or on for everyone.", commandUsage}
+	}
+	s := sess.Server
+	off := !s.Content.Ranked.AnySpread.Load()
+	s.Content.Ranked.AnySpread.Store(off)
+	told := map[*services.Party]bool{}
+	for _, other := range s.Sessions() {
+		if !other.LoggedIn() {
+			continue
+		}
+		if party := s.Social.PartyIfAny(other.Account()); party != nil && !told[party] {
+			told[party] = true
+			s.NotifyParty(party)
+		}
+	}
+	if off {
+		return answer{"SR limits are off for everyone: a group can queue for competitive however far apart its SR is. Group members show no rank to each other meanwhile.", commandDone}
+	}
+	return answer{"SR limits are on again.", commandDone}
 }
 
 // GroupRange is the SR spread a group may have, by its highest tier (07C/4CBF, 4CC0, 756B: 1000, 500 Master, 350 Grandmaster).

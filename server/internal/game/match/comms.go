@@ -215,6 +215,9 @@ func (a commsAnswers) Native(cfg expr.Config, inst *runtime.Instance) (expr.Valu
 	if inst == nil {
 		return nil, false
 	}
+	if class, _ := cfg["$"].(string); !comms.IsNativeClass(class) {
+		return nil, false
+	}
 	eval := func(v any) expr.Value { return inst.Evaluate(v, nil) }
 	return a.m.deps.Comms.Native(commsWorld(a), cfg, eval, inst.Comp.Entity)
 }

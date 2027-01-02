@@ -166,3 +166,60 @@ func TestSanitizeIntegrityHandlesIsBoundedAndLinear(t *testing.T) {
 		t.Fatalf("detections = %v, want [badtool.exe]", dets)
 	}
 }
+
+func TestIntegrityDetectionTierClassification(t *testing.T) {
+	cases := []struct {
+		reason string
+		want   IntegrityTier
+	}{
+		// Tier A: client tamper checks
+		{"integrity_check:memoryScan", TierA},
+		{"integrity_check:debuggerCheck", TierA},
+		{"integrity_check:debugRegisterCheck", TierA},
+		{"integrity_check:kernelDebugCheck", TierA},
+		{"integrity_check:moduleCompare", TierA},
+		{"integrity_check:regionClone", TierA},
+		{"integrity_check:threadIntegrity", TierA},
+		{"file_mismatch", TierA},
+		// Tier A: server-side behavioral detections
+		{"spinbot", TierA},
+		{"blatant_psilent", TierA},
+		{"impossible_pitch", TierA},
+
+		// Tier B: 2-strike escalation
+		{"integrity_check:debugWatchpoint", TierB},
+		{"integrity_check:threadStartCheck", TierB},
+		{"integrity_check:threadCheck", TierB},
+		{"integrity_check:stateCheck", TierB},
+		{"integrity_check:runtimeCheck", TierB},
+		{"integrity_check:timingCheck", TierB},
+		{"handle_denylist:cheatengine-x86_64.exe", TierB},
+		{"window_rule:overlay", TierB},
+		{"window_rule_hit", TierB},
+
+		// TierKickOnly: never auto-banned
+		{"strict_dll_mismatch", TierKickOnly},
+		{"unverified_own_dll", TierKickOnly},
+		{"module_impersonation", TierKickOnly},
+
+		// TierNone: unmapped or empty
+		{"", TierNone},
+		{"   ", TierNone},
+		{"unknown_reason", TierNone},
+		{"integrity_check:unknownKind", TierNone},
+	}
+	for _, tc := range cases {
+		if got := IntegrityDetectionTier(tc.reason); got != tc.want {
+			t.Errorf("IntegrityDetectionTier(%q) = %q, want %q", tc.reason, got, tc.want)
+		}
+	}
+
+	// Every mapped 38202 check ID in integrityCheckKinds must classify as TierA or TierB.
+	for id, kind := range integrityCheckKinds {
+		reason := "integrity_check:" + kind
+		tier := IntegrityDetectionTier(reason)
+		if tier != TierA && tier != TierB {
+			t.Errorf("38202 check %d (%s) classified as %q, want TierA or TierB", id, reason, tier)
+		}
+	}
+}

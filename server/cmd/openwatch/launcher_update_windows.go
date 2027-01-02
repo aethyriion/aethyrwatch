@@ -67,6 +67,11 @@ func (u *launcherUI) syncFeed(allowUpdate, showStatus bool) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		res, err := selfupdate.SyncFrom(ctx, version.Release, u.base)
+		if err == nil && res != nil && res.BanListURL != "" {
+			if pubKey, kErr := selfupdate.ParsePublicKey(selfupdate.Key); kErr == nil {
+				_, _ = selfupdate.FetchBanListCached(ctx, nil, res.FeedURL, pubKey, res.BanListURL, u.base)
+			}
+		}
 		u.post(func() {
 			u.feedSyncing = false
 			u.lastFeedSync = time.Now()
@@ -95,7 +100,7 @@ func (u *launcherUI) syncFeed(allowUpdate, showStatus bool) {
 				u.minServerVersion = res.MinServerVersion
 			}
 			if res.HasServers {
-				added, updated, removed := u.applySyncedServers(res.Servers, res.ClearServers)
+				added, updated, removed := u.applySyncedServers(res.Servers, res.ClearServers, res.RetiredServers)
 				if added > 0 || updated > 0 || removed > 0 {
 					u.appendActivity(fmt.Sprintf("[feed] Synced server list (%d added, %d updated, %d retired).\n", added, updated, removed))
 				}
@@ -108,7 +113,7 @@ func (u *launcherUI) syncFeed(allowUpdate, showStatus bool) {
 // they are signed in, in a game, reviewing consent, editing server or settings forms, or typing a password.
 func (u *launcherUI) updateWhenIdle() {
 	r := u.update
-	if r == nil || u.busy || u.gameRunning || u.session != nil || u.authModalOpen || u.noIntegrityOpen || u.consentOpen ||
+	if r == nil || u.busy || u.gameRunning || u.session != nil || u.authModalOpen || u.noIntegrityOpen || u.consentOpen || u.noUpdaterOpen || u.cascConfirmApply ||
 		u.registering || u.addingServer || u.editingServer != nil || u.hasUnsavedSettings() || u.password.Text() != "" {
 		return
 	}
@@ -118,7 +123,7 @@ func (u *launcherUI) updateWhenIdle() {
 // applyPendingUpdateNow closes an idle sign-in session (when not in a game or modal) and installs the pending update.
 func (u *launcherUI) applyPendingUpdateNow() {
 	r := u.update
-	if r == nil || u.busy || u.gameRunning || u.authModalOpen || u.noIntegrityOpen || u.consentOpen ||
+	if r == nil || u.busy || u.gameRunning || u.authModalOpen || u.noIntegrityOpen || u.consentOpen || u.noUpdaterOpen || u.cascConfirmApply ||
 		u.addingServer || u.editingServer != nil || u.hasUnsavedSettings() {
 		return
 	}

@@ -67,6 +67,14 @@ type CustomRoom struct {
 	Guests []*accounts.Account
 	// Owner is who Make Owner made the room's owner; nil while it is the party's leader.
 	Owner *accounts.Account
+	// AnySetup is .noinvalid: the room takes any map in any mode (Social.AnySetup).
+	AnySetup bool
+	// HostableTo and HostableAny are the room's owner and Social.AnySetup when its members were last sent the maps it can host
+	// (handlers' sendHostable).
+	HostableTo  *accounts.Account
+	HostableAny bool
+	// ModesBefore are the modes that were on when the edit under way began (handlers' keepOwnMaps); nil outside an edit.
+	ModesBefore []uint64
 	// Invited are the accounts a member invited (24001), whom Open Custom Game To lets join until they join or decline.
 	Invited map[uint64]bool
 	// AI are the room's Add AI selections, not connected accounts: Start sends those seated on a team to the match,

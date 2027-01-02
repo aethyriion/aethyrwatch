@@ -22,11 +22,11 @@ const (
 	openToFriends  = "+0x4A"
 )
 
-// mayFind reports whether the account may see the room in the game browser and join it: its members and invited
-// players always, anyone else as Open Custom Game To says.
-func mayFind(party *services.Party, a *accounts.Account) bool {
+// mayFind reports whether the account may see the room in the game browser and join it: its members, invited players and a
+// game master always, anyone else as Open Custom Game To says.
+func mayFind(s *lobby.Server, party *services.Party, a *accounts.Account) bool {
 	room := party.Custom
-	if party.HasMember(a) || slices.Contains(room.Guests, a) || room.Invited[a.ID] {
+	if party.HasMember(a) || slices.Contains(room.Guests, a) || room.Invited[a.ID] || s.Social.GameMaster(a) {
 		return true
 	}
 	everyone, friends := roomAccess(room.Settings)

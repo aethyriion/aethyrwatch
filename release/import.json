@@ -1,16 +1,19 @@
 {
-  "version": "v1.0.8",
-  "tree": "4f7ddf8bbce833db5cb6e69d0c3db705a1bf6d35",
-  "imported": "2026-12-31",
+  "version": "v1.0.25",
+  "tree": "4422bd3de38765a3fd34b438176d6be9d1c1f467",
+  "radicle": "z4S2XbwjZoabBeiEaVqxuB4Ukvbp9",
+  "commit": "99d790b6a7951e371d67d4df871bf42977926ba5",
+  "imported": "2027-01-02",
   "from": {
-    "version": null,
-    "tree": null
+    "version": "v1.0.8",
+    "tree": "4f7ddf8bbce833db5cb6e69d0c3db705a1bf6d35"
   },
   "changes": [
     {
       "key": "sign_in",
       "what": "Sign-in protocol (OWS3)",
-      "result": "same"
+      "result": "unknown",
+      "detail": "the version numbers are the same, but the code of internal/signon is not: read its diff"
     },
     {
       "key": "pack",
@@ -50,7 +53,8 @@
     {
       "key": "licence",
       "what": "LICENSE and NOTICE",
-      "result": "same"
+      "result": "changed",
+      "detail": "c750066b37ec52ab -> 15e9c74cc3eedf57"
     },
     {
       "key": "dockerfile",

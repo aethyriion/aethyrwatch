@@ -139,7 +139,7 @@ func (m *Matchmaker) JoinWaitingRoom(p Player, card uint64) error {
 			switch {
 			case err == nil:
 				m.rememberWaitingPlayers(players, room.match)
-				m.sendToGame(entries, handoffs, room.game.Name, room.game.MapGUID)
+				m.sendToGame(entries, handoffs, room.game.Name, room.game.MapGUID, false)
 				return nil
 			case !errors.Is(err, gamehost.ErrMatchEnded) && !errors.Is(err, gamehost.ErrMatchFull):
 				return err

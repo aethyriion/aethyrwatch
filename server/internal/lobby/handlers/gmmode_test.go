@@ -20,7 +20,7 @@ func gmAlpha(a *player) string {
 }
 
 const (
-	gmOn  = "GM mode is on: your name in chat is red with the Overwatch logo, for the others and for you."
+	gmOn  = "GM mode is on: your name in chat is red with the Overwatch logo, any group and custom game takes you, and nobody can remove you."
 	gmOff = "GM mode is off: your name in chat is plain again."
 )
 

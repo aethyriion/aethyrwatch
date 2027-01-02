@@ -127,6 +127,28 @@ func TestDescribeIntegrityScopeListsOnlyActiveChecksAndHighlightsElevated(t *tes
 	if !strings.Contains(elevText, "WARNING") || !strings.Contains(elevText, "hashed locally") || !strings.Contains(elevText, "never sent in plaintext") {
 		t.Fatalf("elevated scope summary missing required warnings:\n%s", elevText)
 	}
+
+	autoBan := signon.IntegrityDisclosure{
+		Version: 1,
+		Mode:    "enforce",
+		Digest:  strings.Repeat("3", 64),
+		Scope: signon.IntegrityScope{
+			Modules:      true,
+			AutoBan:      true,
+			DeviceTokens: true,
+		},
+	}
+	if hasElevatedIntegrityScope(autoBan.Scope) {
+		t.Fatal("AutoBan/DeviceTokens should not be flagged as PC-wide elevated scope")
+	}
+	autoItems := describeIntegrityScope(autoBan.Scope)
+	if len(autoItems) != 3 {
+		t.Fatalf("autoban scope items = %d, want 3", len(autoItems))
+	}
+	autoText := formatIntegrityDisclosure("play.example:13726", autoBan)
+	if !strings.Contains(autoText, "automatically bans confirmed cheaters") || !strings.Contains(autoText, "zero personal info") {
+		t.Fatalf("autoban/device-token disclosure text inaccurate:\n%s", autoText)
+	}
 }
 
 func TestMatchIntegrityDigestFlag(t *testing.T) {

@@ -397,6 +397,11 @@ type Config struct {
 	// script's PlayReplay reads in var 0x55E). Nil, or an empty reel: no kill cam is sent. Nil until the reel writer ("prp"
 	// frames from reel.Recorder windows, docs/REPLAY.md) exists: the client would otherwise get bytes it cannot play.
 	KillCamReel func(killer, victim Combatant, seconds float64) (reel []byte, replayID int32)
+	// SuppressOutgoing, when it answers true for shooter, drops outgoing offensive damage and hits
+	// from shooter against other players and targets as blanks without altering vitals or sending hit markers.
+	SuppressOutgoing func(shooter Combatant) bool
+	// OnAimViolation, when set, receives live Tier A or Tier C aim violations raised by a player's collector.
+	OnAimViolation func(p Combatant, v aimstat.LiveViolation)
 }
 
 // Combat is the match's health, hits, deaths and respawns.

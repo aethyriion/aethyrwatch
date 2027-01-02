@@ -48,6 +48,8 @@ const (
 	maxFeedHops           = 3
 	maxServerAddressLen   = 256
 	maxServerLabelLen     = 128
+	maxServerHostLen      = 64
+	maxServerSignupLen    = 128
 	stageName             = ".update"
 	oldSuffix             = ".old-update"
 	feedFileName          = "update-feed.json"
@@ -56,8 +58,10 @@ const (
 
 // ServerEntry is one community server advertised by a signed feed manifest.
 type ServerEntry struct {
-	Address string `json:"address"`
-	Label   string `json:"label,omitempty"`
+	Address    string `json:"address"`
+	Label      string `json:"label,omitempty"`
+	Host       string `json:"host,omitempty"`
+	SignupCode string `json:"signup_code,omitempty"`
 }
 
 // Release is what latest.json says of the newest release and/or synced server list. Zip is its path under the
@@ -74,6 +78,9 @@ type Release struct {
 	MinServerVersion string        `json:"min_server_version,omitempty"`
 	Servers          []ServerEntry `json:"servers,omitempty"`
 	ClearServers     bool          `json:"clear_servers,omitempty"`
+	RetiredServers   []string      `json:"retired_servers,omitempty"`
+	BanListURL       string        `json:"ban_list_url,omitempty"`
+	DLLManifestURL   string        `json:"dll_manifest_url,omitempty"`
 	sourceURL        string
 }
 
@@ -83,8 +90,11 @@ type SyncResult struct {
 	Servers          []ServerEntry
 	HasServers       bool
 	ClearServers     bool
+	RetiredServers   []string
 	MinServerVersion string
 	FeedURL          string
+	BanListURL       string
+	DLLManifestURL   string
 }
 
 // Configured reports whether this binary was built with a signed update/server-list feed URL and public key.
@@ -127,6 +137,43 @@ func validateServers(servers []ServerEntry) error {
 				return fmt.Errorf("server[%d] label contains control characters", i)
 			}
 		}
+		if len(s.Host) > maxServerHostLen {
+			return fmt.Errorf("server[%d] host is too long", i)
+		}
+		for _, r := range s.Host {
+			if unicode.IsControl(r) {
+				return fmt.Errorf("server[%d] host contains control characters", i)
+			}
+		}
+		if len(s.SignupCode) > maxServerSignupLen {
+			return fmt.Errorf("server[%d] signup_code is too long", i)
+		}
+		if s.SignupCode != "" && strings.TrimSpace(s.SignupCode) != s.SignupCode {
+			return fmt.Errorf("server[%d] signup_code has leading or trailing whitespace", i)
+		}
+		for _, r := range s.SignupCode {
+			if unicode.IsControl(r) {
+				return fmt.Errorf("server[%d] signup_code contains control characters", i)
+			}
+		}
+	}
+	return nil
+}
+
+func validateRetiredServers(addrs []string) error {
+	if len(addrs) > MaxServers {
+		return fmt.Errorf("too many retired servers in feed (%d, max %d)", len(addrs), MaxServers)
+	}
+	for i, raw := range addrs {
+		addr := strings.TrimSpace(raw)
+		if addr == "" || len(addr) > maxServerAddressLen || addr != raw {
+			return fmt.Errorf("retired_servers[%d] address is empty, padded, or too long", i)
+		}
+		for _, r := range addr {
+			if unicode.IsControl(r) || unicode.IsSpace(r) {
+				return fmt.Errorf("retired_servers[%d] address contains control or space characters", i)
+			}
+		}
 	}
 	return nil
 }
@@ -151,8 +198,17 @@ func Sign(key ed25519.PrivateKey, r Release) ([]byte, error) {
 	if err := validateServers(r.Servers); err != nil {
 		return nil, err
 	}
-	if r.Zip == "" && r.FeedURL == "" && len(r.Servers) == 0 && !r.ClearServers && r.MinServerVersion == "" {
-		return nil, errors.New("manifest must specify zip, feed_url, servers, or min_server_version")
+	if err := validateRetiredServers(r.RetiredServers); err != nil {
+		return nil, err
+	}
+	if err := validateFeedAssetRef("ban_list_url", r.BanListURL); err != nil {
+		return nil, err
+	}
+	if err := validateFeedAssetRef("dll_manifest_url", r.DLLManifestURL); err != nil {
+		return nil, err
+	}
+	if r.Zip == "" && r.FeedURL == "" && len(r.Servers) == 0 && !r.ClearServers && len(r.RetiredServers) == 0 && r.MinServerVersion == "" && r.BanListURL == "" && r.DLLManifestURL == "" {
+		return nil, errors.New("manifest must specify zip, feed_url, servers, min_server_version, ban_list_url, or dll_manifest_url")
 	}
 	if r.Zip != "" && (r.Size <= 0 || r.Size > maxZip) {
 		return nil, fmt.Errorf("release size %d is out of range", r.Size)
@@ -184,6 +240,15 @@ func verify(key ed25519.PublicKey, content []byte) (Release, error) {
 	if err := validateServers(r.Servers); err != nil {
 		return r, fmt.Errorf("the update list is invalid: %w", err)
 	}
+	if err := validateRetiredServers(r.RetiredServers); err != nil {
+		return r, fmt.Errorf("the update list is invalid: %w", err)
+	}
+	if err := validateFeedAssetRef("ban_list_url", r.BanListURL); err != nil {
+		return r, fmt.Errorf("the update list is invalid: %w", err)
+	}
+	if err := validateFeedAssetRef("dll_manifest_url", r.DLLManifestURL); err != nil {
+		return r, fmt.Errorf("the update list is invalid: %w", err)
+	}
 	if r.MinServerVersion != "" {
 		if _, ok := parse(r.MinServerVersion); !ok {
 			return r, fmt.Errorf("the update list has an invalid minimum server version %q", r.MinServerVersion)
@@ -193,7 +258,7 @@ func verify(key ed25519.PublicKey, content []byte) (Release, error) {
 		if r.Size <= 0 || r.Size > maxZip {
 			return r, fmt.Errorf("the update has an impossible size, %d bytes", r.Size)
 		}
-	} else if r.FeedURL == "" && len(r.Servers) == 0 && !r.ClearServers && r.MinServerVersion == "" {
+	} else if r.FeedURL == "" && len(r.Servers) == 0 && !r.ClearServers && len(r.RetiredServers) == 0 && r.MinServerVersion == "" && r.BanListURL == "" && r.DLLManifestURL == "" {
 		return r, errors.New("the update list has no download, redirect, or server list")
 	}
 	return r, nil
@@ -295,15 +360,23 @@ func SyncFrom(ctx context.Context, current, stateDir string) (*SyncResult, error
 				}
 			}
 		}
-		res := &SyncResult{FeedURL: base, MinServerVersion: r.MinServerVersion}
-		if len(r.Servers) > 0 || r.ClearServers {
+		res := &SyncResult{
+			FeedURL:          base,
+			MinServerVersion: r.MinServerVersion,
+			BanListURL:       r.BanListURL,
+			DLLManifestURL:   r.DLLManifestURL,
+		}
+		if len(r.Servers) > 0 || r.ClearServers || len(r.RetiredServers) > 0 {
 			res.HasServers = true
 			res.ClearServers = r.ClearServers
 			if len(r.Servers) > 0 {
 				res.Servers = slices.Clone(r.Servers)
 			}
+			if len(r.RetiredServers) > 0 {
+				res.RetiredServers = slices.Clone(r.RetiredServers)
+			}
 			saveEnvelope(stateDir, syncedServersFileName, URL, raw)
-		} else if r.MinServerVersion != "" {
+		} else if r.MinServerVersion != "" || r.BanListURL != "" {
 			saveEnvelope(stateDir, syncedServersFileName, URL, raw)
 		}
 		if r.Zip != "" && newer(r.Version, current) {
@@ -314,6 +387,51 @@ func SyncFrom(ctx context.Context, current, stateDir string) (*SyncResult, error
 		return res, nil
 	}
 	return nil, errors.New("too many update feed redirects")
+}
+
+// EffectiveFeed resolves the active verified feed URL (following any persisted signed feed_url redirect
+// tied to defaultURL) and the last verified ban_list_url cached in stateDir using the built-in Key.
+func EffectiveFeed(stateDir, defaultURL string) (feedURL, banListURL string) {
+	if Key == "" {
+		return defaultURL, ""
+	}
+	key, err := ParsePublicKey(Key)
+	if err != nil {
+		return defaultURL, ""
+	}
+	return EffectiveFeedWithKey(stateDir, defaultURL, key)
+}
+
+// EffectiveFeedWithKey resolves the active verified feed URL and cached ban_list_url in stateDir using pubKey.
+func EffectiveFeedWithKey(stateDir, defaultURL string, pubKey ed25519.PublicKey) (feedURL, banListURL string) {
+	feedURL = defaultURL
+	if stateDir == "" || defaultURL == "" || len(pubKey) != ed25519.PublicKeySize {
+		return feedURL, ""
+	}
+	if saved := loadSavedFeed(stateDir, defaultURL, pubKey); saved != "" {
+		feedURL = saved
+	}
+	banListURL = loadSavedBanListURL(stateDir, defaultURL, pubKey)
+	return feedURL, banListURL
+}
+
+func loadSavedBanListURL(stateDir, origin string, key ed25519.PublicKey) string {
+	if stateDir == "" || origin == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(stateDir, syncedServersFileName))
+	if err != nil {
+		return ""
+	}
+	var sf savedFeed
+	if err := json.Unmarshal(raw, &sf); err != nil || sf.Origin != origin {
+		return ""
+	}
+	r, err := verify(key, sf.Envelope)
+	if err != nil {
+		return ""
+	}
+	return r.BanListURL
 }
 
 // LoadCachedMinServerVersion returns the last verified min_server_version cached in stateDir for the current URL and Key.
@@ -359,13 +477,37 @@ func LoadCachedServers(stateDir string) ([]ServerEntry, bool) {
 		return nil, false
 	}
 	r, err := verify(key, sf.Envelope)
-	if err != nil || (len(r.Servers) == 0 && !r.ClearServers) {
+	if err != nil || (len(r.Servers) == 0 && !r.ClearServers && len(r.RetiredServers) == 0) {
 		return nil, false
 	}
 	if len(r.Servers) == 0 {
 		return nil, true
 	}
 	return slices.Clone(r.Servers), true
+}
+
+// LoadCachedRetiredServers returns any verified retired_servers cached in stateDir for the current URL and Key.
+func LoadCachedRetiredServers(stateDir string) []string {
+	if stateDir == "" || URL == "" || Key == "" {
+		return nil
+	}
+	key, err := base64.StdEncoding.DecodeString(Key)
+	if err != nil || len(key) != ed25519.PublicKeySize {
+		return nil
+	}
+	raw, err := os.ReadFile(filepath.Join(stateDir, syncedServersFileName))
+	if err != nil {
+		return nil
+	}
+	var sf savedFeed
+	if err := json.Unmarshal(raw, &sf); err != nil || sf.Origin != URL {
+		return nil
+	}
+	r, err := verify(key, sf.Envelope)
+	if err != nil || len(r.RetiredServers) == 0 {
+		return nil
+	}
+	return slices.Clone(r.RetiredServers)
 }
 
 func isAbsoluteHTTP(raw string) bool {
@@ -432,9 +574,7 @@ func saveEnvelope(stateDir, fileName, origin string, envBytes []byte) {
 		os.Remove(tmpPath)
 		return
 	}
-	if err := tmp.Chmod(0o600); err != nil {
-		// Windows ignores Unix chmod; best-effort on POSIX.
-	}
+	_ = tmp.Chmod(0o600) // best-effort on POSIX; Windows ignores Unix chmod
 	if err := tmp.Close(); err != nil {
 		os.Remove(tmpPath)
 		return

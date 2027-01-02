@@ -141,10 +141,11 @@ type Point struct {
 }
 
 // MapPoints are the tagged entities of a map that stand in a game mode: first those the server makes an entity for, in chunk order,
-// then those the clients alone make (a mission's spawn references, the vehicle spawners), which the graphs find by tag all the same.
+// then those the clients alone make (a mission's spawn references, the vehicle spawners), which the graphs find by tag all the same,
+// then the spawn points a menu scene borrows from its real map (catalog.MenuMap).
 func MapPoints(store *graph.Store, mode graph.Mode, mapGUID uint64, first int) []Point {
 	var out []Point
-	for _, p := range slices.Concat(store.Points(mapGUID), store.ClientPoints(mapGUID)) {
+	for _, p := range slices.Concat(store.Points(mapGUID), store.ClientPoints(mapGUID), store.BorrowedPoints(mapGUID)) {
 		if !stands(mode, p.Identifier) {
 			continue
 		}

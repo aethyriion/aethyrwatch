@@ -195,7 +195,7 @@ func savePreset(sess *lobby.Session, room *services.CustomRoom, upload, settings
 		return
 	}
 	preset := presetOf(p, uint32(id))
-	preset.Data, preset.Rules = data, rules
+	preset.Data, preset.Rules, preset.Queued = data, rules, true
 	preset.Workshop = savedWS
 	sess.SaveLater()
 	sess.Logf("[custom] Preset %d saved (%d bytes)", id, len(data))
@@ -270,14 +270,14 @@ func deletePreset(sess *lobby.Session, value jamcodec.Message) {
 // player has no settings of.
 func fetchPreset(sess *lobby.Session, value jamcodec.Message) {
 	p := sess.Profile()
-	data, rules := p.LastCustom, p.LastCustomRules
+	data, rules, queued := p.LastCustom, p.LastCustomRules, p.LastCustomQueue || p.LastCustomQueued
 	id := jamcodec.IntAt(value, "+0x78")
 	if id != lastSettings {
 		i := slices.IndexFunc(p.CustomPresets, func(c accounts.CustomPreset) bool { return int64(c.ID) == id })
 		if i < 0 {
 			return
 		}
-		data, rules = p.CustomPresets[i].Data, p.CustomPresets[i].Rules
+		data, rules, queued = p.CustomPresets[i].Data, p.CustomPresets[i].Rules, p.CustomPresets[i].Queued
 	}
 	if data == nil {
 		return
@@ -287,7 +287,7 @@ func fetchPreset(sess *lobby.Session, value jamcodec.Message) {
 		sess.Warnf("[custom] Cannot read a kept preset: %v", err)
 		return
 	}
-	if id == lastSettings && !p.LastCustomQueue {
+	if !queued {
 		jamcodec.MessageAt(header, "+0xB8")[allowQueuedField] = true // Create sends these back for a new room: an old off was no choice
 	}
 	sendPreset(sess, header, rules)

@@ -37,6 +37,9 @@ func roomJoined(s *lobby.Server, party *services.Party, joined ...*lobby.Session
 		}
 		for _, sess := range joined {
 			sendRoomContext(sess, room)
+			if mm, ok := s.Matchmaker.(*matchmaker.Matchmaker); ok {
+				sess.Send(jamgroups.CustomGames, roomHostableID, hostableMessage(s, party, mm))
+			}
 			sess.Send(jamgroups.CustomGames, roomCreatedID, roomCreatedMessage(party, packet))
 			sess.Logf("[custom] Joined the room of %s's party", party.Leader.Name)
 		}

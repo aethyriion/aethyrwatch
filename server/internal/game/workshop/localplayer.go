@@ -21,7 +21,12 @@ import (
 // localPlayer is the value Local Player (Event.LocalPlayer; Null outside a viewer's copy).
 type localPlayer struct{}
 
-func (localPlayer) Eval(ev Event) expr.Value { return expr.Entity{ID: ev.LocalPlayer} }
+func (localPlayer) Eval(ev Event) expr.Value {
+	if !ev.X.spendEval(1) {
+		return nil
+	}
+	return expr.Entity{ID: ev.LocalPlayer}
+}
 
 // visibleFor is a viewer copy's visible-to: its viewer when the action's own visible-to holds it, else Null.
 type visibleFor struct {
@@ -30,7 +35,17 @@ type visibleFor struct {
 }
 
 func (v visibleFor) Eval(ev Event) expr.Value {
-	for _, e := range entitiesOfValue(v.of.Eval(ev)) {
+	if !ev.X.spendEval(1) {
+		return expr.Entity{}
+	}
+	val := v.of.Eval(ev)
+	if ev.X.evalOver() {
+		return expr.Entity{}
+	}
+	for _, e := range entitiesOfValue(val) {
+		if !ev.X.spendEval(1) {
+			return expr.Entity{}
+		}
 		if e == v.viewer {
 			return expr.Entity{ID: v.viewer}
 		}
@@ -91,17 +106,27 @@ func (x *Executor) viewerAction(name string, c Call, ev Event, p Player, frame i
 // serveViewers launches every viewer call's copy for each player it has none for, and finishes the copies that are done.
 func (x *Executor) serveViewers(frame int, ids []uint32) {
 	for _, vc := range x.viewers {
+		if x.evalOver() {
+			break
+		}
 		for _, id := range ids {
+			if x.evalOver() {
+				break
+			}
 			if vc.served[id] {
 				continue
 			}
-			vc.served[id] = true
 			c := vc.c
 			c.Args = append([]Value{visibleFor{of: c.Args[0], viewer: id}}, c.Args[1:]...)
 			ev := vc.ev
-			ev.LocalPlayer, ev.Players = id, ids
+			ev.LocalPlayer, ev.Players, ev.X = id, ids, x
 			driven := vc.player.Actions != nil && vc.player.Driven
-			if inst := x.launchOn(vc.player.actions(), !driven, frame, c, ev); inst != nil {
+			inst := x.launchOn(vc.player.actions(), !driven, frame, c, ev)
+			if x.evalOver() {
+				break
+			}
+			vc.served[id] = true
+			if inst != nil {
 				x.copies = append(x.copies, pendingCopy{inst: inst, player: vc.player})
 			}
 		}

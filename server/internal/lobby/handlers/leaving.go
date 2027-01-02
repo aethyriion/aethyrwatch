@@ -127,6 +127,7 @@ func GameLeft(s *lobby.Server, ev gamehost.Left) {
 	}
 	id := [2]uint64{uint64(ev.Match[0]), uint64(ev.Match[1])}
 	team := s.Social.LeaveTeamChat(ev.Account, &id) // with no session too: the seat does not outlive the match
+	outOfGeneral := s.Social.OutOfGeneral(ev.Account)
 	channel := s.Social.LeaveMatchChat(ev.Account, &id)
 	if sess == nil {
 		roomBack(s, nil, ev)
@@ -144,7 +145,7 @@ func GameLeft(s *lobby.Server, ev gamehost.Left) {
 	}
 	if channel != nil {
 		sess.Send(jamgroups.ChatIn, 20404, content.Message{"+0x78": channel})
-		if s.Social.GeneralEnabled(ev.Account) {
+		if outOfGeneral && s.Social.GeneralEnabled(ev.Account) {
 			sess.Send(jamgroups.ChatIn, 20402, content.Message{"+0x78": s.Social.General})
 		}
 	}

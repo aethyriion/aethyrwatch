@@ -219,13 +219,18 @@ func (c *InstanceContext) HeroImage(hero, key uint64) (uint64, bool) {
 
 // HeroBody implements expr.HeroRoster through the world; a world that is none does not know.
 func (c *InstanceContext) HeroBody(hero uint64) (uint64, bool) {
-	var body uint64
-	var known bool
-	if w, ok := c.inst.Comp.World.(HeroRoster); ok {
-		body, known = w.HeroBody(hero)
+	body, known := c.heroBody(hero)
+	if c.inst.Comp.recording != nil {
+		c.recordMore(recheckRead{kind: readHeroBody, known: known}, recheckMore{key: hero, n: body})
 	}
-	c.recordMore(recheckRead{kind: readHeroBody, known: known}, recheckMore{key: hero, n: body})
 	return body, known
+}
+
+func (c *InstanceContext) heroBody(hero uint64) (uint64, bool) {
+	if w, ok := c.inst.Comp.World.(HeroRoster); ok {
+		return w.HeroBody(hero)
+	}
+	return 0, false
 }
 
 // RosterHeroes implements expr.HeroRoster through the world.

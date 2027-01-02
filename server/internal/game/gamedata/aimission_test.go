@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"openwatch/internal/casc"
+	"openwatch/internal/clientprofile"
 	"openwatch/internal/game/guidname"
 	"openwatch/internal/game/stu/graphmap"
 	"openwatch/internal/game/stu/schema"
@@ -17,22 +18,22 @@ import (
 
 func testGameExe(t testing.TB) string {
 	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Skip("no go.mod above working directory")
+		}
+		dir = parent
+	}
 	exe := os.Getenv("OW_CLIENT_EXE")
 	if exe == "" {
-		dir, err := os.Getwd()
-		if err != nil {
-			t.Fatal(err)
-		}
-		for {
-			if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-				break
-			}
-			parent := filepath.Dir(dir)
-			if parent == dir {
-				t.Skip("no OW_CLIENT_EXE and no local/game_path.txt")
-			}
-			dir = parent
-		}
 		raw, err := os.ReadFile(filepath.Join(dir, "local", "game_path.txt"))
 		if err != nil {
 			t.Skip("no OW_CLIENT_EXE and no local/game_path.txt")
@@ -41,6 +42,13 @@ func testGameExe(t testing.TB) string {
 	}
 	if _, err := casc.GameRoot(exe); err != nil {
 		t.Skip(err)
+	}
+	prof, err := clientprofile.LoadOrPrepare(clientprofile.DefaultPath(filepath.Join(dir, "local")), exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := clientprofile.Apply(prof); err != nil {
+		t.Fatal(err)
 	}
 	return exe
 }

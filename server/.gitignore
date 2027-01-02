@@ -15,6 +15,7 @@
 /.vscode/
 /build/
 /data/launcherpayload/
+/cmd/openwatch/zz_openwatch_icon_windows_amd64.syso
 /bin/
 /out/
 /dist/

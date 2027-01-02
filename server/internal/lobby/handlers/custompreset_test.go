@@ -4,6 +4,7 @@
 package handlers_test
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -203,6 +204,16 @@ func TestOldLastSettingsLetQueuedPlayersIn(t *testing.T) {
 	if got := queued(); got != true {
 		t.Fatalf("got %v from old last settings, want on", got)
 	}
+	old := accounts.New()
+	if err := json.Unmarshal([]byte(`{"last_custom_queued":true}`), old); err != nil {
+		t.Fatal(err)
+	}
+	f.h.Server.LockState()
+	a.account.Profile.LastCustomQueued = old.LastCustomQueued
+	f.h.Server.UnlockState()
+	if got := queued(); got != false {
+		t.Fatalf("got %v from a profile with the field's other name, want the player's own off", got)
+	}
 }
 
 // shareRoom shares the room's settings and returns the code.
@@ -328,6 +339,34 @@ func TestAnUploadThatNeverEndedLeavesNoRulesToTheNext(t *testing.T) {
 	}
 	if !slices.Equal(rules, []string{"Own"}) {
 		t.Fatalf("got the code's rules %v, want [Own]", rules)
+	}
+}
+
+// A preset saved before new rooms let players in queue join holds the off that every room had: it loads on. An off saved since
+// loads as it is.
+func TestAnOldPresetLetsPlayersInQueueJoin(t *testing.T) {
+	const allowQueued = "+0x1EE"
+	f := newFixture(t, matchmaker.Settings{})
+	a := f.login("Alpha")
+	createRoom(a, "Room")
+	a.Expect(jamgroups.MatchLobby, 53002)
+	settings := jamcodec.Clone(f.room(a).Settings).(jamcodec.Message)
+	maps := jamcodec.ListAt(settings, "+0x0")
+	settings["+0x0"], settings["+0x18"], settings[allowQueued] = []any{}, []any{}, false
+	a.Send(jamgroups.CustomLaunch, 40802, jamcodec.Message{"+0x78": uint64(0), "+0x7C": int64(3), "+0xB0": settings, "+0x408": true})
+	a.Send(jamgroups.CustomLaunch, 40803, jamcodec.Message{"+0x78": maps[0], "+0x1B8": false})
+	load := func() any {
+		a.Send(jamgroups.CustomLaunch, 40800, jamcodec.Message{"+0x78": int64(3), "+0x7C": false})
+		return jamcodec.MessageAt(a.Expect(jamgroups.CustomPresets, 40901).Value, "+0xB8")[allowQueued]
+	}
+	if got := load(); got != false {
+		t.Errorf("the owner's off came back as %v", got)
+	}
+	f.h.Server.LockState()
+	a.account.Profile.CustomPresets[0].Queued = false // as a profile from before has it
+	f.h.Server.UnlockState()
+	if got := load(); got != true {
+		t.Errorf("a preset from before came back as %v, want on", got)
 	}
 }
 

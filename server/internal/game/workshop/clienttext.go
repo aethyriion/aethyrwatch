@@ -34,10 +34,16 @@ func argValue(v Value, ev Event) expr.Value {
 // client writes "0"). Text is the server's own text of the same inputs (formatString). A map with an input that
 // has no wire form (ValueSendable) goes as the value Number over that text, the form before the map was sent.
 func customText(c call, ev Event) *expr.ClientText {
+	if !ev.X.spendEval(1) {
+		return &expr.ClientText{}
+	}
 	vals := make([]expr.Value, max(len(c.args), c.minArgs))
 	inputs := make(expr.Array, customStringInputs)
 	for i, a := range c.args {
 		if t := nestedText(a, ev); i > 0 && t != nil {
+			if ev.X.evalOver() {
+				return &expr.ClientText{}
+			}
 			vals[i] = t.Text
 			if i < len(inputs) {
 				inputs[i] = t.Value
@@ -45,6 +51,9 @@ func customText(c call, ev Event) *expr.ClientText {
 			continue
 		}
 		vals[i] = a.Eval(ev)
+		if ev.X.evalOver() {
+			return &expr.ClientText{}
+		}
 		if i >= len(inputs) || vals[i] == nil {
 			continue
 		}

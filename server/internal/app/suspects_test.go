@@ -121,19 +121,24 @@ func TestOnlyAdminsHearOfASuspect(t *testing.T) {
 	}
 }
 
-func TestIsStoredIntegrityDetectionExemptsBenignSelfTests(t *testing.T) {
+func TestIsStoredIntegrityDetectionClassifiesMappedAndUnmappedChecks(t *testing.T) {
 	for name, raw := range map[string]string{
-		"selfTest-flag": `{"check":115,"code":0,"selfTest":true}`,
-		"check115-0":    `{"check":115,"code":0}`,
-		"check115-2":    `{"check":115,"code":2}`,
+		"check0-trap":    `{"check":0,"code":64,"value":0}`,
+		"check999-unmap": `{"check":999,"code":1,"value":1}`,
+		"check-invalid":  `not-json`,
 	} {
 		if isStoredIntegrityDetection(38202, "integrityCheck", json.RawMessage(raw)) {
 			t.Fatalf("%s was falsely classified as a stored detection", name)
 		}
 	}
 	for name, raw := range map[string]string{
-		"check4-hit": `{"check":4,"code":1}`,
-		"check115-1": `{"check":115,"code":1}`,
+		"check4-hit":  `{"check":4,"code":1}`,
+		"check112-40": `{"check":112,"code":40,"value":1}`,
+		"check115-0":  `{"check":115,"code":0,"value":18092}`,
+		"check115-1":  `{"check":115,"code":1,"value":6752}`,
+		"check115-2":  `{"check":115,"code":2,"value":9972}`,
+		"check350-5":  `{"check":350,"code":5,"value":9}`,
+		"check410-0":  `{"check":410,"code":0,"value":1}`,
 	} {
 		if !isStoredIntegrityDetection(38202, "integrityCheck", json.RawMessage(raw)) {
 			t.Fatalf("%s was NOT classified as a stored detection", name)

@@ -63,23 +63,28 @@ func launcherOpenFolder(dir string) error {
 	if !info.IsDir() {
 		return fmt.Errorf("%s is not a folder", abs)
 	}
-	verb, err := syscall.UTF16PtrFromString("explore")
-	if err != nil {
-		return err
-	}
 	target, err := syscall.UTF16PtrFromString(abs)
 	if err != nil {
 		return err
 	}
 	proc := syscall.NewLazyDLL("shell32.dll").NewProc("ShellExecuteW")
-	ret, _, callErr := proc.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(target)), 0, 0, 5)
-	if ret <= 32 {
-		if callErr != nil && callErr != syscall.Errno(0) {
-			return fmt.Errorf("could not open logs folder: %w", callErr)
+	var lastRet uintptr
+	var lastErr error
+	for _, verbName := range []string{"explore", "open"} {
+		verb, err := syscall.UTF16PtrFromString(verbName)
+		if err != nil {
+			return err
 		}
-		return fmt.Errorf("could not open logs folder (ShellExecuteW returned %d)", ret)
+		ret, _, callErr := proc.Call(0, uintptr(unsafe.Pointer(verb)), uintptr(unsafe.Pointer(target)), 0, 0, 5)
+		if ret > 32 {
+			return nil
+		}
+		lastRet, lastErr = ret, callErr
 	}
-	return nil
+	if lastErr != nil && lastErr != syscall.Errno(0) {
+		return fmt.Errorf("could not open logs folder: %w", lastErr)
+	}
+	return fmt.Errorf("could not open logs folder (ShellExecuteW returned %d)", lastRet)
 }
 
 // launcherSaveFile opens the Win32 GetSaveFileNameW dialog and returns the selected path, or "" if cancelled.

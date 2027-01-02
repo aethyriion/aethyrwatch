@@ -336,6 +336,7 @@ func itemsOf(v expr.Value) expr.Array {
 const (
 	maxArray       = 1000
 	maxArrayDepth  = 8
+	maxArrayNodes  = 4096
 	maxStringBytes = 512
 )
 
@@ -387,47 +388,153 @@ func boundedReplaceAll(s, from, to string, limit int) string {
 	return takeUTF8(b.String(), limit)
 }
 
-// arrayDepth returns the nesting depth of v (0 for scalars, 1 for a flat array, capped at maxArrayDepth+1).
-func arrayDepth(v expr.Value, seen int) int {
-	arr, ok := v.(expr.Array)
-	if !ok {
-		return 0
+// measureValue counts flattened nodes in v while enforcing maxArrayDepth and budget.
+// depth is v's nesting level (1 for a top-level array, 2 for its elements).
+func measureValue(v expr.Value, depth, budget int) (int, bool) {
+	if budget <= 0 {
+		return 0, false
 	}
-	if seen > maxArrayDepth {
-		return seen
-	}
-	best := 1
-	for _, elem := range arr {
-		if _, nested := elem.(expr.Array); nested {
-			if d := 1 + arrayDepth(elem, seen+1); d > best {
-				best = d
-				if best > maxArrayDepth {
-					return best
+	switch x := v.(type) {
+	case expr.Array:
+		if depth > maxArrayDepth {
+			return 1, false
+		}
+		used := 1
+		for _, elem := range x {
+			switch elem.(type) {
+			case expr.Array, expr.Map:
+				n, fits := measureValue(elem, depth+1, budget-used)
+				used += n
+				if !fits {
+					return used, false
+				}
+			default:
+				if used >= budget {
+					return used, false
+				}
+				used++
+			}
+		}
+		return used, true
+	case expr.Map:
+		if depth > maxArrayDepth {
+			return 1, false
+		}
+		used := 1
+		for _, item := range x.Items {
+			for _, part := range [2]expr.Value{item.Key, item.Value} {
+				switch part.(type) {
+				case expr.Array, expr.Map:
+					n, fits := measureValue(part, depth+1, budget-used)
+					used += n
+					if !fits {
+						return used, false
+					}
+				default:
+					if used >= budget {
+						return used, false
+					}
+					used++
 				}
 			}
 		}
+		return used, true
 	}
-	return best
+	return 1, true
 }
 
-// clampElem prevents nested arrays from exceeding maxArrayDepth levels.
-func clampElem(v expr.Value) expr.Value {
-	if _, ok := v.(expr.Array); ok && arrayDepth(v, 1) >= maxArrayDepth {
+// fitElem keeps an array element within maxArrayDepth and *budget remaining flattened nodes.
+func fitElem(ev Event, v expr.Value, budget *int) (expr.Value, bool) {
+	if *budget <= 0 {
+		return nil, false
+	}
+	if _, nested := v.(expr.Array); !nested {
+		*budget--
+		return v, true
+	}
+	n, ok := measureValue(v, 2, *budget)
+	ev.X.spendEval(n)
+	if ev.X.evalOver() {
+		return nil, false
+	}
+	if !ok {
+		*budget--
+		return expr.Array{}, true
+	}
+	*budget -= n
+	return v, true
+}
+
+// fitAt keeps arr within maxArrayDepth and maxArrayNodes when writing elem at index.
+func fitAt(ev Event, arr expr.Array, index int, elem expr.Value) expr.Value {
+	if _, nested := elem.(expr.Array); !nested {
+		return elem
+	}
+	n, ok := measureValue(elem, 2, maxArrayNodes-1)
+	ev.X.spendEval(n)
+	if ev.X.evalOver() || !ok {
 		return expr.Array{}
 	}
-	return v
+	rem := maxArrayNodes - 1 - n
+	flat := 0
+	for j, other := range arr {
+		if j == index {
+			continue
+		}
+		if _, nested := other.(expr.Array); !nested {
+			flat++
+			if rem <= 0 {
+				ev.X.spendEval(flat)
+				return expr.Array{}
+			}
+			rem--
+			continue
+		}
+		if flat > 0 {
+			ev.X.spendEval(flat)
+			flat = 0
+			if ev.X.evalOver() {
+				return expr.Array{}
+			}
+		}
+		m, fits := measureValue(other, 2, rem)
+		ev.X.spendEval(m)
+		if ev.X.evalOver() || !fits {
+			return expr.Array{}
+		}
+		rem -= m
+	}
+	if flat > 0 {
+		ev.X.spendEval(flat)
+	}
+	return elem
 }
 
-// appendItems is Append To Array: a's items then b's, at most maxArray and maxArrayDepth.
-func appendItems(a, b expr.Value) expr.Array {
+// appendItems is Append To Array: a's items then b's, at most maxArray, maxArrayDepth, and maxArrayNodes.
+func appendItems(ev Event, a, b expr.Value) expr.Array {
 	arr, more := arrayOf(a), itemsOf(b)
 	n := min(len(arr)+len(more), maxArray)
-	out := make(expr.Array, 0, n)
-	for _, elem := range arr[:min(len(arr), n)] {
-		out = append(out, clampElem(elem))
+	if n > 0 {
+		ev.X.spendEval(n)
+		if ev.X.evalOver() {
+			return expr.Array{}
+		}
 	}
-	for _, elem := range more[:n-len(out)] {
-		out = append(out, clampElem(elem))
+	out := make(expr.Array, 0, n)
+	budget := maxArrayNodes - 1
+	for _, elem := range arr[:min(len(arr), n)] {
+		e, ok := fitElem(ev, elem, &budget)
+		if !ok {
+			return out
+		}
+		out = append(out, e)
+	}
+	for _, elem := range more[:min(len(more), n-len(out))] {
+		e, ok := fitElem(ev, elem, &budget)
+		if !ok {
+			return out
+		}
+		out = append(out, e)
 	}
 	return out
 }
@@ -451,13 +558,14 @@ func arrayOf(v expr.Value) expr.Array {
 }
 
 // compare is Compare's operator over two values: == and != are the typed equality, the orders compare numbers.
-func compare(a expr.Value, op string, b expr.Value) bool {
+func compare(ev Event, a expr.Value, op string, b expr.Value) bool {
 	a, b = nullAsZero(a), nullAsZero(b)
 	switch op {
 	case "==":
-		return expr.Equal(a, b)
+		return equalIn(ev, a, b)
 	case "!=":
-		return !expr.Equal(a, b)
+		eq := equalIn(ev, a, b)
+		return !eq && !ev.X.evalOver()
 	}
 	x, y := num(a), num(b)
 	switch op {
@@ -620,7 +728,7 @@ func init() {
 		"And":     func(_ Event, a []expr.Value) expr.Value { return expr.Truthy(a[0]) && expr.Truthy(a[1]) },
 		"Or":      func(_ Event, a []expr.Value) expr.Value { return expr.Truthy(a[0]) || expr.Truthy(a[1]) },
 		"Not":     func(_ Event, a []expr.Value) expr.Value { return !expr.Truthy(a[0]) },
-		"Compare": func(_ Event, a []expr.Value) expr.Value { s, _ := a[1].(string); return compare(a[0], s, a[2]) },
+		"Compare": func(ev Event, a []expr.Value) expr.Value { s, _ := a[1].(string); return compare(ev, a[0], s, a[2]) },
 		// the re-evaluation wrappers: the executor evaluates an action's arguments once (docs/WORKSHOP.md 3i)
 		"Evaluate Once":      func(_ Event, a []expr.Value) expr.Value { return a[0] },
 		"Update Every Frame": func(_ Event, a []expr.Value) expr.Value { return a[0] },
@@ -697,33 +805,51 @@ func init() {
 			}
 			return nil
 		},
-		"Append To Array": func(_ Event, a []expr.Value) expr.Value {
-			return appendItems(a[0], a[1])
+		"Append To Array": func(ev Event, a []expr.Value) expr.Value {
+			return appendItems(ev, a[0], a[1])
 		},
-		"Remove From Array": func(_ Event, a []expr.Value) expr.Value {
+		"Remove From Array": func(ev Event, a []expr.Value) expr.Value {
 			out := expr.Array{}
 			drop := itemsOf(a[1])
 			for _, v := range arrayOf(a[0]) {
-				if !contains(drop, v) {
+				if !ev.X.spendEval(1) {
+					break
+				}
+				if !containsIn(ev, drop, v) {
+					if ev.X.evalOver() {
+						break
+					}
 					out = append(out, v)
 				}
 			}
 			return out
 		},
-		"Array Contains": func(_ Event, a []expr.Value) expr.Value { return contains(arrayOf(a[0]), a[1]) },
-		"Index Of Array Value": func(_ Event, a []expr.Value) expr.Value {
+		"Array Contains": func(ev Event, a []expr.Value) expr.Value { return containsIn(ev, arrayOf(a[0]), a[1]) },
+		"Index Of Array Value": func(ev Event, a []expr.Value) expr.Value {
 			for i, v := range arrayOf(a[0]) {
-				if expr.Equal(v, a[1]) {
+				if !ev.X.spendEval(1) {
+					return -1.0
+				}
+				if equalIn(ev, v, a[1]) {
 					return float64(i)
+				}
+				if ev.X.evalOver() {
+					return -1.0
 				}
 			}
 			return -1.0
 		},
-		"Array Slice": func(_ Event, a []expr.Value) expr.Value {
+		"Array Slice": func(ev Event, a []expr.Value) expr.Value {
 			arr := arrayOf(a[0])
 			start := int(num(a[1]))
 			lo, hi := max(start, 0), min(start+int(num(a[2])), len(arr)) // the range within the array's bounds
 			if lo >= hi {
+				return expr.Array{}
+			}
+			if hi-lo > maxArray {
+				hi = lo + maxArray
+			}
+			if !ev.X.spendEval(hi - lo) {
 				return expr.Array{}
 			}
 			return append(expr.Array{}, arr[lo:hi]...)
@@ -1260,38 +1386,84 @@ func init() {
 	}
 	for name, f := range map[string]lazyFunc{
 		"If-Then-Else": func(ev Event, a []Value) expr.Value {
-			if expr.Truthy(a[0].Eval(ev)) {
+			cond := expr.Truthy(a[0].Eval(ev))
+			if ev.X.evalOver() {
+				return nil
+			}
+			if cond {
 				return a[1].Eval(ev)
 			}
 			return a[2].Eval(ev)
 		},
 		"Filtered Array": func(ev Event, a []Value) expr.Value {
+			src := arrayOf(a[0].Eval(ev))
+			if ev.X.evalOver() {
+				return expr.Array{}
+			}
 			out := expr.Array{}
-			for i, v := range arrayOf(a[0].Eval(ev)) {
-				if len(out) >= maxArray {
+			budget := maxArrayNodes - 1
+			for i, v := range src {
+				if len(out) >= maxArray || !ev.X.spendEval(1) {
 					break
 				}
-				if expr.Truthy(a[1].Eval(element(ev, v, i))) {
-					out = append(out, clampElem(v))
+				keep := expr.Truthy(a[1].Eval(element(ev, v, i)))
+				if ev.X.evalOver() {
+					break
+				}
+				if keep {
+					elem, ok := fitElem(ev, v, &budget)
+					if !ok {
+						break
+					}
+					out = append(out, elem)
 				}
 			}
 			return out
 		},
 		"Mapped Array": func(ev Event, a []Value) expr.Value {
+			src := arrayOf(a[0].Eval(ev))
+			if ev.X.evalOver() {
+				return expr.Array{}
+			}
 			out := expr.Array{}
-			for i, v := range arrayOf(a[0].Eval(ev)) {
-				if len(out) >= maxArray {
+			budget := maxArrayNodes - 1
+			for i, v := range src {
+				if len(out) >= maxArray || !ev.X.spendEval(1) {
 					break
 				}
-				out = append(out, clampElem(a[1].Eval(element(ev, v, i))))
+				mapped := a[1].Eval(element(ev, v, i))
+				if ev.X.evalOver() {
+					break
+				}
+				elem, ok := fitElem(ev, mapped, &budget)
+				if !ok {
+					break
+				}
+				out = append(out, elem)
 			}
 			return out
 		},
 		"Sorted Array": func(ev Event, a []Value) expr.Value {
-			arr := append(expr.Array{}, arrayOf(a[0].Eval(ev))...)
+			src := arrayOf(a[0].Eval(ev))
+			if ev.X.evalOver() {
+				return expr.Array{}
+			}
+			if len(src) > maxArray {
+				src = src[:maxArray]
+			}
+			arr := append(expr.Array{}, src...)
 			keys := make([]float64, len(arr))
 			for i, v := range arr {
+				if !ev.X.spendEval(1) {
+					return expr.Array{}
+				}
 				keys[i] = num(a[1].Eval(element(ev, v, i)))
+				if ev.X.evalOver() {
+					return expr.Array{}
+				}
+			}
+			if len(arr) > 1 && !ev.X.spendEval(len(arr)) {
+				return expr.Array{}
 			}
 			idx := make([]int, len(arr))
 			for i := range idx {
@@ -1305,28 +1477,57 @@ func init() {
 			return out
 		},
 		"Is True For Any": func(ev Event, a []Value) expr.Value {
-			for i, v := range arrayOf(a[0].Eval(ev)) {
+			src := arrayOf(a[0].Eval(ev))
+			if ev.X.evalOver() {
+				return false
+			}
+			for i, v := range src {
+				if !ev.X.spendEval(1) {
+					return false
+				}
 				if expr.Truthy(a[1].Eval(element(ev, v, i))) {
-					return true
+					return !ev.X.evalOver()
+				}
+				if ev.X.evalOver() {
+					return false
 				}
 			}
 			return false
 		},
 		"Is True For All": func(ev Event, a []Value) expr.Value {
-			for i, v := range arrayOf(a[0].Eval(ev)) {
+			src := arrayOf(a[0].Eval(ev))
+			if ev.X.evalOver() {
+				return false
+			}
+			for i, v := range src {
+				if !ev.X.spendEval(1) {
+					return false
+				}
 				if !expr.Truthy(a[1].Eval(element(ev, v, i))) {
 					return false
 				}
+				if ev.X.evalOver() {
+					return false
+				}
 			}
-			return true
+			return !ev.X.evalOver()
 		},
 		"Array": func(ev Event, a []Value) expr.Value {
 			out := expr.Array{}
+			budget := maxArrayNodes - 1
 			for _, v := range a {
-				if len(out) >= maxArray {
+				if len(out) >= maxArray || !ev.X.spendEval(1) {
 					break
 				}
-				out = append(out, clampElem(v.Eval(ev)))
+				val := v.Eval(ev)
+				if ev.X.evalOver() {
+					break
+				}
+				elem, ok := fitElem(ev, val, &budget)
+				if !ok {
+					break
+				}
+				out = append(out, elem)
 			}
 			return out
 		},
@@ -1341,10 +1542,29 @@ func element(ev Event, v expr.Value, i int) Event {
 	return ev
 }
 
-func contains(arr expr.Array, v expr.Value) bool {
+func equalIn(ev Event, a, b expr.Value) bool {
+	if ev.X == nil || ev.X.evalLimit <= 0 {
+		return expr.Equal(a, b)
+	}
+	rem := ev.X.evalLimit - ev.X.evalSpent + 1
+	if rem <= 0 {
+		return false
+	}
+	eq, used := expr.EqualWithBudget(a, b, rem)
+	ev.X.spendEval(used)
+	return eq && !ev.X.evalOver()
+}
+
+func containsIn(ev Event, arr expr.Array, v expr.Value) bool {
 	for _, x := range arr {
-		if expr.Equal(x, v) {
+		if !ev.X.spendEval(1) {
+			return false
+		}
+		if equalIn(ev, x, v) {
 			return true
+		}
+		if ev.X.evalOver() {
+			return false
 		}
 	}
 	return false

@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"openwatch/internal/accounts"
@@ -87,10 +88,18 @@ func newLobby(ctx context.Context, cfg Config, p paths.Paths, store *signin.Stor
 	}
 	dllPaths := append([]string(nil), cfg.DLL...)
 	dllPaths = append(dllPaths, filepath.Join(p.Root, "build", "openwatch.dll"))
-	knownModules := lobby.DefaultKnownModules(dllPaths, cfg.Game)
+	diskModules := lobby.DefaultKnownModules(dllPaths, cfg.Game)
+	var manifestModules []lobby.ModuleStamp
+	if cfg.IntegrityDLLManifest != "" {
+		manifestModules, err = loadIntegrityDLLManifest(ctx, cfg.IntegrityDLLManifest, log)
+		if err != nil {
+			return nil, nil, fmt.Errorf("integrity DLL manifest: %w", err)
+		}
+	}
+	knownModules := lobby.MergeKnownModules(manifestModules, diskModules)
 	for _, mod := range knownModules {
 		log.Infof("[integrity] Known module: %s", mod.Summary())
-		if mod.Role == lobby.RoleOwnDLL {
+		if mod.Role == lobby.RoleOwnDLL && !slices.Contains(settings.IntegrityModules, mod.Name) {
 			settings.IntegrityModules = append(settings.IntegrityModules, mod.Name)
 		}
 	}
@@ -119,6 +128,8 @@ func newLobby(ctx context.Context, cfg Config, p paths.Paths, store *signin.Stor
 	l.WorkshopCodes.Offline = func() bool { return l.Switches != nil && l.Switches(handlers.WorkshopFetchSwitch) == "off" }
 	l.CaptureDir = filepath.Join(p.Logs, "workshop-capture")
 	mm := matchmaker.New(l.MatchEnv(), maps, rules, operator)
+	mm.AllRoles = func() bool { return l.Switches != nil && l.Switches(matchmaker.AllRolesSwitch) == "on" }
+	mm.GeneralStays = func() bool { return l.Switches != nil && l.Switches(matchmaker.GeneralSwitch) == "on" }
 	mm.Schedule = schedule(ctx, log)
 	l.Matchmaker = mm
 	handlers.Register(l, mm)

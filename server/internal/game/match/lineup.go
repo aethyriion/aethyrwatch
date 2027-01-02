@@ -136,6 +136,10 @@ func (m *Match) storyHeldBy(team int, hero uint64, but *Player) bool {
 		if o == but || o.gone || o.npc() || o.team != team {
 			continue
 		}
+		// A queue filler yields its hero when a human takes it (balanceFillers), so it never blocks a human's Story pick.
+		if but != nil && but.bot == nil && o.bot != nil && o.bot.fill && o.bot.customAI == 0 {
+			continue
+		}
 		if next, ok := o.nextHero(); ok && next == hero {
 			return true
 		}
@@ -173,8 +177,13 @@ func (m *Match) spawnLineup() {
 	}
 }
 
-// freeHero is the first hero the mission offers the player that no teammate has.
+// freeHero is the first hero the mission offers the player that no teammate has; a hero no filler holds either comes first.
 func (m *Match) freeHero(p *Player) (catalog.GameHero, bool) {
+	for _, hero := range m.deps.Heroes.All() {
+		if m.heroAllowed(p.team, hero.GUID) && !m.storyHeld(p.team, hero.GUID) {
+			return hero, true
+		}
+	}
 	for _, hero := range m.deps.Heroes.All() {
 		if m.heroAllowed(p.team, hero.GUID) && !m.storyTaken(p, hero.GUID) {
 			return hero, true

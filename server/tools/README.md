@@ -72,6 +72,7 @@ Go helpers share `tools/internal/gameload` to read the user's local install or c
 | `msgsend/` + `msgsend.py` | Lists senders and receivers of game messages across graphs and server Go code. |
 | `soflags/` | Summarizes per-class instance counts, side flags, and field keys as CSV. |
 | `chunkdump/` | Prints a map chunk asset's header and referenced graph/entity GUIDs (`-kind`, `-maps`). |
+| `menumaps/` | Makes `data/menu_maps_174.json`: the menu scenes with enough ground for their real map's spawn points. |
 | `statdump/` | Flattens stat assets (`--list` prints one line per stat). |
 | `components/` | Dumps entity definition component maps. |
 | `refs.py` | Queries asset GUID references from the index built by `cmd/refsidx` (`--build`). |

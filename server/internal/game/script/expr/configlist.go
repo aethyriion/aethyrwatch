@@ -12,9 +12,13 @@ import "openwatch/internal/game/script/data"
 func configList(cfg Config, ctx Context) Array {
 	sources := data.Lst(cfg["m_configVars"])
 	items := make(Array, 0, len(sources)) // most sources give one item each
+	budget := maxCompareNodes
 	for _, source := range sources {
+		if budget <= 0 {
+			break
+		}
 		if value := EvaluateRef(source, ctx); value != nil {
-			items = appendFlat(items, value)
+			items = appendFlat(items, value, 0, &budget)
 		}
 	}
 	return items
@@ -22,10 +26,17 @@ func configList(cfg Config, ctx Context) Array {
 
 // appendFlat appends a value to items, an array's items one by one in order (nested arrays flattened): a function, not a
 // closure made for every list.
-func appendFlat(items Array, value Value) Array {
+func appendFlat(items Array, value Value, depth int, budget *int) Array {
+	if depth > maxCompareDepth || *budget <= 0 {
+		return items
+	}
+	*budget--
 	if list, ok := value.(Array); ok {
 		for _, item := range list {
-			items = appendFlat(items, item)
+			if *budget <= 0 {
+				break
+			}
+			items = appendFlat(items, item, depth+1, budget)
 		}
 		return items
 	}

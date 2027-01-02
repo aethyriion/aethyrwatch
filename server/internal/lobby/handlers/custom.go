@@ -57,11 +57,19 @@ const (
 	customLaunchRule  = 40806 // {rule (the 40905 layout), +0x1D1 more}: one Workshop rule of the upload, after its heroes
 	customLaunchPart  = 40807 // {Workshop part lists +0x78, text +0x168, kind +0x190, more +0x191}, as 40906
 	presetRuleID      = 40905 // a rule of a sent preset, the layout of 40806
-	// maxRoomEntries is the most entries a room's map list or mode list holds: the 1.74 data has 132 maps
-	// (data/game_maplist_174.json) and fewer modes, so a list past it is no client's. An edit or an upload that would
-	// make it longer is dropped.
-	maxRoomEntries = 256 // HYPOTHESIS: a server bound, no client limit cited
+	// maxRoomEntries is the most entries a normal room's map list or mode list holds. A room with .noinvalid or
+	// .selfnoinvalid (AnySetup) may hold every map-mode pair (132 maps x 25 modes) in its map list (maxAnySetupEntries).
+	// An edit or an upload past the bound is dropped.
+	maxRoomEntries     = 256      // HYPOTHESIS: a server bound, no client limit cited
+	maxAnySetupEntries = 132 * 25 // HYPOTHESIS: upper bound for AnySetup map-mode pairs
 )
+
+func roomEntryLimit(s *lobby.Server, party *services.Party, list string) int {
+	if list == roomMapList && s.Social.AnySetup(party) {
+		return maxAnySetupEntries
+	}
+	return maxRoomEntries
+}
 
 // The actions of customStartID.
 const (
@@ -686,9 +694,10 @@ func (q *queueHandlers) customLaunchEntry(list, more string) lobby.Handler {
 			return
 		}
 		launch := party.Custom.Launch
-		if len(jamcodec.ListAt(launch, list)) >= maxRoomEntries {
+		limit := roomEntryLimit(sess.Server, party, list)
+		if len(jamcodec.ListAt(launch, list)) >= limit {
 			clearCustomLaunch(party.Custom)
-			sess.Logf("[custom] Start upload dropped: more than %d entries in one list", maxRoomEntries)
+			sess.Logf("[custom] Start upload dropped: more than %d entries in one list", limit)
 			return
 		}
 		launch[list] = append(jamcodec.ListAt(launch, list), jamcodec.Clone(value["+0x78"]))
@@ -828,6 +837,7 @@ func finishCustomLaunch(sess *lobby.Session, party *services.Party) {
 	maskDescription(sess.Server, settings)
 	was := room.Settings
 	room.Settings = settings
+	followMission(sess.Server, party)
 	roomMatchVoiceOff(sess.Server, room, was)
 	publishActiveRoom(sess.Server, party)
 	publishRoom(sess.Server, party)
@@ -853,6 +863,7 @@ func customSettings(sess *lobby.Session, value jamcodec.Message) {
 		sess.Logf("[custom] Open Custom Game To: %s -> %s (24008: %d maps inline)", was, now, len(jamcodec.ListAt(settings, roomMapList)))
 	}
 	was := room.Settings
+	room.ModesBefore = modesOn(was)
 	room.Settings = settings
 	roomMatchVoiceOff(sess.Server, room, was)
 	if setRoomWorkshop(room, keepWorkshopText(room, jamcodec.Clone(jamcodec.MessageAt(value, "+0x2B8")).(jamcodec.Message))) {
@@ -913,7 +924,8 @@ func customEntry(list string, key func(jamcodec.Message) [2]uint64, more string,
 			}
 		}
 		if !replaced {
-			if len(entries) >= maxRoomEntries {
+			limit := roomEntryLimit(sess.Server, party, list)
+			if len(entries) >= limit {
 				sess.Logf("[custom] Entry dropped: the room's list has %d entries already", len(entries))
 				return
 			}
@@ -1009,6 +1021,8 @@ func customWorkshop(sess *lobby.Session, value jamcodec.Message) {
 		room.WorkshopEditing = true
 		return
 	}
+	keepOwnMaps(sess.Server, party)
+	followMission(sess.Server, party)
 	text, _ := room.WorkshopExport()
 	missed := sess.TakeRulePartsDropped()
 	switch {
@@ -1111,6 +1125,11 @@ func moveCustomPlayer(sess *lobby.Session, value jamcodec.Message) {
 	}
 	from, member := room.Slots[account]
 	if !member {
+		return
+	}
+	// a place off the teams takes the player out of the room's match (syncRoomMatch)
+	if target, _ := sess.Server.Accounts.ByID(account); to.Section == services.SectionUnassigned && target != nil &&
+		target != sess.Account() && staysAsMaster(sess, target) {
 		return
 	}
 	for other, place := range room.Slots {
@@ -1259,7 +1278,7 @@ func makeCustomOwner(sess *lobby.Session, value jamcodec.Message) {
 func removeCustomPlayer(sess *lobby.Session, party *services.Party, id uint64) {
 	s := sess.Server
 	target, err := s.Accounts.ByID(id)
-	if err != nil || target == sess.Account() {
+	if err != nil || target == sess.Account() || staysAsMaster(sess, target) {
 		return
 	}
 	removed := s.SessionOf(target.ID)

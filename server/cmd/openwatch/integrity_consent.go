@@ -260,6 +260,20 @@ func describeIntegrityScope(scope signon.IntegrityScope) []integrityScopeItem {
 			Description: "Confirms your OpenWatch Launcher version and openwatch.dll hash with the server.",
 		})
 	}
+	if scope.AutoBan {
+		items = append(items, integrityScopeItem{
+			Key:         "auto_ban",
+			Title:       "Automated anti-cheat bans",
+			Description: "Automatically bans accounts caught cheating (confirmed tamper or spinbot) and applies a 2-strike rule for softer signals. Never auto-bans for an outdated launcher.",
+		})
+	}
+	if scope.DeviceTokens {
+		items = append(items, integrityScopeItem{
+			Key:         "device_tokens",
+			Title:       "Anonymized device token (zero personal info)",
+			Description: "Sends one-way, server-specific salted hashes (never raw serials or MAC addresses) so banned cheaters cannot evade bans on new accounts. Innocent players' tokens stay in RAM only.",
+		})
+	}
 	if scope.Handles {
 		items = append(items, integrityScopeItem{
 			Key:         "handles",
@@ -283,10 +297,13 @@ func hasElevatedIntegrityScope(scope signon.IntegrityScope) bool {
 	return scope.Handles || scope.WindowHashes
 }
 
-func integrityModeDescription(mode string) string {
+func integrityModeDescriptionForScope(mode string, scope signon.IntegrityScope) string {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "enforce":
-		return "Active protection: disconnects the session if tampering is detected (never auto-bans accounts)."
+		if scope.AutoBan {
+			return "Active protection: disconnects tampered sessions and automatically bans confirmed cheaters (2-strike policy for soft signals; never auto-bans outdated launchers)."
+		}
+		return "Active protection: disconnects the session if tampering is detected (kick-only; automated bans disabled)."
 	case "log":
 		return "Log only: records findings for the server host without kicking players."
 	default:
@@ -307,7 +324,7 @@ func shortDigest(digest string) string {
 func formatIntegrityDisclosure(server string, d signon.IntegrityDisclosure) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Server integrity checks required by %s\n", server)
-	fmt.Fprintf(&b, "  Mode: %s\n", integrityModeDescription(d.Mode))
+	fmt.Fprintf(&b, "  Mode: %s\n", integrityModeDescriptionForScope(d.Mode, d.Scope))
 	if d.PollSeconds > 0 {
 		fmt.Fprintf(&b, "  Poll cadence: approximately every %d seconds\n", d.PollSeconds)
 	}

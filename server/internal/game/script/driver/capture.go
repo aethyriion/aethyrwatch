@@ -284,51 +284,65 @@ func (b *BodyScript) addVar(snap *Snapshot, owner int, v *runtime.Var, g *graph.
 // putVar puts a variable the client may have in the snapshot, as it should have it.
 func (b *BodyScript) putVar(snap *Snapshot, owner int, v *runtime.Var) {
 	from := len(snap.bindings)
-	var under []runtime.Link // the links that remain in the value: every link but the stack entries sent as bindings
-	for _, link := range v.Links {
-		// a section's states are the server's own instance: no client has it to bind to, unless the section outlived its
-		// per-target state and goes to the clients as an instance of its own (runtime.Instance.Orphan: Create Effect's on the
-		// entity it made, whose remote Stack n9 the client binds the visible-to list to; without the binding the client read
-		// the unresolved list, found the local player in none and hid the effect: ssscan, live 2026-11-09)
-		// a section child on this entity is captured with the rest (a per-target state's child: the Practice Range computer's
-		// button child 0x265F section 12 on the body, whose Stack n155 holds #25456); its stack entries go as bindings too, or the
-		// client, whose own copy of the child holds the entry, undoes the press (s177b: ss_rollback k2 v6370 bound 1 vs 0). A
-		// section on another entity's component is no instance of this frame.
-		if (link.Stack || writesByTime(link.State) || b.outputWriter(link.State) || cooling(link) || linksItself(link)) && link.State.Active && link.State.Networked() && (link.State.Inst.Section == 0 || link.State.Inst.Comp == b.Comp && link.State.Inst.Told || link.State.Inst.Orphaned) {
-			snap.bindings = append(snap.bindings, statescript.Binding{
-				Instance: link.State.Inst.ID, State: link.State.Index, Slot: link.Slot, Priority: link.Priority, Above: link.Above,
-			})
-			last := &snap.bindings[len(snap.bindings)-1]
-			last.Dynamic, last.Framed = bindFlags(link, 0)
-			if link.Stack || cooling(link) || writesByTime(link.State) || linksItself(link) {
-				continue // the client's own copy of the state writes the value over the base (writerClass)
-			}
-		}
-		under = append(under, link)
-	}
-	value := v.Value()
-	if len(under) != len(v.Links) {
-		// A frame's value is the variable's base and its bindings override it while their states are on (CODE: the store
-		// sets the record's base at +80 to the frame's value and its bindings at +64; the resolver
-		// copies the base to +96 and takes the output of each binding whose state is active, vt+392). So the stack entries
-		// sent as bindings are sent with the value under them. With the effective value as the base the client added an
-		// entry that reads its own variable twice: the scope's slowdown (0x1B n199 pushes #23184 + 0.65 on 23184) reached
-		// 1.3 there and the speed scale 1 - max(#23184, #23186) held at 0, the client frozen while scoped (MEASURED,
-		// 2026-10-13 05:53 session); and the client kept an entry's value after it ended the entry's state itself until the
-		// server's end arrived (the hover's #699 under 0x25 n37, 1 to 3 frames late, 2026-10-14 22:22 session).
-		saved := v.Links
-		v.Links = under
+	var value expr.Value
+	if len(v.Links) == 0 {
 		value = v.Value()
-		v.Links = saved
+	} else {
+		under := b.underRoom[:0] // the links that remain in the value: every link but the stack entries sent as bindings
+		for _, link := range v.Links {
+			// a section's states are the server's own instance: no client has it to bind to, unless the section outlived its
+			// per-target state and goes to the clients as an instance of its own (runtime.Instance.Orphan: Create Effect's on the
+			// entity it made, whose remote Stack n9 the client binds the visible-to list to; without the binding the client read
+			// the unresolved list, found the local player in none and hid the effect: ssscan, live 2026-11-09)
+			// a section child on this entity is captured with the rest (a per-target state's child: the Practice Range computer's
+			// button child 0x265F section 12 on the body, whose Stack n155 holds #25456); its stack entries go as bindings too, or the
+			// client, whose own copy of the child holds the entry, undoes the press (s177b: ss_rollback k2 v6370 bound 1 vs 0). A
+			// section on another entity's component is no instance of this frame.
+			if (link.Stack || writesByTime(link.State) || b.outputWriter(link.State) || cooling(link) || linksItself(link)) && link.State.Active && link.State.Networked() && (link.State.Inst.Section == 0 || link.State.Inst.Comp == b.Comp && link.State.Inst.Told || link.State.Inst.Orphaned) {
+				snap.bindings = append(snap.bindings, statescript.Binding{
+					Instance: link.State.Inst.ID, State: link.State.Index, Slot: link.Slot, Priority: link.Priority, Above: link.Above,
+				})
+				last := &snap.bindings[len(snap.bindings)-1]
+				last.Dynamic, last.Framed = bindFlags(link, 0)
+				if link.Stack || cooling(link) || writesByTime(link.State) || linksItself(link) {
+					continue // the client's own copy of the state writes the value over the base (writerClass)
+				}
+			}
+			under = append(under, link)
+		}
+		if len(under) != len(v.Links) {
+			// A frame's value is the variable's base and its bindings override it while their states are on (CODE: the store
+			// sets the record's base at +80 to the frame's value and its bindings at +64; the resolver
+			// copies the base to +96 and takes the output of each binding whose state is active, vt+392). So the stack entries
+			// sent as bindings are sent with the value under them. With the effective value as the base the client added an
+			// entry that reads its own variable twice: the scope's slowdown (0x1B n199 pushes #23184 + 0.65 on 23184) reached
+			// 1.3 there and the speed scale 1 - max(#23184, #23186) held at 0, the client frozen while scoped (MEASURED,
+			// 2026-10-13 05:53 session); and the client kept an entry's value after it ended the entry's state itself until the
+			// server's end arrived (the hover's #699 under 0x25 n37, 1 to 3 frames late, 2026-10-14 22:22 session).
+			saved := v.Links
+			v.Links = under
+			value = v.Value()
+			v.Links = saved
+		} else {
+			value = v.Value()
+		}
+		clear(under)
+		b.underRoom = under
 	}
 	var g *graph.Graph
-	var holds func(cond any) bool
-	if inst := b.Comp.Instance(owner); owner != 0 && inst != nil {
-		// a made entity's Workshop presentation (Create Effect's section on the entity it made) reads its parameters' copies
-		g, holds = inst.Graph, func(cond any) bool { return expr.Truthy(inst.Evaluate(cond, nil)) }
+	var inst *runtime.Instance
+	if owner != 0 {
+		if inst = b.Comp.Instance(owner); inst != nil {
+			g = inst.Graph
+		}
 	}
 	if b.sitesOf != g { // nil (no graph) has nil sites, as the zero fields start
 		b.sitesOf, b.sites = g, statescript.SitesOf(g)
+	}
+	var holds func(cond any) bool
+	if inst != nil && len(b.sites[int(v.ID)]) > 0 {
+		// a made entity's Workshop presentation (Create Effect's section on the entity it made) reads its parameters' copies
+		holds = func(cond any) bool { return expr.Truthy(inst.Evaluate(cond, nil)) }
 	}
 	value = statescript.ClientValueIn(b.sites, int(v.ID), value, holds)
 	// A random draw (runtime.Var.Drawn) goes as ours like any value. The client's statescript random is an SFMT seeded from
@@ -545,7 +559,10 @@ func (b *BodyScript) putState(snap *Snapshot, owner int, state *runtime.State, f
 func ownersRunStates(inst *runtime.Instance) map[*runtime.State]bool {
 	var run map[*runtime.State]bool
 	for _, s := range inst.States() {
-		if own, ok := s.H.(interface{ OwnersOwn() bool }); !ok || !s.Active || !own.OwnersOwn() {
+		if !s.Active {
+			continue
+		}
+		if own, ok := s.H.(interface{ OwnersOwn() bool }); !ok || !own.OwnersOwn() {
 			continue
 		}
 		if run == nil {

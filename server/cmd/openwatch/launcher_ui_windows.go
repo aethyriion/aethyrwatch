@@ -26,6 +26,7 @@ import (
 
 	"gioui.org/app"
 	"gioui.org/io/event"
+	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/widget"
@@ -33,6 +34,7 @@ import (
 	"openwatch/data"
 
 	"openwatch/internal/casc"
+	"openwatch/internal/cleanpolicy"
 	"openwatch/internal/clientprofile"
 	"openwatch/internal/fileutil"
 	"openwatch/internal/launcher"
@@ -133,10 +135,14 @@ type launcherSettings struct {
 	Servers      []string `json:"servers,omitempty"`
 	SavedPresets []string `json:"savedPresets,omitempty"`
 	// Labels are the names the player gave servers, by address; HiddenPresets/HiddenServers track removed presets or external servers.
-	Labels        map[string]string `json:"labels,omitempty"`
-	HiddenPresets []string          `json:"hiddenPresets,omitempty"`
-	HiddenServers []string          `json:"hiddenServers,omitempty"`
-	LaunchArgs    string            `json:"launchArgs,omitempty"`
+	Labels                  map[string]string `json:"labels,omitempty"`
+	HiddenPresets           []string          `json:"hiddenPresets,omitempty"`
+	HiddenServers           []string          `json:"hiddenServers,omitempty"`
+	AcknowledgedNoIntegrity []string          `json:"acknowledgedNoIntegrity,omitempty"`
+	AcknowledgedNoUpdater   bool              `json:"acknowledgedNoUpdater,omitempty"`
+	CascPackPath            string            `json:"cascPackPath,omitempty"`
+	ResPackagePath          string            `json:"resPackagePath,omitempty"`
+	LaunchArgs              string            `json:"launchArgs,omitempty"`
 }
 
 type launcherUI struct {
@@ -151,9 +157,12 @@ type launcherUI struct {
 	authDismiss, authModalSink                                                    uint8
 	wide, rosterVisible, playSplitFits                                            bool
 	deleteKeyHeld                                                                 bool
-	activityStickEnd, activityFollowPending                                       bool
+	activityStickEnd                                                              bool
+	launchCancel                                                                  context.CancelFunc
+	launchCanceled, closeAfterCancel                                              bool
 	settingsTab, settingsShortcut                                                 widget.Clickable
 	windowMode                                                                    app.WindowMode
+	decorated                                                                     bool
 	minimizeWindow, maximizeWindow, closeWindow                                   widget.Clickable
 	manualLogin                                                                   bool
 	w                                                                             *app.Window
@@ -163,7 +172,17 @@ type launcherUI struct {
 	mu                                                                            sync.Mutex
 	posted                                                                        []func()
 	account, game, password, confirm, invite, serverInput, serverName, launchArgs widget.Editor
-	connectionTab, aboutTab, browse, play, register, back                         widget.Clickable
+	cascPackInput, resPackageInput, cascKeyringInput                              widget.Editor
+	connectionTab, modsTab, aboutTab, browse, play, register, back                widget.Clickable
+	cascBrowseEngine, cascBrowsePackage, cascInspectBtn                           widget.Clickable
+	cascApplyBtn, cascRestoreBtn, cascDoApply, cascCancelApply                    widget.Clickable
+	cascOpenRadicle, cascOpenGuide, cascGoSettings                                widget.Clickable
+	cascConfirmApply, cascNeedsKeyring                                            bool
+	savedCascPack, savedResPackage                                                string
+	cascInspected                                                                 *cascInspectResult
+	cascStatus                                                                    *cascStatusResult
+	wikiTopic                                                                     string
+	wikiTabs, wikiOpenBtns, wikiCopyBtns                                          []widget.Clickable
 	signInButton, signOut, forget                                                 widget.Clickable
 	serverAdd, serverSave, serverCancel, serverRefresh, saveArgs                  widget.Clickable
 	serverEdit, serverDelete, confirmRemoveBtn, cancelRemoveBtn                   widget.Clickable
@@ -182,12 +201,21 @@ type launcherUI struct {
 	saved                                                                         map[string]rememberedLogin
 	consents                                                                      *integrityConsentStore
 	consentOpen, consentLaunch                                                    bool
+	consentDismiss, consentSink                                                   uint8
 	consentAccept, consentDecline, reviewPolicy                                   widget.Clickable
 	consentRevokeButtons                                                          map[string]*widget.Clickable
 	noIntegrityOpen                                                               bool
+	noIntegrityRemember                                                           widget.Bool
 	noIntegrityCancel, noIntegrityLaunch                                          widget.Clickable
 	noIntegrityDismiss, noIntegritySink                                           uint8
 	noIntegrityList                                                               widget.List
+	acknowledgedNoIntegrity                                                       []string
+	noUpdaterOpen, acknowledgedNoUpdater                                          bool
+	noUpdaterAck                                                                  widget.Clickable
+	noUpdaterDismiss, noUpdaterSink                                               uint8
+	noUpdaterList                                                                 widget.List
+	launchAfterSignIn                                                             bool
+	statusIsError                                                                 bool
 	openLogs, settingsOpenLogs, exportBundle                                      widget.Clickable
 	includeCrashDump                                                              widget.Bool
 	lastLogsDir                                                                   string
@@ -200,7 +228,7 @@ type launcherUI struct {
 	authList                                                                      widget.List
 	activityList                                                                  widget.List
 	page, status, activity, busyKind                                              string
-	registering, busy, gameRunning                                                bool
+	registering, manualInvite, busy, gameRunning                                  bool
 	progress                                                                      float32
 	showProgress                                                                  bool
 	// update is a newer release to install (updateWhenIdle), nil for none; restart replaces this launcher with the one at path.
@@ -218,21 +246,23 @@ type launcherUI struct {
 	tunnelMu sync.Mutex
 	tunnel   *sshtunnel.Tunnel
 	tunnelOf string
+	fonts    launcherFontState
 }
 
 func newLauncherUI(base, self string) *launcherUI {
-	u := &launcherUI{w: new(app.Window), theme: material.NewTheme(), base: base, self: self, page: "Connection", activityStickEnd: true}
-	u.theme.Palette.Fg = launcherColor(0xe5e5e5)
-	u.theme.Palette.Bg = launcherColor(launcherSurface)
-	u.theme.Palette.ContrastBg = launcherColor(launcherAccent)
-	u.theme.Palette.ContrastFg = launcherColor(0xffffff)
+	u := &launcherUI{w: new(app.Window), theme: newLauncherTheme(), base: base, self: self, page: "Connection", activityStickEnd: true}
 	u.list.Axis = layout.Vertical
 	u.playScrollList.Axis = layout.Vertical
 	u.authList.Axis = layout.Vertical
 	u.noIntegrityList.Axis = layout.Vertical
+	u.noUpdaterList.Axis = layout.Vertical
 	u.activityList.Axis = layout.Vertical
 	u.serverMenuList.Axis = layout.Vertical
-	for _, e := range []*widget.Editor{&u.serverInput, &u.serverName, &u.launchArgs, &u.account, &u.game, &u.password, &u.confirm, &u.invite} {
+	u.wikiTopic = wikiTopics[0].id
+	u.wikiTabs = make([]widget.Clickable, len(wikiTopics))
+	u.wikiOpenBtns = make([]widget.Clickable, len(officialProjectLinks))
+	u.wikiCopyBtns = make([]widget.Clickable, len(officialProjectLinks))
+	for _, e := range []*widget.Editor{&u.serverInput, &u.serverName, &u.launchArgs, &u.account, &u.game, &u.password, &u.confirm, &u.invite, &u.cascPackInput, &u.resPackageInput, &u.cascKeyringInput} {
 		e.SingleLine = true
 	}
 	for _, e := range []*widget.Editor{&u.serverInput, &u.serverName, &u.account, &u.password, &u.confirm, &u.invite} {
@@ -240,7 +270,9 @@ func newLauncherUI(base, self string) *launcherUI {
 	}
 	u.password.Mask, u.confirm.Mask, u.invite.Mask = '•', '•', '•'
 	var cfg launcherSettings
+	hadSettingsFile := false
 	if raw, err := os.ReadFile(filepath.Join(base, "settings.json")); err == nil {
+		hadSettingsFile = true
 		_ = json.Unmarshal(raw, &cfg)
 	}
 	movePresets(&cfg)
@@ -250,23 +282,28 @@ func newLauncherUI(base, self string) *launcherUI {
 		}
 	}
 	u.server, _ = launcherAddress(strings.TrimSpace(cfg.Server))
+	customServers := make(map[string]bool)
 	explicitSaved := make(map[string]bool)
+	savedPresets := make(map[string]bool)
 	for _, value := range cfg.Servers {
 		if addr, err := launcherAddress(strings.TrimSpace(value)); err == nil {
+			customServers[addr] = true
 			explicitSaved[addr] = true
 		}
 	}
 	for _, value := range cfg.SavedPresets {
 		if addr, err := launcherAddress(strings.TrimSpace(value)); err == nil {
+			savedPresets[addr] = true
 			explicitSaved[addr] = true
 		}
 	}
-	for _, value := range append(append([]string{}, cfg.Servers...), u.server) {
-		if addr, err := launcherAddress(strings.TrimSpace(value)); err == nil && u.findServer(addr) == nil {
-			u.servers = append(u.servers, &launcherServer{address: addr, savedAddress: true})
+	u.hiddenPresets = slices.Clone(cfg.HiddenPresets)
+	retiredSet := make(map[string]bool)
+	for _, raw := range selfupdate.LoadCachedRetiredServers(base) {
+		if addr, err := launcherAddress(strings.TrimSpace(raw)); err == nil {
+			retiredSet[addr] = true
 		}
 	}
-	u.hiddenPresets = slices.Clone(cfg.HiddenPresets)
 	for _, preset := range launcherPresets {
 		if slices.Contains(u.hiddenPresets, preset.address) || slices.Contains(u.hiddenServers, preset.address) {
 			continue // deleted by the player; an address of it they added again stays theirs
@@ -290,8 +327,10 @@ func newLauncherUI(base, self string) *launcherUI {
 				address:      ext.Address,
 				label:        ext.Label,
 				given:        ext.Label,
+				host:         ext.Host,
+				signupCode:   ext.SignupCode,
 				external:     true,
-				savedAddress: slices.Contains(cfg.SavedPresets, ext.Address),
+				savedAddress: explicitSaved[ext.Address],
 			}
 			u.servers = append(u.servers, server)
 			continue
@@ -300,26 +339,42 @@ func newLauncherUI(base, self string) *launcherUI {
 		if ext.Label != "" {
 			server.label, server.given = ext.Label, ext.Label
 		}
+		if ext.Host != "" {
+			server.host = ext.Host
+		}
+		if ext.SignupCode != "" {
+			server.signupCode = ext.SignupCode
+		}
 		if !explicitSaved[ext.Address] {
 			server.savedAddress = false
 		}
 	}
+	hasSyncedFeed := false
 	if cached, ok := selfupdate.LoadCachedServers(base); ok {
+		hasSyncedFeed = true
 		for _, entry := range cached {
 			addr, err := launcherAddress(strings.TrimSpace(entry.Address))
-			if err != nil || slices.Contains(u.hiddenServers, addr) {
+			if err != nil {
+				continue
+			}
+			delete(retiredSet, addr) // a live feed entry overrides retired_servers
+			if slices.Contains(u.hiddenServers, addr) {
 				continue
 			}
 			label := sanitizeServerLabel(entry.Label)
+			host := sanitizeServerHost(entry.Host)
+			code := sanitizeSignupCode(entry.SignupCode)
 			server := u.findServer(addr)
 			if server == nil {
 				u.servers = append(u.servers, &launcherServer{
 					address:      addr,
 					label:        label,
 					given:        label,
+					host:         host,
+					signupCode:   code,
 					external:     true,
 					synced:       true,
-					savedAddress: slices.Contains(cfg.SavedPresets, addr),
+					savedAddress: explicitSaved[addr],
 				})
 				continue
 			}
@@ -327,17 +382,55 @@ func newLauncherUI(base, self string) *launcherUI {
 			if label != "" && server.given == "" {
 				server.label, server.given = label, label
 			}
+			if host != "" {
+				server.host = host
+			}
+			if code != "" {
+				server.signupCode = code
+			}
 		}
 	}
-	for _, value := range cfg.SavedPresets {
-		if addr, err := launcherAddress(strings.TrimSpace(value)); err == nil && !slices.Contains(u.hiddenServers, addr) && !slices.Contains(u.hiddenPresets, addr) && u.findServer(addr) == nil {
-			u.servers = append(u.servers, &launcherServer{address: addr, savedAddress: true})
+	retiredOnStartup := false
+	// Load custom user-added servers below official/feed servers, skipping explicitly retired official IPs.
+	for _, value := range cfg.Servers {
+		addr, err := launcherAddress(strings.TrimSpace(value))
+		if err != nil || u.findServer(addr) != nil {
+			continue
+		}
+		if retiredSet[addr] {
+			retiredOnStartup = true
+			continue
+		}
+		u.servers = append(u.servers, &launcherServer{address: addr, savedAddress: true})
+	}
+	if u.server != "" && u.findServer(u.server) == nil {
+		if retiredSet[u.server] || (hasSyncedFeed && savedPresets[u.server] && !customServers[u.server]) {
+			u.server = ""
+			retiredOnStartup = true
+		} else {
+			u.servers = append(u.servers, &launcherServer{address: u.server, savedAddress: true})
+		}
+	}
+	if hasSyncedFeed {
+		for addr := range savedPresets {
+			if u.findServer(addr) == nil {
+				retiredOnStartup = true
+			}
+		}
+	} else {
+		for _, value := range cfg.SavedPresets {
+			if addr, err := launcherAddress(strings.TrimSpace(value)); err == nil && !retiredSet[addr] && !slices.Contains(u.hiddenServers, addr) && !slices.Contains(u.hiddenPresets, addr) && u.findServer(addr) == nil {
+				u.servers = append(u.servers, &launcherServer{address: addr, savedAddress: true})
+			}
 		}
 	}
 	for _, server := range u.servers {
 		if name, ok := cfg.Labels[server.address]; ok {
 			server.label = name
 		}
+	}
+	if retiredOnStartup && u.server == "" && len(u.servers) > 0 {
+		u.server = u.servers[0].address
 	}
 	u.saved = readRememberedLogins(base)
 	u.minServerVersion = selfupdate.LoadCachedMinServerVersion(base)
@@ -346,13 +439,26 @@ func newLauncherUI(base, self string) *launcherUI {
 		u.consents = newIntegrityConsentStore()
 	}
 	u.consentRevokeButtons = make(map[string]*widget.Clickable)
+	for _, value := range cfg.AcknowledgedNoIntegrity {
+		if addr, err := launcherAddress(strings.TrimSpace(value)); err == nil && !slices.Contains(u.acknowledgedNoIntegrity, addr) {
+			u.acknowledgedNoIntegrity = append(u.acknowledgedNoIntegrity, addr)
+		}
+	}
+	u.acknowledgedNoUpdater = cfg.AcknowledgedNoUpdater
 	if u.server != "" {
 		u.account.SetText(cfg.Account)
+	}
+	if retiredOnStartup && hadSettingsFile && base != "" {
+		_ = u.save(u.settings())
 	}
 	u.game.SetText(cfg.Game)
 	u.savedGame = cfg.Game
 	u.launchArgs.SetText(cfg.LaunchArgs)
 	u.savedArgs = cfg.LaunchArgs
+	u.cascPackInput.SetText(cfg.CascPackPath)
+	u.savedCascPack = cfg.CascPackPath
+	u.resPackageInput.SetText(cfg.ResPackagePath)
+	u.savedResPackage = cfg.ResPackagePath
 	u.remember.Value = u.canContinueSaved()
 	return u
 }
@@ -362,7 +468,8 @@ func launcherColor(hex uint32) color.NRGBA {
 }
 
 func (u *launcherUI) loop() {
-	u.w.Option(app.Title("OpenWatch"), app.Size(960, 660), app.MinSize(640, 580), app.Decorated(false))
+	u.decorated = strings.TrimSpace(os.Getenv("OPENWATCH_DECORATED")) == "1"
+	u.w.Option(app.Title("OpenWatch"), app.Size(960, 660), app.MinSize(640, 580), app.Decorated(u.decorated))
 	smoke := len(os.Args) == 2 && os.Args[1] == "--smoke-ui"
 	feedCtx, stopFeed := context.WithCancel(context.Background())
 	defer stopFeed()
@@ -371,6 +478,8 @@ func (u *launcherUI) loop() {
 		u.syncFeed(!u.startedFromUpdate || u.skipUpdateVersion != "", false)
 		if selfupdate.Configured() {
 			go u.pollFeedLoop(feedCtx)
+		} else {
+			u.maybeOpenNoUpdaterNotice()
 		}
 	}
 	defer func() {
@@ -386,7 +495,15 @@ func (u *launcherUI) loop() {
 		case *app.ClosingEvent:
 			if u.busy {
 				event.Abort()
-				u.status = "Wait for the current operation or close the game first."
+				if u.busyKind == "launch" && !u.gameRunning && u.launchCancel != nil {
+					u.launchCanceled = true
+					u.closeAfterCancel = true
+					u.launchCancel()
+					u.status = "Cancelling launch…"
+					u.statusIsError = false
+				} else {
+					u.status = "Wait for the current operation or close the game first."
+				}
 				u.w.Invalidate()
 			}
 		case app.Win32ViewEvent:
@@ -409,6 +526,7 @@ func (u *launcherUI) loop() {
 				f()
 			}
 			u.updateWhenIdle()
+			u.syncFallbackFonts()
 			gtx := app.NewContext(&ops, event)
 			u.draw(gtx)
 			if !smoke {
@@ -445,19 +563,32 @@ func (a launcherActivity) Write(raw []byte) (int, error) {
 	return len(raw), nil
 }
 
+func (u *launcherUI) clearActivity() {
+	u.activity = ""
+	u.activityStickEnd = true
+	u.activityList.ScrollToEnd = false
+	u.activityList.Position = layout.Position{}
+}
+
 func (u *launcherUI) appendActivity(line string) {
 	const limit = 6500
 	u.activity += line
 	if len(u.activity) > limit {
-		u.activity = strings.ToValidUTF8(u.activity[len(u.activity)-limit:], "")
-	}
-	if u.activityStickEnd {
-		u.activityFollowPending = true
+		cut := len(u.activity) - limit
+		if nl := strings.IndexByte(u.activity[cut:], '\n'); nl >= 0 {
+			cut += nl + 1
+		}
+		dropped := strings.Count(u.activity[:cut], "\n")
+		u.activity = strings.ToValidUTF8(u.activity[cut:], "")
+		if !u.activityStickEnd && dropped > 0 {
+			u.activityList.Position.First = max(0, u.activityList.Position.First-dropped)
+		}
 	}
 }
 
 func (u *launcherUI) failStatus(message string) {
 	u.status = message
+	u.statusIsError = message != ""
 	if message == "" {
 		return
 	}
@@ -483,7 +614,7 @@ func (u *launcherUI) failAuth(message string) {
 }
 
 func (u *launcherUI) gamePath() string {
-	return strings.Trim(strings.TrimSpace(u.game.Text()), `"`)
+	return normalizeLauncherGamePath(u.game.Text(), runningUnderWine(), os.Stat)
 }
 
 func (u *launcherUI) hasUnsavedSettings() bool {
@@ -500,11 +631,7 @@ func (u *launcherUI) runTask(kind, status string, preserveDiag bool, work func(i
 	}
 	if !preserveDiag {
 		u.report, u.reportCopied = "", false
-		u.activity = ""
-		u.activityStickEnd = true
-		u.activityFollowPending = false
-		u.activityList.ScrollToEnd = false
-		u.activityList.Position = layout.Position{}
+		u.clearActivity()
 	}
 	u.showProgress, u.progress = false, 0
 	u.busy, u.busyKind = true, kind
@@ -513,6 +640,7 @@ func (u *launcherUI) runTask(kind, status string, preserveDiag bool, work func(i
 	}
 	if !u.authModalOpen || (kind != "signin" && kind != "register") {
 		u.status = status
+		u.statusIsError = false
 	}
 	go func() {
 		result, err := work(launcherActivity{u})
@@ -520,19 +648,39 @@ func (u *launcherUI) runTask(kind, status string, preserveDiag bool, work func(i
 			u.busy = false
 			u.busyKind = ""
 			u.showProgress, u.progress = false, 0
+			if u.launchCancel != nil {
+				u.launchCancel()
+				u.launchCancel = nil
+			}
+			u.launchCanceled = false
+			if u.closeAfterCancel {
+				u.closeAfterCancel = false
+				u.w.Perform(system.ActionClose)
+				return
+			}
 			if err != nil {
+				if kind == "signin" {
+					u.launchAfterSignIn = false
+				}
 				if u.authModalOpen && (kind == "signin" || kind == "register") {
 					u.failAuth(err.Error())
 				} else {
 					u.failStatus(err.Error())
 				}
-			} else if result != "" {
+				return
+			}
+			if result != "" {
 				if u.authModalOpen && (kind == "signin" || kind == "register") {
 					u.authNotice = result
 					u.authError = ""
 				} else {
 					u.status = result
+					u.statusIsError = false
 				}
+			}
+			if kind == "signin" && u.launchAfterSignIn && u.session != nil && u.savedGame != "" {
+				u.launchAfterSignIn = false
+				u.playGame()
 			}
 		})
 	}()
@@ -570,6 +718,12 @@ func (u *launcherUI) settings() launcherSettings {
 	if len(u.hiddenServers) > 0 {
 		cfg.HiddenServers = slices.Clone(u.hiddenServers)
 	}
+	if len(u.acknowledgedNoIntegrity) > 0 {
+		cfg.AcknowledgedNoIntegrity = slices.Clone(u.acknowledgedNoIntegrity)
+	}
+	cfg.AcknowledgedNoUpdater = u.acknowledgedNoUpdater
+	cfg.CascPackPath = u.savedCascPack
+	cfg.ResPackagePath = u.savedResPackage
 	return cfg
 }
 
@@ -668,6 +822,35 @@ func (u *launcherUI) canContinueSaved() bool {
 	return err == nil && u.saved[addr].matches(addr, cfg.Account)
 }
 
+func (u *launcherUI) noIntegrityAcknowledged(server string) bool {
+	addr, err := launcherAddress(strings.TrimSpace(server))
+	if err != nil {
+		return false
+	}
+	return slices.Contains(u.acknowledgedNoIntegrity, addr)
+}
+
+func (u *launcherUI) clearNoIntegrityAck(server string) {
+	addr, err := launcherAddress(strings.TrimSpace(server))
+	if err != nil || !slices.Contains(u.acknowledgedNoIntegrity, addr) {
+		return
+	}
+	u.acknowledgedNoIntegrity = slices.DeleteFunc(u.acknowledgedNoIntegrity, func(s string) bool { return s == addr })
+	_ = u.save(u.settings())
+}
+
+func (u *launcherUI) signInAndPlay() {
+	if u.busy || u.server == "" {
+		return
+	}
+	if u.canContinueSaved() && u.savedGame != "" {
+		u.launchAfterSignIn = true
+		u.authenticate(launcherContinue)
+		return
+	}
+	u.openAuthModalForPlay(&u.play)
+}
+
 func (u *launcherUI) authenticate(action launcherAuthAction) {
 	if u.busy {
 		return
@@ -702,14 +885,24 @@ func (u *launcherUI) authenticate(action launcherAuthAction) {
 		return
 	}
 	code := u.invite.Text()
+	usedAutoCode := false
 	if register {
+		if !u.needsManualInvite() {
+			code = u.serverSignupCode(addr)
+			usedAutoCode = code != ""
+		}
 		if pass != u.confirm.Text() {
-			u.failAuth("Confirm your password and enter the invite code.")
+			if u.needsManualInvite() {
+				u.failAuth("Confirm your password and enter the invite code.")
+			} else {
+				u.failAuth("Passwords do not match.")
+			}
 			u.pendingFocus = &u.confirm
 			return
 		}
 		if !launcherSecret(code) {
-			u.failAuth("Confirm your password and enter the invite code.")
+			u.manualInvite = true
+			u.failAuth("Enter the server's invite code.")
 			u.pendingFocus = &u.invite
 			return
 		}
@@ -752,6 +945,13 @@ func (u *launcherUI) authenticate(action launcherAuthAction) {
 			case errors.Is(err, signon.ErrSignUpRefused) && oldNameNote(cfg.Account) != "":
 				return "", fmt.Errorf("registration refused: %s", oldNameNote(cfg.Account))
 			case errors.Is(err, signon.ErrSignUpRefused):
+				if usedAutoCode {
+					u.post(func() {
+						u.manualInvite = true
+						u.pendingFocus = &u.invite
+					})
+					return "", errors.New("this server requires an invite code; enter it below")
+				}
 				u.post(func() { u.pendingFocus = &u.invite })
 				return "", errors.New("registration refused; check your invite code")
 			case err != nil:
@@ -759,6 +959,7 @@ func (u *launcherUI) authenticate(action launcherAuthAction) {
 			}
 			u.post(func() {
 				u.registering = false
+				u.manualInvite = false
 				u.invite.SetText("")
 				u.pendingFocus = &u.password
 			})
@@ -865,6 +1066,9 @@ func (u *launcherUI) readyToPlay(tunnelClosed bool) bool {
 func (u *launcherUI) prepareClientProfile(gamePath string, log io.Writer) (string, error) {
 	exe, err := launcher.FindExecutable(gamePath, "")
 	if err != nil {
+		return "", err
+	}
+	if err := checkLauncherGameName(exe); err != nil {
 		return "", err
 	}
 	profilePath := clientprofile.DefaultPath(u.base)
@@ -979,12 +1183,34 @@ func (u *launcherUI) revokeIntegrityConsent(server string) {
 	u.status = "Revoked integrity consent for " + server + "."
 }
 
+func (u *launcherUI) maybeOpenNoUpdaterNotice() {
+	if selfupdate.Configured() || u.acknowledgedNoUpdater || u.noUpdaterOpen {
+		return
+	}
+	u.noUpdaterOpen = true
+	u.noUpdaterList.Position = layout.Position{}
+	u.pendingFocus = &u.noUpdaterAck
+}
+
+func (u *launcherUI) dismissNoUpdaterNotice() {
+	if !u.noUpdaterOpen {
+		return
+	}
+	u.noUpdaterOpen = false
+	if !u.acknowledgedNoUpdater {
+		u.acknowledgedNoUpdater = true
+		_ = u.save(u.settings())
+	}
+	u.pendingFocus = &u.play
+}
+
 func (u *launcherUI) openNoIntegrityWarning() {
 	if u.busy || u.session == nil {
 		return
 	}
 	u.dismissServerControls()
 	u.noIntegrityOpen = true
+	u.noIntegrityRemember.Value = false
 	u.noIntegrityList.Position = layout.Position{}
 	u.pendingFocus = &u.noIntegrityCancel
 }
@@ -994,7 +1220,9 @@ func (u *launcherUI) closeNoIntegrityWarning() {
 		return
 	}
 	u.noIntegrityOpen = false
+	u.noIntegrityRemember.Value = false
 	u.status = "Launch cancelled."
+	u.statusIsError = false
 	u.pendingFocus = &u.play
 }
 
@@ -1002,7 +1230,18 @@ func (u *launcherUI) acceptNoIntegrityWarning() {
 	if u.busy || u.session == nil {
 		return
 	}
+	server := u.identity.Server
+	if server == "" {
+		server = u.server
+	}
+	if u.noIntegrityRemember.Value {
+		if addr, err := launcherAddress(strings.TrimSpace(server)); err == nil && !slices.Contains(u.acknowledgedNoIntegrity, addr) {
+			u.acknowledgedNoIntegrity = append(u.acknowledgedNoIntegrity, addr)
+			_ = u.save(u.settings())
+		}
+	}
 	u.noIntegrityOpen = false
+	u.noIntegrityRemember.Value = false
 	u.launchGame(true)
 }
 
@@ -1034,6 +1273,7 @@ func (u *launcherUI) launchGame(skipNoIntegrityPrompt bool) {
 	}
 	acceptedDigest := ""
 	if session.Welcome.RequiresIntegrityConsent() {
+		u.clearNoIntegrityAck(cfg.Server)
 		disc := *session.Welcome.Integrity
 		if err := disc.Validate(); err != nil {
 			u.failStatus(fmt.Sprintf("Invalid server integrity disclosure: %v", err))
@@ -1044,17 +1284,24 @@ func (u *launcherUI) launchGame(skipNoIntegrityPrompt bool) {
 			return
 		}
 		acceptedDigest = disc.Digest
-	} else if !skipNoIntegrityPrompt {
+	} else if !skipNoIntegrityPrompt && !u.noIntegrityAcknowledged(cfg.Server) {
 		u.openNoIntegrityWarning()
 		return
 	}
+	launchCtx, launchCancel := context.WithCancel(context.Background())
+	u.launchCancel = launchCancel
+	u.launchCanceled = false
 	u.runTask("launch", "Starting the game…", false, func(log io.Writer) (result string, failure error) {
+		defer launchCancel()
 		var gameLog string
 		var preserveResult bool
-		report := newLoginReport(strings.TrimSpace(cfg.LaunchArgs) != "", tunnel != nil, func(status, text string) {
+		var failureSummary string
+		var sessionInvalid bool
+		report := newLoginReport(len(gameArgs) > 0, tunnel != nil, func(status, text string) {
 			u.post(func() {
 				u.report, u.reportCopied = text, false
 				u.status = status
+				u.statusIsError = false
 				u.appendActivity("[login] " + status + "\n")
 			})
 		})
@@ -1066,18 +1313,24 @@ func (u *launcherUI) launchGame(skipNoIntegrityPrompt bool) {
 		}()
 		exe, err := u.prepareClientProfile(cfg.Game, log)
 		if err != nil {
+			report.fail(err.Error())
 			return "", err
 		}
 		in, err := launcherInstallFor(u.base, exe)
 		if err != nil {
+			report.fail(err.Error())
 			return "", err
 		}
 		if running, err := casc.Running(context.Background(), in.game, filepath.Base(in.exe)); err != nil {
+			report.fail(err.Error())
 			return "", err
 		} else if running {
-			return "", errors.New("The game client is already running from this installation")
+			msg := "The game client is already running from this installation."
+			report.fail(msg)
+			return "", errors.New(msg)
 		}
 		if err := u.save(cfg); err != nil {
+			report.fail(err.Error())
 			return "", err
 		}
 		u.post(func() {
@@ -1087,6 +1340,7 @@ func (u *launcherUI) launchGame(skipNoIntegrityPrompt bool) {
 		})
 		dll, err := launcherDLL(u.base, u.self)
 		if err != nil {
+			report.fail(err.Error())
 			return "", err
 		}
 		server := cfg.Server
@@ -1097,7 +1351,31 @@ func (u *launcherUI) launchGame(skipNoIntegrityPrompt bool) {
 		args = append(args, gameArgs...)
 		startedAt := time.Now()
 		code := runJoinWithContent(args, strings.NewReader(""), log, log, joinEnvironment{
+			ctx:    launchCtx,
 			notice: report.note, onGameLog: func(path string) { gameLog = path },
+			onPolicyProgress: func(p cleanpolicy.VerifyProgress, done bool) {
+				if done {
+					u.post(func() {
+						if u.busy && u.busyKind == "launch" {
+							u.showProgress, u.progress = false, 0
+						}
+					})
+					return
+				}
+				msg, frac := formatVerifyProgress(p)
+				u.post(func() {
+					if u.busy && u.busyKind == "launch" && !u.launchCanceled {
+						u.status = msg
+						u.statusIsError = false
+						u.showProgress, u.progress = true, frac
+					}
+				})
+			},
+			onSessionInvalid: func() { sessionInvalid = true },
+			onFailure: func(summary string) {
+				failureSummary = summary
+				report.fail(summary)
+			},
 			root:                    in.paths.Root,
 			session:                 session,
 			tunnel:                  tunnel,
@@ -1109,11 +1387,16 @@ func (u *launcherUI) launchGame(skipNoIntegrityPrompt bool) {
 		if dumpPath != "" {
 			fmt.Fprintf(log, "Detected %s minidump: %s\n", dumpKind, filepath.Base(dumpPath))
 		}
-		// A sign-in session has a bounded number of game channels.
+		// Keep the sign-in session alive when local pre-flight fails, unless the game started or the server rejected it.
+		started := report.didStart()
 		u.post(func() {
 			u.gameRunning = false
 			u.invalidateSelectedServerStatus()
-			u.session, u.sessionTunnel = nil, nil
+			if started || sessionInvalid {
+				u.session, u.sessionTunnel = nil, nil
+				u.identity = launcherSettings{}
+				u.signedInAt = time.Time{}
+			}
 			u.consentOpen, u.consentLaunch = false, false
 			u.list.Position = layout.Position{}
 		})
@@ -1125,6 +1408,9 @@ func (u *launcherUI) launchGame(skipNoIntegrityPrompt bool) {
 			return fmt.Sprintf("Game closed (%s dump saved: %s). Open Settings → Diagnostics to export logs.", dumpKind, filepath.Base(dumpPath)), nil
 		}
 		if code != 0 {
+			if failureSummary != "" {
+				return "", errors.New(failureSummary)
+			}
 			return "", errors.New("Could not start the game. Check Activity.")
 		}
 		return "Game closed. Sign in to play again.", nil
@@ -1146,10 +1432,14 @@ func (u *launcherUI) browseGame() layout.Widget {
 			gtx = gtx.Disabled()
 		} else if u.browse.Clicked(gtx) {
 			owner := u.hwnd
+			startDir := initialBrowseDir(u.game.Text(), runningUnderWine(), os.Stat)
 			u.runTask("prepare", "Choose game executable…", true, func(log io.Writer) (string, error) {
-				path := launcherPickFile(owner, "Select game executable", "Executable files", "*.exe")
+				path := launcherPickFile(owner, "Select "+launcherGameExe, launcherGameExe, launcherGameExe, startDir)
 				if path == "" {
 					return "Game selection cancelled.", nil
+				}
+				if err := checkLauncherGameName(path); err != nil { // the dialog also takes a typed name
+					return "", err
 				}
 				u.post(func() { u.game.SetText(path) })
 				if _, err := u.prepareClientProfile(path, log); err != nil {

@@ -7,7 +7,6 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -305,37 +304,28 @@ func integrityDetection(id uint32, value any, s Settings) bool {
 	return ok
 }
 
-// integritySelfTest reports whether a 38202 integrityCheck report is a known benign randomized client self-test
-// (check 115, code 0 or 2) rather than a tamper detection.
-func integritySelfTest(m jamcodec.Message) bool {
-	if m == nil {
-		return false
-	}
-	checkID, okCheck := jamcodec.Uint(m["check"])
-	codeID, okCode := jamcodec.Uint(m["code"])
-	return okCheck && okCode && checkID == 115 && (codeID == 0 || codeID == 2)
-}
-
 // integrityDetectionReason classifies whether a decoded integrity message is a confirmed detection and returns a short
-// machine-readable reason when true.
+// machine-readable reason when true. Unmapped 38202 check IDs (including check 0) are logged without enforcing.
 func integrityDetectionReason(id uint32, value any, s Settings) (string, bool) {
 	probing := s.IntegrityEnabled() && s.IntegrityPollInterval > 0
 	if id == 38202 {
 		if !probing {
 			return "", false
 		}
-		if m, ok := value.(jamcodec.Message); ok {
-			if integritySelfTest(m) {
-				return "", false
-			}
-			if kind, ok := m["checkKind"].(string); ok && kind != "" {
+		m, ok := value.(jamcodec.Message)
+		if !ok {
+			return "", false
+		}
+		if checkID, ok := jamcodec.Uint(m["check"]); ok {
+			if kind, known := integrityCheckKinds[checkID]; known {
 				return "integrity_check:" + kind, true
 			}
-			if checkID, ok := jamcodec.Uint(m["check"]); ok {
-				return fmt.Sprintf("integrity_check:%d", checkID), true
-			}
+			return "", false
 		}
-		return "integrity_check", true
+		if kind, ok := m["checkKind"].(string); ok && kind != "" {
+			return "integrity_check:" + kind, true
+		}
+		return "", false
 	}
 	m, ok := value.(jamcodec.Message)
 	if id != 38201 || !ok {
@@ -357,4 +347,65 @@ func integrityDetectionReason(id uint32, value any, s Settings) (string, bool) {
 		return "window_rule_hit", true
 	}
 	return "", false
+}
+
+// IntegrityTier classifies the automated enforcement severity for a confirmed integrity or anti-cheat detection.
+type IntegrityTier string
+
+const (
+	// TierNone means the reason is unrecognized or not classified for automated enforcement.
+	TierNone IntegrityTier = ""
+	// TierA represents high-confidence tamper/cheat detections subject to immediate 1-strike auto-ban.
+	TierA IntegrityTier = "A"
+	// TierB represents medium-confidence detections subject to 2-strike escalation within 24 hours
+	// (Strike 1: 10-minute cooldown + kick; Strike 2: permanent ban).
+	TierB IntegrityTier = "B"
+	// TierKickOnly represents version/DLL mismatches that kick the session with an update notice and never auto-ban.
+	TierKickOnly IntegrityTier = "kick"
+)
+
+// String returns a printable name for the tier ("none", "A", "B", or "kick").
+func (t IntegrityTier) String() string {
+	if t == TierNone {
+		return "none"
+	}
+	return string(t)
+}
+
+// IntegrityDetectionTier maps a confirmed client integrity or server-side behavioral detection reason to its enforcement tier.
+func IntegrityDetectionTier(reason string) IntegrityTier {
+	r := strings.TrimSpace(reason)
+	if r == "" {
+		return TierNone
+	}
+	switch r {
+	case "integrity_check:memoryScan",
+		"integrity_check:debuggerCheck",
+		"integrity_check:debugRegisterCheck",
+		"integrity_check:kernelDebugCheck",
+		"integrity_check:moduleCompare",
+		"integrity_check:regionClone",
+		"integrity_check:threadIntegrity",
+		"file_mismatch",
+		"spinbot",
+		"blatant_psilent",
+		"impossible_pitch":
+		return TierA
+	case "integrity_check:debugWatchpoint",
+		"integrity_check:threadStartCheck",
+		"integrity_check:threadCheck",
+		"integrity_check:stateCheck",
+		"integrity_check:runtimeCheck",
+		"integrity_check:timingCheck",
+		"window_rule_hit":
+		return TierB
+	case "strict_dll_mismatch",
+		"unverified_own_dll",
+		"module_impersonation":
+		return TierKickOnly
+	}
+	if strings.HasPrefix(r, "handle_denylist:") || strings.HasPrefix(r, "window_rule:") {
+		return TierB
+	}
+	return TierNone
 }

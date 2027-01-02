@@ -25,7 +25,7 @@ The game client implements built-in integrity scanners armed by lobby message `3
 
 | Mode | Flag | Behavior |
 |---|---|---|
-| `enforce` (default) | `--integrity=enforce` | Advertises the active scope in `signon` `Welcome`, requires explicit player consent (`signon` kind 9), polls consented sessions on a jittered interval, stores sanitized reports in private daily logs, and automatically kicks the session on confirmed detections (`integrity.kick` in the hash-chained audit log). **Never** automatically permanently bans an account. |
+| `enforce` (default) | `--integrity=enforce` | Advertises the active scope in `signon` `Welcome`, requires explicit player consent (`signon` kind 9), polls consented sessions on a jittered interval, stores sanitized reports in private daily logs, and applies tiered automated enforcement (`--integrity-autoban`, default `enforce`; set `--integrity-autoban=off` for kick-only). All actions are recorded in the hash-chained audit log. |
 | `log` | `--integrity=log` | Same disclosure, consent, polling, and sanitized private daily logging as `enforce`, without automatic kicks. |
 | `off` | `--integrity=off` | No `38300` messages (not even empty) or probes are sent, no integrity disclosure is advertised, no `logs/integrity/` files are created, and any unsolicited `38201`–`38203` reports are dropped before decoding, capture, or storage. Launchers (`v1.0.6+`) display a risk warning pop-up before joining servers with integrity checks turned off. |
 
@@ -67,28 +67,36 @@ All integrity handling enforces strict data minimization before any data reaches
 - **Path Removal & Scrubbing**: Full DLL/PDB paths are dropped from stored reports and replaced with a coarse folder category (`game-dir`, `windows`, `program-files`, `user-profile`, `other`) plus a base filename (known/denylisted only) or ephemeral ID. Diagnostic path scrubbing removes OS user profile prefixes (`<drive>:\Users\<name>\`, `/home/<name>/`, etc.).
 - **Handle Scan Reduction**: Process IDs (`pid`) and raw path lists (`strings`) are deleted before storage; only denylisted base names appear in `detections`, while all other handles are reduced to `others` (count) and `otherIds` (ephemeral IDs).
 - **Private Daily Storage & Retention Caps**: Reports are written to `logs/integrity/integrity-YYYY-MM-DD.jsonl` inside a `0700` directory with `0600` files, pruned automatically after **30 days** or **64 MB** total (with a 25% reserve dedicated to confirmed detections). Per-account UTC daily budgets cap ordinary reports at **5,000/day** and detections at **200/day**.
-- **Kick-Only Enforcement**: In `--integrity=enforce` mode, confirmed detections (`38202` check hit excluding benign randomized `115/0` and `115/2` self-tests, `38201` file mismatch, module impersonation, denylisted handle hit, window rule hit, or strict own-DLL mismatch) kick the active session and write an audit log entry. Account bans remain strictly manual operator decisions.
+- **Tiered Automated Enforcement (`--integrity-autoban`)**: When `--integrity=enforce` runs with `--integrity-autoban=enforce` (the default for `enforce`; pass `--integrity-autoban=off` to keep kick-only behavior; `--integrity=log` and `--integrity=off` never auto-ban or kick), confirmed detections are classified into tiers (`lobby.IntegrityDetectionTier`) and recorded in the hash-chained audit log under actor `"anticheat"`:
+  - **Tier A (1-strike immediate auto-ban)**: High-confidence tamper checks (`memoryScan`, `debuggerCheck`, `debugRegisterCheck`, `kernelDebugCheck`, `moduleCompare`, `regionClone`, `threadIntegrity`, `file_mismatch`) and blatant server-side gameplay detections (`spinbot`, `blatant_psilent`, `impossible_pitch`). Permanently bans the account, bars its IP/device, cancels any active match, kicks with `TextKickedBanned`, and writes `anticheat.autoban`.
+  - **Tier B (2-strike escalation within 24h)**: Medium-confidence checks (`debugWatchpoint`, `threadStartCheck`, `threadCheck`, `stateCheck`, `runtimeCheck`, `timingCheck`, `handle_denylist:*`, `window_rule:*`). Strike 1 applies a 10-minute suspension cooldown, sends a warning notice, kicks the session, and writes `anticheat.strike`. Duplicate strikes within 60 seconds are deduplicated so a single incident cannot double-strike. A 2nd distinct strike within 24 hours promotes to a permanent ban (`anticheat.autoban`). Calling `account.unban` clears accumulated strikes and lifts IP/device bars.
+  - **Tier C (manual review only)**: Suspicious server-side gameplay heuristics log `anticheat.review` for operator review without banning or kicking.
+  - **Kick-only (`strict_dll_mismatch` / `unverified_own_dll` / `module_impersonation`)**: Kicks the session with a launcher update notice (`integrity.kick`) and never auto-bans or adds strikes.
+  - **Admin immunity**: Local admin accounts are never auto-banned or auto-suspended; detections log a warning (`anticheat.admin_skip`) and kick only so operators cannot be locked out.
+  - Check `0` and unmapped `38202` check IDs are logged without automatic enforcement.
 
 ---
 
 ## Known Release & Game Module Stamps
 
-At startup, the server dynamically computes full 64-hex SHA-256 digests and PE metadata stamps (`internal/lobby/knownmod.go`) for:
+At startup, the server builds a deduplicated set of full 64-hex SHA-256 digests and PE metadata stamps (`internal/lobby/knownmod.go`) from:
 
+- A multi-version JSON manifest configured via `--dll-manifest` (`path`, `path#<ed25519-pubkey>`, or `url#<ed25519-pubkey>`), using `ModuleManifest{version, modules}` or an Ed25519-signed `{manifest, signature}` envelope so multiple active launcher releases (`openwatch.dll`) are trusted simultaneously.
 - Release client DLLs passed via `--dll`, `<server exe dir>/openwatch.dll`, and `build/openwatch.dll` (role `own-dll`).
 - Optionally the operator's configured `--game` executable (role `game-exe`).
 
-Incoming `38201` module reports matching all PE header fields, entry bytes, and section descriptors of a known stamp are labelled `"release"`. A report claiming a known module's filename without matching its PE stamp is flagged `"impersonation": true`. When `--integrity-strict-dll` is enabled, the server also verifies the launcher-submitted `own_dll_sha256` against known `own-dll` SHA-256 stamps.
+Stamps from manifests and local files are merged and deduplicated by SHA-256 (`lobby.MergeKnownModules`). Incoming `38201` module reports matching all PE header fields, entry bytes, and section descriptors of any known stamp are labelled `"release"`. A report claiming a known module's filename without matching any known PE stamp is flagged `"impersonation": true`. When `--integrity-strict-dll` is enabled, the server also verifies the launcher-submitted `own_dll_sha256` against all known `own-dll` SHA-256 stamps.
 
 ---
 
 ## Audited Admin Surface Acts
 
-All inspection of integrity and aim-statistics data is exposed only on the loopback admin surface and recorded in the tamper-evident audit log:
+All inspection of integrity, anti-cheat, and aim-statistics data is exposed only on the loopback admin surface and recorded in the tamper-evident audit log:
 
-- `integrity.status`: active mode, disclosure digest/scope, known module stamps, retention settings, and consented session counts.
+- `integrity.status`: active mode, auto-ban mode, disclosure digest/scope, known module stamps, retention settings, and consented session counts.
 - `integrity.sessions`: per-session consent state, launcher DLL attestation status, `38300` scan probe counts, and detection summary (optional `account` filter).
 - `integrity.detections`: recent confirmed detections from `logs/integrity/integrity-*.jsonl` (optional `limit`, `account`).
+- `anticheat.status`: active `--integrity-autoban` mode, active 24-hour Tier B strike counts, known module stamp count, and recent automated bans.
 - `aimstats.recent`: recent match aim-statistics summaries from `*-aimstats.json` files in the logs folder (optional `limit`, `review_only`, `player`).
 
 ---
@@ -99,4 +107,4 @@ Server operators who enable `--integrity=log` or `--integrity=enforce` on a publ
 
 1. **Disclose clearly**: Rely on the built-in `signon` consent disclosure and publish an operator privacy notice stating who operates the server, what checks are active, how long records are retained (maximum 30 days by default), and how players can request deletion or review.
 2. **Minimize scope**: Pass `--integrity=off` on trusted private servers if you do not want client integrity checks. On public servers, keep `--integrity-handles` disabled unless necessary, and use a narrow, well-maintained `--integrity-denylist` when enabled.
-3. **Restrict access**: Keep `logs/integrity/` readable only by the server account (`0700`/`0600`), never publish raw integrity logs publicly, and review automated `enforce` kicks alongside human judgment and match telemetry (`aimstats.recent`) before issuing manual account sanctions.
+3. **Restrict access**: Keep `logs/integrity/` readable only by the server account (`0700`/`0600`), never publish raw integrity logs publicly, and review automated enforcement audit logs alongside human judgment and match telemetry (`aimstats.recent`) when handling appeals (`account.unban`).

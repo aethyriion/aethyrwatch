@@ -62,7 +62,7 @@ func visibleCodeRooms(sess *lobby.Session) (map[string]int, []string) {
 	var codes []string
 	for _, party := range sess.Server.Social.CustomRooms() {
 		code := roomCode(party.Custom)
-		if code == "" || !mayFind(party, sess.Account()) {
+		if code == "" || !mayFind(sess.Server, party, sess.Account()) {
 			continue
 		}
 		if counts[code] == 0 {

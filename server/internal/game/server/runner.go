@@ -822,17 +822,16 @@ func (r *runner) playerLeftOf(of Match, p Player) {
 	// an idle boot stays a plain leave: the lobby reads Dropped to keep a custom game's seat (handlers' custom.go) and to
 	// skip joinRunningMatch (leaving.go).
 	ranked, card := m.Ranked(), m.Card()
-	dropped := (r.dropping == p || idle && ranked && card != 0) && !m.Ended() && !gameOver(m) && !r.broken
+	seat, ok := p.(interface{ Spared() bool })
+	spared := ok && seat.Spared() // its leave counts for no one, so it is no drop to come back from either
+	dropped := (r.dropping == p || idle && ranked && card != 0) && !m.Ended() && !gameOver(m) && !r.broken && !spared
 	if dropped && ranked && card != 0 {
 		r.rankedDrops.Store(true)
 	}
-	cancelled := r.cancelled == 2 && r.sentHome[p]
-	if seat, ok := p.(interface{ Spared() bool }); ok && seat.Spared() {
-		cancelled = true
-	}
+	cancelled := r.cancelled == 2 && r.sentHome[p] || spared
 	r.left = append(r.left, gamehost.Left{Account: p.Account(), Name: p.Name(), Match: m.ID(), Ranked: ranked, Card: card,
-		Team: p.Team(), Role: p.Role(), Dropped: dropped, Cancelled: cancelled, NoShow: r.noShow == p, Conn: r.seats[p]})
-	if ranked && card != 0 && r.cancelled == 0 && !r.sentHome[p] && !m.Ended() && !gameOver(m) && !r.broken &&
+		Team: p.Team(), Role: p.Role(), Dropped: dropped, Cancelled: cancelled, Unseated: spared, NoShow: r.noShow == p, Conn: r.seats[p]})
+	if ranked && card != 0 && !spared && r.cancelled == 0 && !r.sentHome[p] && !m.Ended() && !gameOver(m) && !r.broken &&
 		leftEarly(m) {
 		r.cancelled = 1
 		r.server.cfg.Log.Infof("[game] %s: %s left before its first %.0f s of play were over: the match is cancelled", labelOf(m), p.Name(), earlyLeave)

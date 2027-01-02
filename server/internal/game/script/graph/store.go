@@ -310,8 +310,9 @@ func (a Aura) PerApplication() bool {
 
 // Store is the graph data, with each graph built on first use.
 type Store struct {
-	records map[int][]byte // each graph's JSON by its index, nil once it is decoded
-	bodies  map[uint64]Body
+	records  map[int][]byte // each graph's JSON by its index, nil once it is decoded
+	bodies   map[uint64]Body
+	borrowed map[uint64]borrowing // the spawn points a map borrows from another one (Borrow)
 	// entities are the entity definitions as their JSON, each packed (packRecords) until it is first asked for (EntityDef), then
 	// decoded into decodedEntities: decoded all at once they were a fifth of the live heap the collector marks at every
 	// collection (MEASURED 2026-12-19: 495k objects of the graph data's 1.7M; a match asks for a few hundred of the install's).
@@ -795,6 +796,38 @@ func (s *Store) Points(mapGUID uint64) []Point { return s.mapParts.part(mapGUID)
 // ClientPoints are the map's tagged placeables its clients make (graphmap.Result.ClientPoints): places the graphs find by tag, which
 // the server makes no entity of.
 func (s *Store) ClientPoints(mapGUID uint64) []Point { return s.mapParts.part(mapGUID).clientPoints }
+
+// borrowedIndex is added to the index of a point that a map borrows, past every index of its own chunk.
+const borrowedIndex = 0x4000
+
+// Borrow gives a map spawn points of another one: those of its chunk's indexes. Call it before the store is used.
+func (s *Store) Borrow(mapGUID, from uint64, indexes []int) {
+	if s.borrowed == nil {
+		s.borrowed = map[uint64]borrowing{}
+	}
+	s.borrowed[mapGUID] = borrowing{from, indexes}
+}
+
+type borrowing struct {
+	from    uint64
+	indexes []int
+}
+
+// BorrowedPoints are the points that Borrow gave the map. They are in no client's map: the server alone finds them, by tag.
+func (s *Store) BorrowedPoints(mapGUID uint64) []Point {
+	b, ok := s.borrowed[mapGUID]
+	if !ok {
+		return nil
+	}
+	var out []Point
+	for _, p := range s.Points(b.from) {
+		if slices.Contains(b.indexes, p.Index) {
+			p.Index += borrowedIndex
+			out = append(out, p)
+		}
+	}
+	return out
+}
 
 // pointOf is a point of the points sections.
 func pointOf(record data.Object) Point {

@@ -176,13 +176,17 @@ func runServer(ctx context.Context, args []string, stdout, stderr io.Writer, hos
 // unconditionally hash-only; no plaintext window title option exists.
 func integrityFlags(fs *flag.FlagSet, cfg *app.Config) func() error {
 	mode := fs.String("integrity", lobby.IntegrityEnforce, "built-in client integrity check mode: enforce (default), log, or off (requires explicit player consent when active)")
+	autoBan := fs.String("integrity-autoban", "", "with --integrity=enforce: automated sanctions on confirmed detections: enforce (default) or off")
 	poll := fs.Duration("integrity-poll", lobby.DefaultIntegrityPollInterval, "with --integrity=log|enforce: approximate polling cadence (minimum 5s)")
 	fs.BoolVar(&cfg.IntegrityHandles, "integrity-handles", false, "with --integrity=log|enforce: enable handle scan for external programs listed in --integrity-denylist")
-	var denylist, windowSpecs, dllPaths stringList
+	var denylist, windowSpecs, dllPaths, banFeeds stringList
 	fs.Var(&denylist, "integrity-denylist", "with --integrity-handles: executable file name to match (repeatable, no path separators)")
 	fs.Var(&windowSpecs, "integrity-window", "with --integrity=log|enforce: hash-only window match rule Class|Title or Title (repeatable, max 10; titles are hashed locally on the client)")
-	fs.BoolVar(&cfg.IntegrityStrictDLL, "integrity-strict-dll", false, "with --integrity=log|enforce: require openwatch.dll SHA-256 attestation to match a --dll build")
+	fs.BoolVar(&cfg.IntegrityStrictDLL, "integrity-strict-dll", false, "with --integrity=log|enforce: require openwatch.dll SHA-256 attestation to match a --dll or --dll-manifest build")
 	fs.Var(&dllPaths, "dll", "path to a trusted release build of openwatch.dll for integrity attestation (repeatable)")
+	fs.StringVar(&cfg.IntegrityDLLManifest, "dll-manifest", "", "multi-version openwatch.dll manifest: local path, path#<ed25519-pubkey>, or url#<ed25519-pubkey>")
+	fs.Var(&banFeeds, "ban-feed", "subscribed Ed25519-signed federated ban feed <url>#<pubkey>[:block|flag] (repeatable)")
+	fs.BoolVar(&cfg.RequireDeviceTokens, "require-device-tokens", false, "refuse integrity consent without anonymized device tokens (and peer proofs for active block-mode ban feeds)")
 	return func() error {
 		given := map[string]bool{}
 		fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
@@ -205,9 +209,26 @@ func integrityFlags(fs *flag.FlagSet, cfg *app.Config) func() error {
 			}
 			cfg.DLL = append(cfg.DLL, p)
 		}
+		cfg.IntegrityDLLManifest = strings.TrimSpace(cfg.IntegrityDLLManifest)
+		for _, spec := range banFeeds {
+			spec = strings.TrimSpace(spec)
+			if spec == "" {
+				return errors.New("--ban-feed cannot be empty")
+			}
+			cfg.BanFeeds = append(cfg.BanFeeds, spec)
+		}
+
+		if ab := strings.ToLower(strings.TrimSpace(*autoBan)); ab != "" {
+			switch ab {
+			case app.AutoBanEnforce, app.AutoBanOff:
+				cfg.IntegrityAutoBan = ab
+			default:
+				return fmt.Errorf("--integrity-autoban %q: use enforce or off", *autoBan)
+			}
+		}
 
 		if m == lobby.IntegrityOff {
-			for _, name := range []string{"integrity-poll", "integrity-handles", "integrity-denylist", "integrity-window", "integrity-strict-dll"} {
+			for _, name := range []string{"integrity-poll", "integrity-handles", "integrity-denylist", "integrity-window", "integrity-strict-dll", "integrity-autoban"} {
 				if given[name] {
 					return fmt.Errorf("--%s requires --integrity=log or --integrity=enforce", name)
 				}
@@ -246,8 +267,8 @@ func integrityFlags(fs *flag.FlagSet, cfg *app.Config) func() error {
 			}
 			cfg.IntegrityWindowRules = append(cfg.IntegrityWindowRules, lobby.WindowRule{Class: cls, Title: title})
 		}
-		if cfg.IntegrityStrictDLL && len(cfg.DLL) == 0 {
-			return errors.New("--integrity-strict-dll requires at least one --dll path")
+		if cfg.IntegrityStrictDLL && len(cfg.DLL) == 0 && cfg.IntegrityDLLManifest == "" {
+			return errors.New("--integrity-strict-dll requires at least one --dll path or --dll-manifest")
 		}
 		return nil
 	}
@@ -283,6 +304,11 @@ func checkFlags(cfg app.Config) error {
 	case "", lobby.IntegrityOff, lobby.IntegrityLog, lobby.IntegrityEnforce:
 	default:
 		return fmt.Errorf("--integrity %q: use off, log or enforce", cfg.IntegrityMode)
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.IntegrityAutoBan)) {
+	case "", app.AutoBanEnforce, app.AutoBanOff:
+	default:
+		return fmt.Errorf("--integrity-autoban %q: use enforce or off", cfg.IntegrityAutoBan)
 	}
 	if _, err := rewards.NormalizeMode(cfg.EconomyMode); err != nil {
 		return fmt.Errorf("--economy %q: %w", cfg.EconomyMode, err)

@@ -249,10 +249,11 @@ type SideChooser interface {
 	ChooseSide(p Player, side gamehost.Side) (gamehost.SideChoice, error)
 }
 
-// TeamChanger is a match that moves a player to team 0 or 1 (gamehost.GameHost's ChangeTeam). A match that is not one has no
-// such team (gamehost.ErrNoTeam).
+// TeamChanger is a match that moves a player to team 0 or 1 (gamehost.GameHost's ChangeTeam and ForceTeam). A match that is not one
+// has no such team (gamehost.ErrNoTeam).
 type TeamChanger interface {
 	ChangeTeam(p Player, team int) error
+	ForceTeam(p Player, team int) (int, error)
 }
 
 // Pauser is a match that its players may pause (21619, the in-match menu's Pause Match): a custom game's, by its owner. A

@@ -63,15 +63,8 @@ type goldenMap struct {
 
 func gamePath(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join(gamedatatest.RepoRoot(t), "local", "game_path.txt")
-	if _, err := os.Stat(path); err == nil {
-		return path
-	}
-	exe := os.Getenv("OW_CLIENT_EXE")
-	if exe == "" {
-		t.Skip("no install (OW_CLIENT_EXE)")
-	}
-	path = filepath.Join(t.TempDir(), "game_path.txt")
+	exe := gamedatatest.Game(t)
+	path := filepath.Join(t.TempDir(), "game_path.txt")
 	if err := os.WriteFile(path, []byte(exe), 0o644); err != nil {
 		t.Fatal(err)
 	}

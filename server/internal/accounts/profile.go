@@ -81,6 +81,7 @@ type Profile struct {
 	Met              []Avoid                   `json:"met,omitempty"`             // the players met in a match lately, whom this one may avoid (NoteMet)
 	AvoidLetterAt    int64                     `json:"avoid_letter_at,omitempty"` // Unix time the avoid letter was last given (NoteAvoidedBy)
 	GMMode           bool                      `json:"gm_mode,omitempty"`         // an admin's name in chat is red, with the Overwatch logo (.gmmode)
+	AnySetup         bool                      `json:"any_setup,omitempty"`       // an admin's own custom games take any map in any mode (.selfnoinvalid)
 	BotChat          bool                      `json:"bot_chat"`
 	Side             string                    `json:"side"`            // the side the player asks for where one team attacks (gamehost.ParseSide); "": none
 	Friends          []string                  `json:"friends"`         // login names of accepted friends
@@ -122,6 +123,8 @@ type Profile struct {
 	LastCustom    []byte       `json:"last_custom"`
 	// LastCustomQueue: LastCustom was saved since new rooms let queued players in. Before, off was only the default.
 	LastCustomQueue bool `json:"last_custom_queue,omitempty"`
+	// LastCustomQueued is LastCustomQueue as one server's own build named it: read for the profiles it wrote, never set.
+	LastCustomQueued bool `json:"last_custom_queued,omitempty"`
 	// SpectatorCameras are the cameras the player saved as a spectator, one a map and Static Camera key (gamehost.CameraSaved).
 	SpectatorCameras []gamehost.SavedCamera `json:"spectator_cameras,omitempty"`
 	// LastCustomRules are LastCustom's Workshop rules, each an encoded 40905.
@@ -197,6 +200,8 @@ type CustomPreset struct {
 	// Rules are the saved settings' Workshop rules, each an encoded 40905.
 	Rules    [][]byte       `json:"rules,omitempty"`
 	Workshop *SavedWorkshop `json:"saved_workshop,omitempty"`
+	// Queued is LastCustomQueue for this preset.
+	Queued bool `json:"queued,omitempty"`
 }
 
 // SavedWorkshop binds prepared rules to the complete preset and its Workshop source.

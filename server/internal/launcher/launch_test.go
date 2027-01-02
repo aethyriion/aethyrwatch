@@ -6,6 +6,7 @@ package launcher
 import (
 	"debug/pe"
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,13 +93,15 @@ func makeSyntheticDLL(t *testing.T, path string) {
 }
 
 type fakeProcess struct {
-	pid     int
-	mem     map[uint64][]byte
-	next    uint64
-	resumed bool
-	killed  bool
-	closed  bool
-	onCall  func(block []byte) (uint32, []byte)
+	pid      int
+	mem      map[uint64][]byte
+	next     uint64
+	resumed  bool
+	killed   bool
+	closed   bool
+	loadBase uint64
+	loadErr  error
+	onCall   func(block []byte) (uint32, []byte)
 }
 
 func (p *fakeProcess) PID() int { return p.pid }
@@ -130,7 +133,15 @@ func (p *fakeProcess) ReadMemory(addr uint64, n int) ([]byte, error) {
 	}
 	return nil, os.ErrInvalid
 }
-func (p *fakeProcess) LoadLibrary(string, time.Duration) (uint64, error) { return 0x70000000, nil }
+func (p *fakeProcess) LoadLibrary(string, time.Duration) (uint64, error) {
+	if p.loadErr != nil {
+		return 0, p.loadErr
+	}
+	if p.loadBase != 0 {
+		return p.loadBase, nil
+	}
+	return 0x70000000, nil
+}
 func (p *fakeProcess) Call(_ uint64, arg uint64, _ time.Duration) (uint32, error) {
 	block := p.mem[arg]
 	status, ans := p.onCall(block)
@@ -288,3 +299,55 @@ func TestLaunchRequiresPreparedRelayBuildAndEnablesSettingsRedirectByDefault(t *
 		t.Fatalf("request missing expected lines:\n%s", seenRequest)
 	}
 }
+
+type zeroBaseProcess struct{ *fakeProcess }
+
+func (z zeroBaseProcess) LoadLibrary(string, time.Duration) (uint64, error) { return 0, nil }
+
+func TestLaunchWrapsLoadLibrarySentinel(t *testing.T) {
+	savedID := DefaultIdentity()
+	SetDefaultIdentity(Identity{})
+	defer SetDefaultIdentity(savedID)
+
+	dir := t.TempDir()
+	gameExe := filepath.Join(dir, "client.exe")
+	if err := os.WriteFile(gameExe, makeSyntheticPE(0x20b, 512), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dllPath := filepath.Join(dir, "openwatch.dll")
+	makeSyntheticDLL(t, dllPath)
+
+	fp := &fakeProcess{pid: 77, mem: map[uint64][]byte{}, loadErr: errors.New("access denied")}
+	l := &Launcher{Sys: &fakeSystem{proc: fp}}
+	_, err := l.Launch(Config{
+		Game:    gameExe,
+		DLL:     dllPath,
+		Bnet:    "127.0.0.1:1119",
+		Locale:  LocaleNone,
+		Request: Request{Log: filepath.Join(dir, "game.log"), Instance: 1},
+	})
+	if !errors.Is(err, ErrLoadLibrary) {
+		t.Fatalf("Launch LoadLibrary err = %v, want ErrLoadLibrary", err)
+	}
+	if !fp.killed {
+		t.Fatal("failed LoadLibrary did not terminate suspended game process")
+	}
+
+	// Zero module base with nil error must also fail closed with ErrLoadLibrary.
+	fp2 := &fakeProcess{pid: 78, mem: map[uint64][]byte{}}
+	l2 := &Launcher{Sys: fakeSystemFunc(func(string, []string, string) (Process, error) { return zeroBaseProcess{fp2}, nil })}
+	_, err = l2.Launch(Config{
+		Game:    gameExe,
+		DLL:     dllPath,
+		Bnet:    "127.0.0.1:1119",
+		Locale:  LocaleNone,
+		Request: Request{Log: filepath.Join(dir, "game.log"), Instance: 1},
+	})
+	if !errors.Is(err, ErrLoadLibrary) || !fp2.killed {
+		t.Fatalf("zero base Launch = (%v, killed=%v), want ErrLoadLibrary and killed", err, fp2.killed)
+	}
+}
+
+type fakeSystemFunc func(string, []string, string) (Process, error)
+
+func (f fakeSystemFunc) Start(p string, a []string, d string) (Process, error) { return f(p, a, d) }

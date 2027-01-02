@@ -86,26 +86,25 @@ type Answers struct {
 // Native implements driver.Answerer.
 func (a Answers) Native(cfg expr.Config, instance *runtime.Instance) (expr.Value, bool) {
 	class, _ := cfg["$"].(string)
-	entity := func(field string) uint32 { return expr.ToEntity(instance.Evaluate(cfg[field], nil)) }
 	switch class {
 	case classInternalBuild:
 		return false, true
 	case classHeroOf:
-		e := entity("m_entity")
+		e := evalEntity(cfg, instance, "m_entity")
 		if e == 0 || !a.Facts.Shown(e) {
 			return nil, true // stock 0xcdf220: no entity, or one the world does not hold, answers nothing
 		}
 		return expr.Asset{GUID: a.Facts.HeroOf(e)}, true
 	case classShown:
-		return a.Facts.Shown(entity("m_entity")), true
+		return a.Facts.Shown(evalEntity(cfg, instance, "m_entity")), true
 	case classInSpawnRoom:
-		return a.Facts.InSpawnRoom(entity(stuname.M_possessor)), true
+		return a.Facts.InSpawnRoom(evalEntity(cfg, instance, stuname.M_possessor)), true
 	case classCanUse:
 		hero, ok := heroOf(instance.Evaluate(cfg["m_hero"], nil))
-		return ok && a.Facts.CanUse(entity("m_controller"), hero), true
+		return ok && a.Facts.CanUse(evalEntity(cfg, instance, "m_controller"), hero), true
 	case classUsable:
 		list := expr.Array{}
-		for _, hero := range a.Facts.UsableHeroes(entity("m_controller")) {
+		for _, hero := range a.Facts.UsableHeroes(evalEntity(cfg, instance, "m_controller")) {
 			list = append(list, expr.Asset{GUID: hero})
 		}
 		return list, true
@@ -114,7 +113,7 @@ func (a Answers) Native(cfg expr.Config, instance *runtime.Instance) (expr.Value
 		if !ok {
 			return instance.AnswerNone(), true // no hero picked: no skin, and nothing to send
 		}
-		theme, weapon := a.Facts.AppearanceOf(entity("m_entity"), hero)
+		theme, weapon := a.Facts.AppearanceOf(evalEntity(cfg, instance, "m_entity"), hero)
 		if class == classSkinPair {
 			theme = weapon
 		}
@@ -134,6 +133,10 @@ func (a Answers) Native(cfg expr.Config, instance *runtime.Instance) (expr.Value
 		}
 	}
 	return nil, false
+}
+
+func evalEntity(cfg expr.Config, instance *runtime.Instance, field string) uint32 {
+	return expr.ToEntity(instance.Evaluate(cfg[field], nil))
 }
 
 // heroOf is the hero a value names; false for a value that names none.

@@ -74,7 +74,7 @@ func browserSearch(sess *lobby.Session, value jamcodec.Message) {
 	mm, _ := sess.Server.Matchmaker.(*matchmaker.Matchmaker)
 	games := []any{}
 	for _, party := range sess.Server.Social.CustomRooms() {
-		if mayFind(party, sess.Account()) && (len(codes) == 0 || slices.Contains(codes, roomCode(party.Custom))) && filtersPass(search, party.Custom, mm) {
+		if mayFind(sess.Server, party, sess.Account()) && (len(codes) == 0 || slices.Contains(codes, roomCode(party.Custom))) && filtersPass(search, party.Custom, mm) {
 			games = append(games, browserEntry(party, mm))
 		}
 	}
@@ -367,7 +367,7 @@ func joinCustomRoom(sess *lobby.Session, value jamcodec.Message, expectsResult b
 func admitCustomRoom(sess *lobby.Session, party *services.Party, section *services.Section, refuse func(uint64)) {
 	s := sess.Server
 	me := sess.Account()
-	if !mayFind(party, me) {
+	if !mayFind(s, party, me) {
 		sess.Logf("[custom] Join for %s's room refused: Open Custom Game To leaves the player out", party.Leader.Name)
 		refuse(roomJoinUnavailable) // a hidden room looks like a missing room
 		return
@@ -380,7 +380,7 @@ func admitCustomRoom(sess *lobby.Session, party *services.Party, section *servic
 		return
 	}
 	room := party.Custom
-	if joinsWhileQueued(s, room, me) {
+	if joinsWhileQueued(s, room, me) && !s.Social.GameMaster(me) {
 		sess.Logf("[custom] Join for %s's room refused: the player is in a queue and Allow Players Who Are In Queue is off",
 			party.Leader.Name)
 		refuse(roomJoinWhileQueued)

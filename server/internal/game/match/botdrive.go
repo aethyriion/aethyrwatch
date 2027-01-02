@@ -59,9 +59,10 @@ type botDrive struct {
 	bestTick int     // when it got that near
 	// found takes the way a search off the match's tick finds (a search takes 0.2-0.7 s on a large map, so it never runs on
 	// the tick); searching says one is out, skip that the walk was stuck when it went out.
-	found     chan [][3]float64
-	searching bool
-	skip      bool
+	found      chan [][3]float64
+	searchFrom [3]float64 // where the walker stood when the in-flight search began
+	searching  bool
+	skip       bool
 	// paused says it stood still by choice since it last walked (it stopped to fight, or is at its goal): no progress in that time is
 	// not a walk that is stuck.
 	paused     bool
@@ -232,10 +233,11 @@ func (m *Match) reachedDriveGoal(at, goal [3]float64, arrive float64) bool {
 }
 
 // drive walks a filler (or a test bot that follows its owner) towards its goal when its AI asks for no move: the command faces the
-// next waypoint and throttles forward.
-func (m *Match) drive(p *Player, c *commands.Command, tick int) {
+// next waypoint and throttles forward. It reports whether the bot is walking straight into a goal with no map route (roam.straight),
+// in which case keepApart leaves its heading alone.
+func (m *Match) drive(p *Player, c *commands.Command, tick int) bool {
 	if !p.bot.fill && !p.bot.follow && !p.bot.roams || !p.hasBody || p.mover == nil {
-		return
+		return false
 	}
 	plan := m.planFor(p)
 	roam := m.roamOf(p)
@@ -247,17 +249,17 @@ func (m *Match) drive(p *Player, c *commands.Command, tick int) {
 		}
 	} else {
 		if c.Forward != 0 || c.Right != 0 {
-			return
+			return false
 		}
 		walk := p.bot.graphWalk
 		unresolved := walk.active && !walk.ownsMove && p.bot.press.until <= tick
 		if br := p.bot.brain; br != nil && !br.failed && br.intent.Move && br.intent.HasTarget && !unresolved {
-			return // the AI's own move goes first
+			return false // the AI's own move goes first
 		}
 	}
 	if v := m.combat.Vitals(p.body); v != nil && v.Dead() {
 		p.bot.drive = nil
-		return
+		return false
 	}
 	goal, arrive, ok := m.driveGoal(p)
 	posted := !p.bot.pocket
@@ -270,17 +272,17 @@ func (m *Match) drive(p *Player, c *commands.Command, tick int) {
 		if m.killByWorld(p) {
 			m.logf("a filler stranded under the map gives up: %s at %.1f %.1f %.1f", p.name, p.mover.Position[0], p.mover.Position[1], p.mover.Position[2])
 		}
-		return
+		return false
 	}
 	switch {
-	case plan == planRetreat:
+	case !away && plan == planRetreat:
 		goal, ok = m.nearestPack(p)
 		arrive = packArrive
 	case plan == planRevive:
 		if e := m.mindOf(p).reviveAt; e != nil && e.hasBody && e.mover != nil {
 			goal, arrive, ok = e.mover.Position, reviveNear/2, true
 		}
-	case plan == planCover:
+	case !away && plan == planCover:
 		goal, arrive = m.mindOf(p).spotCover, postArrive/2
 	case plan == planRegroup:
 		if stage, found := m.stagePoint(p); found {
@@ -291,7 +293,7 @@ func (m *Match) drive(p *Player, c *commands.Command, tick int) {
 	case ok && p.bot.pocket && plan == planFight && !away && standsLikeUnit(p):
 		if m.unitStep(p, c) {
 			p.bot.pauseDrive()
-			return
+			return false
 		}
 		goal, arrive = m.unitGoal(p, goal, arrive)
 	case ok && !posted:
@@ -324,27 +326,27 @@ func (m *Match) drive(p *Player, c *commands.Command, tick int) {
 			c.Right = m.strafeSide(p, m.mindOf(p), c.Yaw, s)
 		}
 		p.bot.pauseDrive()
-		return
+		return false
 	}
 	if there {
 		p.bot.pauseDrive()
 		if tactical && !facing {
 			m.lookWhileHolding(p, c, look)
 		}
-		return
+		return false
 	}
 	if roam.straight {
 		sin, cos := math.Sincos(float64(c.Yaw) * 2 * math.Pi / 65536)
 		c.Forward, c.Right = walkAxes(goal[0]-at[0], goal[2]-at[2], sin, cos, 127)
 		p.bot.pauseDrive()
-		return
+		return true
 	}
 	if tactical && plan == planObjective && m.keepsBehindTank(p, objective) {
 		p.bot.pauseDrive()
 		if !facing {
 			m.lookWhileHolding(p, c, objective)
 		}
-		return
+		return false
 	}
 	d := p.bot.drive
 	if d == nil {
@@ -358,24 +360,24 @@ func (m *Match) drive(p *Player, c *commands.Command, tick int) {
 	}
 	if d.waiting {
 		d.paused = true
-		return
+		return false
 	}
 	if d.next == len(d.way)-1 && dist < driveWaypoint && sameFloor(at, to) && !m.reachedDriveGoal(to, goal, arrive) {
 		d.paused, d.atDoor = true, true // as near as it gets while a door is shut: it waits there, and the next search looks again
-		return
+		return false
 	}
 	dx, dz := to[0]-at[0], to[2]-at[2]
 	if dist == 0 {
-		return
+		return false
 	}
 	ahead := [3]float64{at[0] + dx/dist*driveLookAhead, at[1], at[2] + dz/dist*driveLookAhead}
 	if m.inHostileRoom(p.team, ahead) {
-		return
+		return false
 	}
 	defend, setup := m.defendingTeamInSetup()
 	if !m.controlReleased() && (!setup || p.team != defend) && m.inServedRoom(p.team, at) && !m.inServedRoom(p.team, ahead) {
 		p.bot.pauseDrive()
-		return
+		return false
 	}
 	if br := p.bot.brain; br != nil && !br.failed && (facing || br.target != 0 || p.bot.mind != nil && p.bot.mind.pressAim != nil) {
 		// it keeps its aim on what it engages (aimEngaged) and walks the way by the throttles, as heroCommand's move does: facing the
@@ -385,11 +387,12 @@ func (m *Match) drive(p *Player, c *commands.Command, tick int) {
 		c.Forward, c.Right = walkAxes(dx, dz, fx, fz, 127)
 		m.hop(d, c, at, to, tick)
 		m.unstick(p, d, c, tick)
-		return
+		return false
 	}
 	m.walkFacing(p, c, dx, dz)
 	m.hop(d, c, at, to, tick)
 	m.unstick(p, d, c, tick)
+	return false
 }
 
 // keepApart turns a walking filler's throttles a little to the side of a team mate within mateApart metres of it, so that bots on one way do not walk
@@ -686,25 +689,31 @@ func (d *botDrive) toward(m *Match, at, goal [3]float64, tick int) [3]float64 {
 		select {
 		case way := <-d.found:
 			d.searching = false
-			d.told.found, d.told.notFound = way != nil, way == nil
-			d.waiting = false
-			if way != nil {
-				if d.atDoor && flat(d.way[len(d.way)-1], way[len(way)-1]) < driveWaypoint {
-					d.doorLook = min(max(d.doorLook, driveDoorLook)*2, driveReplan)
-				} else {
-					d.doorLook = 0
-				}
-				d.way, d.next, d.atDoor = way, 0, false
-				if d.skip && len(d.way) > 1 && d.clearMissionSegment(m, at, d.way[1]) {
-					d.next = 1 // stuck on the way's first corner: go for the one after
-				}
-				d.best, d.bestTick = math.Inf(1), tick
+			if way != nil && !d.keepWay && (flat(at, d.searchFrom) > 10 || !sameFloor(at, d.searchFrom)) {
+				// The bot moved far away or changed floors while the search ran (e.g. teleported or knocked off a ledge):
+				// discard the stale route so the next check searches from its current position.
+				d.way, d.next, d.atDoor, d.waiting = nil, 0, false, false
 			} else {
-				d.way, d.next = [][3]float64{d.goal}, 0
-				d.waiting = d.keepWay
-				if !d.keepWay && !d.warned {
-					d.warned = true
-					m.logf("a filler finds no way from %.1f %.1f %.1f to %.1f %.1f %.1f: it walks straight at it", at[0], at[1], at[2], goal[0], goal[1], goal[2])
+				d.told.found, d.told.notFound = way != nil, way == nil
+				d.waiting = false
+				if way != nil {
+					if d.atDoor && flat(d.way[len(d.way)-1], way[len(way)-1]) < driveWaypoint {
+						d.doorLook = min(max(d.doorLook, driveDoorLook)*2, driveReplan)
+					} else {
+						d.doorLook = 0
+					}
+					d.way, d.next, d.atDoor = way, 0, false
+					if d.skip && len(d.way) > 1 && d.clearMissionSegment(m, at, d.way[1]) {
+						d.next = 1 // stuck on the way's first corner: go for the one after
+					}
+					d.best, d.bestTick = math.Inf(1), tick
+				} else {
+					d.way, d.next = [][3]float64{d.goal}, 0
+					d.waiting = d.keepWay
+					if !d.keepWay && !d.warned {
+						d.warned = true
+						m.logf("a filler finds no way from %.1f %.1f %.1f to %.1f %.1f %.1f: it walks straight at it", at[0], at[1], at[2], goal[0], goal[1], goal[2])
+					}
 				}
 			}
 		default:
@@ -754,6 +763,7 @@ func (d *botDrive) toward(m *Match, at, goal [3]float64, tick int) [3]float64 {
 				m.waySearches = make(chan struct{}, maxWaySearches)
 			}
 			d.searching = true
+			d.searchFrom = at
 			d.waiting = first || (d.keepWay && d.waiting)
 			doors := d.cuts(m)
 			d.doors = nav.BoxesKey(doors)

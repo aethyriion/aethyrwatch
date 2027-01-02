@@ -32,6 +32,6 @@ func (m *Matchmaker) Rejoin(account uint64, match gamehost.MatchID, team, role i
 	if err != nil {
 		return fmt.Errorf("rejoining match %s: %w", match.Label(), err)
 	}
-	m.sendToGame(entries, handoffs, "Rejoin Match", 0)
+	m.sendToGame(entries, handoffs, "Rejoin Match", 0, false)
 	return nil
 }

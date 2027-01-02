@@ -35,30 +35,36 @@ const (
 	stormRisingAllHeroes = 0x0FD00000000000B4
 )
 
-// The mode's two challenge cards (data/game_queues_174.json) and their rulesets, which set RuleAllHeroes and the challenge's
-// value (DATA, the premade rulesets of the graph data): Storm Raging 0x11B, ruleset 0x100, #28374 (0x6ED6); Thunderstorm 0x1AB,
-// ruleset 0x130, #34924 (0x886C). Both Arcade cards (0EE 0xE1, 0x186) list the tag 0CC 0x68, "Difficulty: Expert", as
-// Retribution's challenges do. The rules are the units' 0x2535, read off the mode entity: on #28374 a unit's death (0x3E, n24)
-// sends 0x11A2 to the allied units its 30 m search with line of sight finds (n25, n35), which enrages them; on #34924 a unit
-// looks 7 m around for a visible enemy player (n70), casts 8 m at it (n77) and burns the body the ray hits for 25 a second (n68).
+// The mode's three challenge cards (data/game_queues_174.json) and their rulesets, which set RuleAllHeroes and the challenge's
+// value (DATA, the premade rulesets of the graph data): Blood Moon Rising 0x111, ruleset 0xF8, #28914 (0x70F2); Storm Raging
+// 0x11B, ruleset 0x100, #28374 (0x6ED6); Thunderstorm 0x1AB, ruleset 0x130, #34924 (0x886C). The Arcade cards list the tag
+// 0CC 0x68, "Difficulty: Expert", as Retribution's challenges do. The rules are the units' 0x2535, read off the mode entity: on
+// #28374 a unit's death (0x3E, n24) sends 0x11A2 to the allied units its 30 m search with line of sight finds (n25, n35), which
+// enrages them; on #34924 a unit looks 7 m around for a visible enemy player (n70), casts 8 m at it (n77) and burns the body the
+// ray hits for 25 a second (n68).
 const (
-	RuleStormRaging  = 0x6ED6
-	RuleThunderstorm = 0x886C
+	RuleBloodMoonRising = 0x70F2
+	RuleStormRaging     = 0x6ED6
+	RuleThunderstorm    = 0x886C
 
+	bloodMoonRising  = 0x0630000000000111
+	bloodMoonRules   = 0x0FD00000000000F8
 	stormRaging      = 0x063000000000011B
 	stormRagingRules = 0x0FD0000000000100
 	thunderstorm     = 0x06300000000001AB
 	thunderRules     = 0x0FD0000000000130
 )
 
-// stormRisingCards are the mode's story and All Heroes cards, Normal to Legendary (0x8A..0x8D, 0x8E..0x91), and its two
+// stormRisingCards are the mode's story and All Heroes cards, Normal to Legendary (0x8A..0x8D, 0x8E..0x91), and its three
 // challenges.
 var stormRisingCards = map[uint64]Mission{
 	0x063000000000008A: {Normal, false, story, stormRisingStory}, 0x063000000000008B: {Hard, false, story, stormRisingStory},
 	0x063000000000008C: {Expert, false, story, stormRisingStory}, 0x063000000000008D: {Legendary, false, story, stormRisingStory},
 	0x063000000000008E: {Normal, true, allHeroes, stormRisingAllHeroes}, 0x063000000000008F: {Hard, true, allHeroes, stormRisingAllHeroes},
 	0x0630000000000090: {Expert, true, allHeroes, stormRisingAllHeroes}, 0x0630000000000091: {Legendary, true, allHeroes, stormRisingAllHeroes},
-	stormRaging: {Expert, true, challenge(RuleStormRaging), stormRagingRules}, thunderstorm: {Expert, true, challenge(RuleThunderstorm), thunderRules},
+	bloodMoonRising: {Expert, true, challenge(RuleBloodMoonRising), bloodMoonRules},
+	stormRaging:     {Expert, true, challenge(RuleStormRaging), stormRagingRules},
+	thunderstorm:    {Expert, true, challenge(RuleThunderstorm), thunderRules},
 }
 
 // stormRisingHost is Storm Rising's Host. The mode's script 0x197B keeps the stage in #59 (its switch n7: 1 to 4, the play 3 and

@@ -4,17 +4,21 @@
 package cleanpolicy
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"openwatch/internal/casc"
 	"openwatch/internal/fileutil"
@@ -146,11 +150,30 @@ func (c *Cache) remove(rel string) {
 // hashFileHook is an optional test hook invoked whenever VerifyCached actually hashes a file from disk.
 var hashFileHook func(rel string)
 
+// VerifyProgress reports byte and file progress while hashing uncached files.
+type VerifyProgress struct {
+	DoneBytes  int64
+	TotalBytes int64
+	DoneFiles  int
+	TotalFiles int
+}
+
+var progressReportInterval = 150 * time.Millisecond
+
 // VerifyCached checks root against p using cache to skip re-hashing files whose size and modification time have not
 // changed. Every required code file, data file, optional file, extra data check, and no_stray_executables rule is still
 // verified. When cache is nil, VerifyCached falls back cleanly to hashing all files directly.
 func VerifyCached(root string, p Policy, cache *Cache) error {
-	diffs, err := verifyDiffsCached(root, p, cache)
+	return VerifyCachedProgress(context.Background(), root, p, cache, nil)
+}
+
+// VerifyCachedProgress checks root against p and calls onProgress while hashing uncached files.
+// It stops early when ctx ends and skips onProgress when every file hits cache.
+func VerifyCachedProgress(ctx context.Context, root string, p Policy, cache *Cache, onProgress func(VerifyProgress)) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	diffs, err := verifyDiffsCached(ctx, root, p, cache, onProgress)
 	if err != nil {
 		return err
 	}
@@ -160,7 +183,7 @@ func VerifyCached(root string, p Policy, cache *Cache) error {
 	return nil
 }
 
-func verifyDiffsCached(root string, p Policy, cache *Cache) ([]string, error) {
+func verifyDiffsCached(ctx context.Context, root string, p Policy, cache *Cache, onProgress func(VerifyProgress)) ([]string, error) {
 	var diffs []string
 	if p.Build != "" {
 		build, err := casc.BuildVersion(root)
@@ -183,6 +206,7 @@ func verifyDiffsCached(root string, p Policy, cache *Cache) ([]string, error) {
 	var sizeOnly []DataFile
 	if p.Data == DataHash || p.Data == DataIndex {
 		for _, f := range p.DataFiles {
+			named[strings.ToLower(f.Path)] = true
 			if byHash {
 				rels, want = append(rels, f.Path), append(want, File(f))
 			} else {
@@ -203,7 +227,7 @@ func verifyDiffsCached(root string, p Policy, cache *Cache) ([]string, error) {
 		optional[key] = append(optional[key], f)
 	}
 
-	got, err := hashAllCached(root, append(append([]string{}, rels...), optRels...), cache)
+	got, err := hashAllCached(ctx, root, append(append([]string{}, rels...), optRels...), cache, onProgress)
 	if err != nil {
 		return nil, err
 	}
@@ -264,6 +288,9 @@ func verifyDiffsCached(root string, p Policy, cache *Cache) ([]string, error) {
 			if err != nil {
 				return err
 			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if d.IsDir() || !d.Type().IsRegular() {
 				return nil
 			}
@@ -287,64 +314,214 @@ func verifyDiffsCached(root string, p Policy, cache *Cache) ([]string, error) {
 	return diffs, nil
 }
 
-func hashAllCached(root string, rels []string, cache *Cache) ([]File, error) {
+type pendingHash struct {
+	idx  int
+	rel  string
+	size int64
+}
+
+func hashAllCached(ctx context.Context, root string, rels []string, cache *Cache, onProgress func(VerifyProgress)) ([]File, error) {
 	if len(rels) == 0 {
 		return nil, nil
 	}
 	out := make([]File, len(rels))
 	errs := make([]error, len(rels))
-	next := make(chan int)
+	var pending []pendingHash
+	var totalBytes int64
+	for i, rel := range rels {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		info, err := os.Stat(full)
+		if errors.Is(err, fs.ErrNotExist) {
+			cache.remove(rel)
+			out[i] = File{Path: rel, Size: -1}
+			continue
+		}
+		if err != nil {
+			out[i] = File{Path: rel}
+			errs[i] = err
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			out[i] = File{Path: rel}
+			errs[i] = fmt.Errorf("cleanpolicy: %s is not a regular file", rel)
+			continue
+		}
+		size := max(info.Size(), int64(0))
+		mtime := info.ModTime().UnixNano()
+		if cached, ok := cache.get(rel); ok && cached.Size == size && cached.MtimeNS == mtime && validSHA(cached.SHA256) {
+			out[i] = File{Path: rel, Size: cached.Size, SHA256: cached.SHA256}
+			continue
+		}
+		pending = append(pending, pendingHash{idx: i, rel: rel, size: size})
+		totalBytes += size
+	}
+	if err := errors.Join(errs...); err != nil {
+		return out, err
+	}
+	if len(pending) == 0 {
+		return out, nil
+	}
+
+	totalFiles := len(pending)
+	var doneBytes atomic.Int64
+	var doneFiles atomic.Int32
+	var lastReportNS atomic.Int64
+	var reportMu sync.Mutex
+	emit := func(force bool) {
+		if onProgress == nil {
+			return
+		}
+		nowNS := time.Now().UnixNano()
+		if !force {
+			if last := lastReportNS.Load(); last != 0 && nowNS-last < int64(progressReportInterval) {
+				return
+			}
+		}
+		reportMu.Lock()
+		defer reportMu.Unlock()
+		if !force {
+			if last := lastReportNS.Load(); last != 0 && nowNS-last < int64(progressReportInterval) {
+				return
+			}
+		}
+		lastReportNS.Store(nowNS)
+		onProgress(VerifyProgress{
+			DoneBytes:  min(doneBytes.Load(), totalBytes),
+			TotalBytes: totalBytes,
+			DoneFiles:  int(doneFiles.Load()),
+			TotalFiles: totalFiles,
+		})
+	}
+	emit(true)
+
+	next := make(chan pendingHash)
 	var wg sync.WaitGroup
-	for range min(hashWorkers, len(rels)) {
+	for range min(hashWorkers, len(pending)) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			buf := make([]byte, hashBufferSize)
-			for i := range next {
-				rel := rels[i]
-				f, err := hashFileCached(root, rel, buf, cache)
-				f.Path = rel
-				out[i], errs[i] = f, err
+			for job := range next {
+				if err := ctx.Err(); err != nil {
+					out[job.idx] = File{Path: job.rel}
+					errs[job.idx] = err
+					continue
+				}
+				var reported int64
+				addBytes := func(n int64) {
+					if n <= 0 || onProgress == nil {
+						return
+					}
+					if rem := job.size - reported; rem > 0 {
+						delta := min(n, rem)
+						reported += delta
+						doneBytes.Add(delta)
+						emit(false)
+					}
+				}
+				f, err := hashPendingCached(ctx, root, job, buf, cache, addBytes)
+				if err == nil {
+					if rem := job.size - reported; rem > 0 && onProgress != nil {
+						reported += rem
+						doneBytes.Add(rem)
+					}
+					doneFiles.Add(1)
+					emit(false)
+				}
+				f.Path = job.rel
+				out[job.idx], errs[job.idx] = f, err
 			}
 		}()
 	}
-	for i := range rels {
-		next <- i
+	for _, job := range pending {
+		if ctx.Err() != nil {
+			break
+		}
+		next <- job
 	}
 	close(next)
 	wg.Wait()
-	return out, errors.Join(errs...)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := errors.Join(errs...); err != nil {
+		return out, err
+	}
+	emit(true)
+	return out, nil
 }
 
-func hashFileCached(root, rel string, buf []byte, cache *Cache) (File, error) {
-	full := filepath.Join(root, filepath.FromSlash(rel))
-	info, err := os.Stat(full)
-	if errors.Is(err, fs.ErrNotExist) {
-		cache.remove(rel)
-		return File{Size: -1}, nil
-	}
-	if err != nil {
-		return File{}, err
-	}
-	size := info.Size()
-	mtime := info.ModTime().UnixNano()
-	if cached, ok := cache.get(rel); ok && cached.Size == size && cached.MtimeNS == mtime && validSHA(cached.SHA256) {
-		return File{Size: cached.Size, SHA256: cached.SHA256}, nil
-	}
+func hashPendingCached(ctx context.Context, root string, job pendingHash, buf []byte, cache *Cache, onBytes func(int64)) (File, error) {
+	full := filepath.Join(root, filepath.FromSlash(job.rel))
 	if hook := hashFileHook; hook != nil {
-		hook(rel)
+		hook(job.rel)
 	}
-	f, err := hashFile(full, buf)
+	f, err := os.Open(full)
 	if errors.Is(err, fs.ErrNotExist) {
-		cache.remove(rel)
+		cache.remove(job.rel)
 		return File{Size: -1}, nil
 	}
 	if err != nil {
 		return File{}, err
 	}
-	// Re-stat after hashing to avoid caching a digest if the file was modified concurrently while reading.
-	if after, statErr := os.Stat(full); statErr == nil && after.Size() == f.Size && after.ModTime().UnixNano() == mtime {
-		cache.set(rel, CacheEntry{Size: f.Size, MtimeNS: mtime, SHA256: f.SHA256})
+	before, statErr := f.Stat()
+	if statErr != nil {
+		_ = f.Close()
+		return File{}, statErr
 	}
-	return f, nil
+	if !before.Mode().IsRegular() {
+		_ = f.Close()
+		return File{}, fmt.Errorf("cleanpolicy: %s is not a regular file", job.rel)
+	}
+	got, err := hashOpenFile(ctx, f, buf, onBytes)
+	_ = f.Close()
+	if err != nil {
+		return File{}, err
+	}
+	if cache != nil {
+		// Re-stat the path after reading so a concurrent edit or rename cannot enter the cache.
+		if after, afterErr := os.Stat(full); afterErr == nil &&
+			after.Size() == before.Size() && after.Size() == got.Size &&
+			after.ModTime().Equal(before.ModTime()) && os.SameFile(before, after) {
+			cache.set(job.rel, CacheEntry{Size: got.Size, MtimeNS: before.ModTime().UnixNano(), SHA256: got.SHA256})
+		}
+	}
+	return got, nil
+}
+
+func hashFileProgress(ctx context.Context, full string, buf []byte, onBytes func(int64)) (File, error) {
+	f, err := os.Open(full)
+	if err != nil {
+		return File{}, err
+	}
+	defer f.Close()
+	return hashOpenFile(ctx, f, buf, onBytes)
+}
+
+func hashOpenFile(ctx context.Context, f *os.File, buf []byte, onBytes func(int64)) (File, error) {
+	h := sha256.New()
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return File{}, err
+		}
+		nr, rerr := f.Read(buf)
+		if nr > 0 {
+			_, _ = h.Write(buf[:nr])
+			total += int64(nr)
+			if onBytes != nil {
+				onBytes(int64(nr))
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return File{}, rerr
+		}
+	}
+	return File{Size: total, SHA256: hex.EncodeToString(h.Sum(nil))}, nil
 }

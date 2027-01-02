@@ -285,7 +285,7 @@ func ordinary(words []chatWord, fine []wordEntry) []bool {
 	return out
 }
 
-// readLine reads a line: blocked when it holds a blocked word, else starred is the line with its curse words as asterisks.
+// readLine reads a line: blocked when it holds a blocked word; starred is the line with those and its curse words as asterisks.
 func readLine(s *lobby.Server, text string) (starred string, blocked bool) {
 	line := []rune(text)
 	words := wordsOf(line)
@@ -297,11 +297,12 @@ func readLine(s *lobby.Server, text string) (starred string, blocked bool) {
 			continue
 		}
 		if holdsWord(words, i, block) {
-			return "", true
+			blocked = true
+			starWord(shown, words, i, block)
 		}
 		starWord(shown, words, i, star)
 	}
-	return string(shown), false
+	return string(shown), blocked
 }
 
 // starWord writes asterisks over the entries of list that start at words[i].
@@ -344,10 +345,15 @@ func maskDescription(s *lobby.Server, settings jamcodec.Message) {
 	}
 }
 
-// refuseWords tells the sender of a line with a blocked word that it was not sent. The log has no text.
-func refuseWords(sess *lobby.Session, where string) {
+// refuseWords tells the sender of a line with a blocked word that it was not sent, and reports whether it is so: a game master's line goes
+// out. The log has no text.
+func refuseWords(sess *lobby.Session, where string) bool {
+	if sess.Server.Social.GameMaster(sess.Account()) {
+		return false
+	}
 	sess.Send(jamgroups.ChatIn, 20400, services.SystemLine(wordRefused))
 	sess.Logf("[%s] %s used a blocked word, not delivered", where, sess.Account().Name)
+	return true
 }
 
 // deliverChat sends a player's line to the members of its channel, starred for those whose option says so.
@@ -363,7 +369,7 @@ func deliverChat(s *lobby.Server, members []*accounts.Account, channel content.M
 	}
 	send := func(to []*accounts.Account, text string) {
 		message := s.Social.ChatMessage(channel, sender, text, flags)
-		if sender.Profile.GMMode && isStaff(s, sender) {
+		if s.Social.GameMaster(sender) {
 			deliverAsGM(s, to, message, sender)
 		} else {
 			deliver(s, to, message, sender.ID)

@@ -91,6 +91,7 @@ func (m *Match) beginPause() {
 	m.pause.on = true
 	m.pause.since, m.pause.sinceTick = m.pause.wall, m.pause.wallTick
 	m.pause.resumeAt.Clear()
+	m.breakAllAim()
 	m.sendTimeScale(pauseScale)
 }
 

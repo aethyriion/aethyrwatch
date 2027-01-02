@@ -242,6 +242,9 @@ func (m *Match) result(p *Player, outcome accounts.Outcome) gamehost.Result {
 	r := gamehost.Result{Account: p.account, Match: m.id, Outcome: int(outcome), Played: p.playedFor(m.now), Ranked: m.Ranked(),
 		VersusAI: len(m.maps.AI) > 0, Card: m.card, RulesCard: m.maps.RulesCard, Map: m.maps.MapGUID, NoXP: p.afk.noXP,
 		Heroes: m.heroResults(p)}
+	if p.with != 0 {
+		r.Ranked, r.Card = false, 0 // as a custom game's: it earns and loses nothing
+	}
 	if p.team == gamehost.SpectatorTeam {
 		r.Team = gamehost.SpectatorTeam
 	} else if !m.maps.FreeForAll && (p.team == 0 || p.team == 1) {

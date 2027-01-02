@@ -51,7 +51,7 @@ func TestACustomRoomLeavesOutMenuScenesAndNamelessVariants(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := &Matchmaker{maps: maps, rules: rules}
-	hostable := m.CustomHostable()
+	hostable := m.CustomHostable(false)
 	for g, want := range map[uint64]bool{
 		0x0800000000000891: true, 0x08000000000001D4: true, 0x08000000000006B1: true,
 		0x0800000000000AF0: false, 0x0800000000000751: false,

@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -19,6 +20,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -720,5 +722,139 @@ func TestTheRealDLLPutsThePolicyInForceInAGameBeforeItRuns(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Errorf("the DLL's log lacks %q:\n%s", want, text)
 		}
+	}
+}
+
+func TestSamePathHandlesNTPrefixes(t *testing.T) {
+	if !samePath(`\??\Z:\home\user\openwatch.dll`, `Z:\home\user\openwatch.dll`) {
+		t.Fatal(`samePath did not match \??\ NT prefix`)
+	}
+	if !samePath(`\\?\C:\Games\Test\openwatch.dll`, `c:\games\test\openwatch.dll`) {
+		t.Fatal(`samePath did not match \\?\ prefix case-insensitively`)
+	}
+	if !samePath(`\\?\UNC\fileserver\share\openwatch.dll`, `\\FileServer\Share\openwatch.dll`) {
+		t.Fatal(`samePath did not match \\?\UNC\ prefix`)
+	}
+	if !samePath(`\??\UNC\fileserver\share\openwatch.dll`, `//fileserver/share/openwatch.dll`) {
+		t.Fatal(`samePath did not match \??\UNC\ prefix`)
+	}
+	if samePath(`Z:\home\user\openwatch.dll`, `Z:\home\other\openwatch.dll`) {
+		t.Fatal("samePath falsely matched distinct paths")
+	}
+}
+
+func TestResolveLoadLibraryHandlesTruncationAndDiagnostics(t *testing.T) {
+	dllPath := `C:\Games\OpenWatch\PlayerClient\runtime\abc\openwatch.dll`
+
+	// 64-bit HMODULE with zero low 32 bits (truncated to 0 by GetExitCodeThread) must still succeed via PEB modules.
+	const alignedBase uint64 = 0x7FF900000000
+	base, err := resolveLoadLibrary(dllPath, 0, []module{{base: alignedBase, path: dllPath}}, nil, nil, nil)
+	if err != nil || base != alignedBase {
+		t.Fatalf("truncated HMODULE recovery = (0x%X, %v), want (0x%X, nil)", base, err, alignedBase)
+	}
+
+	// Zero DllBase in PEB must never be accepted as a loaded module.
+	_, err = resolveLoadLibrary(dllPath, 0, []module{{base: 0, path: dllPath}}, nil, nil, nil)
+	if !errors.Is(err, ErrLoadLibrary) {
+		t.Fatalf("zero DllBase = %v, want ErrLoadLibrary", err)
+	}
+
+	// 64KB-aligned non-zero exit code matches same basename across Wine drive alias fallback.
+	const aliasBase uint64 = 0x7FF9A34D0000
+	base, err = resolveLoadLibrary(`Z:\home\player\openwatch.dll`, uint32(aliasBase&0xFFFFFFFF), []module{{base: aliasBase, path: `C:\Games\OpenWatch\openwatch.dll`}}, nil, nil, nil)
+	if err != nil || base != aliasBase {
+		t.Fatalf("alias base fallback = (0x%X, %v), want (0x%X, nil)", base, err, aliasBase)
+	}
+
+	// Exited game process during LoadLibrary surfaces exit code and wraps ErrLoadLibrary.
+	_, err = resolveLoadLibrary(dllPath, 0, nil, errors.New("peb unreadable"),
+		func() (uint32, bool, error) { return 0xC0000005, true, nil }, nil)
+	if !errors.Is(err, ErrLoadLibrary) || !strings.Contains(err.Error(), "0xC0000005") {
+		t.Fatalf("exited process err = %v, want ErrLoadLibrary with exit code", err)
+	}
+
+	// Non-zero remote thread failure (e.g., EDR TerminateThread 0xC0000022) preserves exit code, modErr, and probe result.
+	_, err = resolveLoadLibrary(dllPath, 0xC0000022, nil, errors.New("loader not started"),
+		func() (uint32, bool, error) { return 0, false, nil },
+		func(string) error { return errAccessDenied })
+	if !errors.Is(err, ErrLoadLibrary) || !strings.Contains(err.Error(), "0xC0000022") ||
+		!strings.Contains(err.Error(), "loader not started") || !strings.Contains(err.Error(), "access denied") {
+		t.Fatalf("non-zero thread kill err = %v", err)
+	}
+
+	// Nil probe must not claim the DLL file is intact.
+	_, err = resolveLoadLibrary(dllPath, 0, nil, nil, func() (uint32, bool, error) { return 0, false, errors.New("wait err") }, nil)
+	if !errors.Is(err, ErrLoadLibrary) || strings.Contains(err.Error(), "DLL file is intact") {
+		t.Fatalf("nil probe err = %v", err)
+	}
+
+	// Probe error descriptions map key Windows errors cleanly.
+	cases := []struct {
+		err  error
+		want string
+	}{
+		{errFileNotFound, "missing or was quarantined"},
+		{errPathNotFound, "missing or was quarantined"},
+		{errAccessDenied, "access denied"},
+		{errSharingViolation, "locked by another process"},
+		{errBadExeFormat, "invalid or truncated DLL image"},
+		{errFileInvalid, "invalid or truncated DLL image"},
+		{errVirusInfected, "blocked or quarantined by antivirus"},
+		{errVirusDeleted, "blocked or quarantined by antivirus"},
+		{errInvalidImageHash, "Smart App Control, AppLocker, or Code Integrity"},
+		{errAccessDisabledByPol, "Smart App Control, AppLocker, or Code Integrity"},
+		{errSystemIntegrityPolicy, "Smart App Control, AppLocker, or Code Integrity"},
+		{errSACMalicious, "Smart App Control, AppLocker, or Code Integrity"},
+		{errSACReputationUnavail, "Smart App Control, AppLocker, or Code Integrity"},
+		{syscall.Errno(999), "Windows error 999"},
+		{errors.New("custom failure"), "custom failure"},
+	}
+	for _, tc := range cases {
+		_, err := resolveLoadLibrary(dllPath, 0, nil, nil, nil, func(string) error { return tc.err })
+		if !errors.Is(err, ErrLoadLibrary) || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("probe %v -> %v, want ErrLoadLibrary containing %q", tc.err, err, tc.want)
+		}
+	}
+
+	// Intact DLL probe still wraps ErrLoadLibrary with actionable hint.
+	_, err = resolveLoadLibrary(dllPath, 0, nil, nil, nil, func(string) error { return nil })
+	if !errors.Is(err, ErrLoadLibrary) || !strings.Contains(err.Error(), "DLL file is intact") {
+		t.Fatalf("intact probe err = %v", err)
+	}
+}
+
+func TestProbeDLLImage(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.dll")
+	if err := probeDLLImage(missing); !errors.Is(err, errFileNotFound) {
+		t.Fatalf("probeDLLImage(missing) = %v, want ERROR_FILE_NOT_FOUND", err)
+	}
+
+	empty := filepath.Join(dir, "empty.dll")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := probeDLLImage(empty); !errors.Is(err, errFileInvalid) && !errors.Is(err, errBadExeFormat) {
+		t.Fatalf("probeDLLImage(empty) = %v, want ERROR_FILE_INVALID or ERROR_BAD_EXE_FORMAT", err)
+	}
+
+	bad := filepath.Join(dir, "not-a-dll.dll")
+	if err := os.WriteFile(bad, []byte("not a valid PE file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := probeDLLImage(bad); !errors.Is(err, errBadExeFormat) {
+		t.Fatalf("probeDLLImage(non-PE) = %v, want ERROR_BAD_EXE_FORMAT", err)
+	}
+
+	sysDir := os.Getenv("SystemRoot")
+	if sysDir == "" {
+		sysDir = `C:\Windows`
+	}
+	kernel32Path := filepath.Join(sysDir, "System32", "kernel32.dll")
+	if _, statErr := os.Stat(kernel32Path); statErr != nil {
+		t.Skipf("kernel32.dll not found at %s: %v", kernel32Path, statErr)
+	}
+	if err := probeDLLImage(kernel32Path); err != nil {
+		t.Fatalf("probeDLLImage(%s) = %v, want nil", kernel32Path, err)
 	}
 }

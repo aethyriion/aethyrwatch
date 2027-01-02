@@ -155,6 +155,32 @@ was found reading; it is not a hostable flag (Numbani 0x1D4, the one the queue c
 A map is still shown in every mode its header supports (Paris 0x891 in Assault, Skirmish, Deathmatch, Team Deathmatch
 and Bounty Hunter): the list names maps, not modes.
 
+## Modes and maps the client holds back
+
+This is the server's own rule. The client refuses some settings by itself, by the data of its modes and map headers: a
+mode with m_showInCustomGame off or with a celebration that is not on, and a map whose m_supportedGameModes lacks the mode.
+So a room's 23301 ends with a mark that is no map (handlers' roomMark and anySetupMark), and openwatch.dll changes that data
+while the mark is there (dll/anysetup.cpp).
+
+Every room has these besides what retail's had:
+- Co-op: the missions Uprising, Storm Rising and Retribution as one mode. Uprising's mode 0x0F stands for them, and the
+  editor does not show the modes 0x1A, 0x43 and 0x25. Its settings are Mission (0xFF01, the server's own: the value is the
+  number of the mission's mode), Difficulty (0x1A5F, Junkenstein's Revenge's own setting, whose choices are the missions'
+  difficulties) and All Heroes (0x27CA, the value the All Heroes rulesets set). The server plays the mode of the mission
+  (archives.RoomMode), as the card of that difficulty and those heroes would (archives.Host.Room), on that mission's map
+  (handlers' followMission).
+- Junkenstein's Revenge, Mei's Snowball Offensive, Snowball Deathmatch, Freezethaw Elimination and Lucioball at any time.
+- The menu scenes whose ground holds enough spawn points of their real map (data/menu_maps_174.json, tools/menumaps). They
+  borrow those points (graph.Store.Borrow). A whole scene is played in the modes that need no object of the real map, any
+  other in Deathmatch and Bounty Hunter.
+
+A room takes any map in any mode when .noinvalid is on for it, or its owner has .selfnoinvalid on (services.Social.AnySetup).
+A mode that an edit turns on there begins with its own maps alone (handlers' keepOwnMaps), as the client turns on every map
+it lists for it. A map that is not made for the mode (catalog.GameMaps.PlaysMode) is hosted loose, as .map hosts it: the
+mode's graph does not run. Havana 0xA44 lists Storm Rising but has nothing of the mission.
+
+Game-checked: the lists of a room that takes any map, and Storm Rising on 0xAFE. Not game-checked: the rest.
+
 ## Hero settings
 
 The editor sends a team's settings for every hero inside the mode entry, and each hero's own settings on

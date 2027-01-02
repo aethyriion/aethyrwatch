@@ -115,10 +115,16 @@ var builtins = map[string]valueFunc{
 		}
 		return a[0]
 	},
-	"Randomized Array": func(_ Event, a []expr.Value) expr.Value {
+	"Randomized Array": func(ev Event, a []expr.Value) expr.Value {
 		arr, ok := a[0].(expr.Array)
 		if !ok {
 			return a[0]
+		}
+		if len(arr) > maxArray {
+			arr = arr[:maxArray]
+		}
+		if len(arr) > 0 && !ev.X.spendEval(len(arr)) {
+			return expr.Array{}
 		}
 		out := append(expr.Array{}, arr...)
 		rand.Shuffle(len(out), func(i, j int) { out[i], out[j] = out[j], out[i] })
@@ -235,9 +241,15 @@ type call struct {
 }
 
 func (c call) Eval(ev Event) expr.Value {
+	if !ev.X.spendEval(1) {
+		return nil
+	}
 	vals := make([]expr.Value, max(len(c.args), c.minArgs))
 	for i, a := range c.args {
 		vals[i] = a.Eval(ev)
+		if ev.X.evalOver() {
+			return nil
+		}
 	}
 	return c.f(ev, vals)
 }
@@ -918,7 +930,12 @@ type lazyCall struct {
 	op   string
 }
 
-func (c lazyCall) Eval(ev Event) expr.Value { return c.f(ev, c.args) }
+func (c lazyCall) Eval(ev Event) expr.Value {
+	if !ev.X.spendEval(1) {
+		return nil
+	}
+	return c.f(ev, c.args)
+}
 
 // evalOnce is Evaluate Once: a reevaluated parameter keeps the value it had when the action ran (Freeze).
 type evalOnce struct{ arg Value }
@@ -929,6 +946,9 @@ func (o evalOnce) Eval(ev Event) expr.Value { return o.arg.Eval(ev) }
 // reevaluated parameters are evaluated in again every frame (Executor.reevaluate). An Evaluate Once that is the whole
 // parameter keeps the parameter's value as the graph takes it (argValue); one inside a value keeps that value's own.
 func Freeze(v Value, ev Event) Value {
+	if ev.X.evalOver() {
+		return Literal{}
+	}
 	if x, ok := v.(evalOnce); ok {
 		return Literal{V: argValue(x.arg, ev)}
 	}
@@ -938,6 +958,9 @@ func Freeze(v Value, ev Event) Value {
 func freezeAll(args []Value, ev Event) []Value {
 	out := make([]Value, len(args))
 	for i, a := range args {
+		if ev.X.evalOver() {
+			return out
+		}
 		out[i] = Freeze(a, ev)
 	}
 	return out
@@ -946,6 +969,9 @@ func freezeAll(args []Value, ev Event) []Value {
 // freezeIn is Freeze inside a value: an Evaluate Once there is the value its parent reads, and over a Custom String the
 // text that keeps its client map for a Custom String around it (frozenText).
 func freezeIn(v Value, ev Event) Value {
+	if ev.X.evalOver() {
+		return Literal{}
+	}
 	switch x := v.(type) {
 	case evalOnce:
 		if c, ok := x.arg.(call); ok && c.op == customString && ev.X != nil && ev.X.customString != 0 {
@@ -973,6 +999,9 @@ func freezeIn(v Value, ev Event) Value {
 func freezeInAll(args []Value, ev Event) []Value {
 	out := make([]Value, len(args))
 	for i, a := range args {
+		if ev.X.evalOver() {
+			return out
+		}
 		out[i] = freezeIn(a, ev)
 	}
 	return out
@@ -982,7 +1011,12 @@ func freezeInAll(args []Value, ev Event) []Value {
 // froze, and a Custom String around it takes the client map (customText).
 type frozenText struct{ t *expr.ClientText }
 
-func (f frozenText) Eval(Event) expr.Value { return f.t.Text }
+func (f frozenText) Eval(ev Event) expr.Value {
+	if !ev.X.spendEval(1) || f.t == nil {
+		return nil
+	}
+	return f.t.Text
+}
 
 // member is an enum member literal; enum names the enum when the parameter says it (0: the name must be unambiguous, or every
 // candidate shares the name across enums and the first is taken: HYPOTHESIS, the argument's parameter type decides in stock).

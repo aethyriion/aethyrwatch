@@ -236,12 +236,22 @@ func sendSettingsSnapshot(s *lobby.Server, party *services.Party, maps, modes []
 // sendHostable sends 23301 {+0x78 maps, +0x90 training maps} with the maps this server can host in custom games
 // so the editor hides maps that Start would refuse.
 func sendHostable(s *lobby.Server, party *services.Party, mm *matchmaker.Matchmaker) {
-	maps := mm.CustomHostable()
+	party.Custom.HostableTo, party.Custom.HostableAny = party.RoomOwner(), s.Social.AnySetup(party)
+	sendRoom(s, party, jamgroups.CustomGames, roomHostableID, hostableMessage(s, party, mm), 0)
+}
+
+// hostableMessage is the room's 23301: its maps and a mark (roomMark, anySetupMark).
+func hostableMessage(s *lobby.Server, party *services.Party, mm *matchmaker.Matchmaker) jamcodec.Message {
+	anySetup := s.Social.AnySetup(party)
+	maps := append(mm.CustomHostable(anySetup), roomMark)
+	if anySetup {
+		maps[len(maps)-1] = anySetupMark
+	}
 	list := make([]any, len(maps))
 	for i, g := range maps {
 		list[i] = g
 	}
-	sendRoom(s, party, jamgroups.CustomGames, roomHostableID, jamcodec.Message{"+0x78": list, "+0x90": []any{}}, 0)
+	return jamcodec.Message{"+0x78": list, "+0x90": []any{}}
 }
 
 // publishActiveRoom streams all maps (next map first), modes, and per-hero settings for the preceding 23304 header,
@@ -272,6 +282,7 @@ func publishActiveRoom(s *lobby.Server, party *services.Party) {
 // roster, the settings and the room's bindings.
 func publishRoom(s *lobby.Server, party *services.Party) {
 	room := party.Custom
+	publishHostable(s, party)
 	publishMatchSettings(s, party)
 	publishRoster(s, party)
 	sendRoom(s, party, jamgroups.CustomGames, roomSettingsID, jamcodec.Message{

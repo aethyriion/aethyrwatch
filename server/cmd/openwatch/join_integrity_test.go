@@ -6,15 +6,25 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"openwatch/internal/cleanpolicy"
+	"openwatch/internal/launcher"
 	"openwatch/internal/logx"
 	"openwatch/internal/signon"
+	"openwatch/internal/srp"
 )
 
 func TestJoinResolveIntegrityConsentNonInteractiveAndInteractive(t *testing.T) {
@@ -128,6 +138,7 @@ func TestFetchCleanPolicyWaitsAndRetriesWhileServerHashes(t *testing.T) {
 		want := []byte(`{"version":3,"build":"1.0.0.1"}`)
 		attempts := 0
 		var buf bytes.Buffer
+		var steps []joinStep
 		got, err := fetchCleanPolicy(context.Background(), func(context.Context) ([]byte, error) {
 			attempts++
 			switch attempts {
@@ -138,7 +149,7 @@ func TestFetchCleanPolicyWaitsAndRetriesWhileServerHashes(t *testing.T) {
 			default:
 				return want, nil
 			}
-		}, logx.New(&buf))
+		}, logx.New(&buf), func(step joinStep, _ uint32) { steps = append(steps, step) })
 		if err != nil || !bytes.Equal(got, want) {
 			t.Fatalf("fetchCleanPolicy = %q, %v (attempts=%d)", got, err, attempts)
 		}
@@ -148,6 +159,9 @@ func TestFetchCleanPolicyWaitsAndRetriesWhileServerHashes(t *testing.T) {
 		if !strings.Contains(buf.String(), "still hashing") {
 			t.Fatalf("expected waiting log, got:\n%s", buf.String())
 		}
+		if len(steps) != 1 || steps[0] != policyWaiting {
+			t.Fatalf("steps = %v, want [policyWaiting]", steps)
+		}
 	})
 
 	t.Run("does not retry non-timeout refusal", func(t *testing.T) {
@@ -155,7 +169,7 @@ func TestFetchCleanPolicyWaitsAndRetriesWhileServerHashes(t *testing.T) {
 		_, err := fetchCleanPolicy(context.Background(), func(context.Context) ([]byte, error) {
 			attempts++
 			return nil, signon.ErrNoPolicy
-		}, logx.New(io.Discard))
+		}, logx.New(io.Discard), nil)
 		if !errors.Is(err, signon.ErrNoPolicy) || attempts != 1 {
 			t.Fatalf("got err=%v attempts=%d, want ErrNoPolicy on 1 attempt", err, attempts)
 		}
@@ -165,7 +179,7 @@ func TestFetchCleanPolicyWaitsAndRetriesWhileServerHashes(t *testing.T) {
 		cleanPolicyWaitTimeout = 25 * time.Millisecond
 		_, err := fetchCleanPolicy(context.Background(), func(context.Context) ([]byte, error) {
 			return nil, signon.ErrPolicyPending
-		}, logx.New(io.Discard))
+		}, logx.New(io.Discard), nil)
 		if err == nil || !strings.Contains(err.Error(), "timed out waiting") {
 			t.Fatalf("got err=%v, want wait timeout error", err)
 		}
@@ -296,5 +310,141 @@ func TestJoinConfigGuardsWelcomeLobbyAndGameAllowList(t *testing.T) {
 				t.Fatalf("joinConfig(%+v, %v) unexpectedly allowed: %+v", tc.welcome, tc.reached, cfg.Request.Allow)
 			}
 		})
+	}
+}
+
+func TestFormatVerifyProgressEdgeCases(t *testing.T) {
+	msgGB, fracGB := formatVerifyProgress(cleanpolicy.VerifyProgress{DoneBytes: 5 << 30, TotalBytes: 20 << 30, DoneFiles: 4, TotalFiles: 20})
+	if !strings.Contains(msgGB, "5.0 / 20.0 GB") || !strings.Contains(msgGB, "25%") || fracGB < 0.24 || fracGB > 0.26 {
+		t.Fatalf("GB format = %q (frac=%v)", msgGB, fracGB)
+	}
+	// 25 GB minus 1024 B must not prematurely round to 100% or float32 1.0.
+	msgNearDone, fracNearDone := formatVerifyProgress(cleanpolicy.VerifyProgress{DoneBytes: (25 << 30) - 1024, TotalBytes: 25 << 30, DoneFiles: 19, TotalFiles: 20})
+	if !strings.Contains(msgNearDone, "99%") || fracNearDone >= 1 {
+		t.Fatalf("near-done 25 GB rounded prematurely: %q (frac=%v)", msgNearDone, fracNearDone)
+	}
+	// Bytes complete while trailing 0-byte file remains must still cap at 99%.
+	msgTrailFile, fracTrailFile := formatVerifyProgress(cleanpolicy.VerifyProgress{DoneBytes: 500 << 10, TotalBytes: 500 << 10, DoneFiles: 3, TotalFiles: 4})
+	if !strings.Contains(msgTrailFile, "500 / 500 KB") || !strings.Contains(msgTrailFile, "99%") || fracTrailFile >= 1 {
+		t.Fatalf("trailing file capped format = %q (frac=%v)", msgTrailFile, fracTrailFile)
+	}
+	// Exact completion reaches 100% and 1.0.
+	msgDone, fracDone := formatVerifyProgress(cleanpolicy.VerifyProgress{DoneBytes: 100 << 20, TotalBytes: 100 << 20, DoneFiles: 2, TotalFiles: 2})
+	if !strings.Contains(msgDone, "100 / 100 MB") || !strings.Contains(msgDone, "100%") || fracDone != 1 {
+		t.Fatalf("complete MB format = %q (frac=%v)", msgDone, fracDone)
+	}
+	// Zero-byte files fall back to file counts.
+	msgFiles, fracFiles := formatVerifyProgress(cleanpolicy.VerifyProgress{DoneFiles: 3, TotalFiles: 4})
+	if !strings.Contains(msgFiles, "3/4 files") || !strings.Contains(msgFiles, "75%") || fracFiles < 0.74 || fracFiles > 0.76 {
+		t.Fatalf("file format = %q (frac=%v)", msgFiles, fracFiles)
+	}
+	// Negative and empty inputs stay clamped and well-formed.
+	msgNeg, fracNeg := formatVerifyProgress(cleanpolicy.VerifyProgress{DoneBytes: -10, TotalBytes: 20 << 30, DoneFiles: -1, TotalFiles: 4})
+	if !strings.Contains(msgNeg, "0.0 / 20.0 GB") || fracNeg != 0 {
+		t.Fatalf("negative input = %q (frac=%v)", msgNeg, fracNeg)
+	}
+	msgEmpty, fracEmpty := formatVerifyProgress(cleanpolicy.VerifyProgress{})
+	if msgEmpty != "Verifying game files…" || fracEmpty != 0 {
+		t.Fatalf("empty input = %q (frac=%v)", msgEmpty, fracEmpty)
+	}
+}
+
+type singleRecord struct{ v srp.Verifier }
+
+func (r singleRecord) FirstReply(string) (srp.Verifier, error) { return r.v, nil }
+
+func TestRunJoinWithContentInvalidatesStaleSessionOnNoPolicy(t *testing.T) {
+	savedID := launcher.DefaultIdentity()
+	t.Cleanup(func() { launcher.SetDefaultIdentity(savedID) })
+
+	root := t.TempDir()
+	gameDir := filepath.Join(root, "game")
+	retailDir := filepath.Join(gameDir, "_retail_")
+	if err := os.MkdirAll(retailDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exeBytes := make([]byte, 512)
+	copy(exeBytes[0:2], "MZ")
+	binary.LittleEndian.PutUint32(exeBytes[0x3c:0x40], 0x80)
+	copy(exeBytes[0x80:0x84], "PE\x00\x00")
+	binary.LittleEndian.PutUint16(exeBytes[0x84:0x86], 0x8664)
+	binary.LittleEndian.PutUint16(exeBytes[0x98:0x9a], 0x20b)
+	exePath := filepath.Join(retailDir, "Overwatch.exe")
+	if err := os.WriteFile(exePath, exeBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(exeBytes)
+	launcher.SetDefaultIdentity(launcher.Identity{Size: int64(len(exeBytes)), SHA256: hex.EncodeToString(sum[:])})
+
+	dllPath := filepath.Join(root, "openwatch.dll")
+	if err := os.WriteFile(dllPath, []byte("stub"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	v, err := srp.NewVerifier(rand.Reader, "Alice", []byte("pw"), srp.AbsoluteMinIterations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, err := signon.NewServer(signon.Config{
+		Records: singleRecord{v},
+		Welcome: func(_, _ string) signon.Welcome {
+			return signon.Welcome{Lobby: "127.0.0.1:13724", Game: "127.0.0.1:13730"}
+		},
+		Channel: func(string, *signon.Channel) {},
+		Policy:  func(string) ([]byte, error) { return []byte(`{"version":3}`), nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srvCtx, srvCancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = srv.Serve(srvCtx, ln)
+	}()
+	t.Cleanup(func() {
+		srvCancel()
+		<-done
+	})
+
+	sess, err := signon.SignIn(context.Background(), ln.Addr().String(), "Alice", []byte("pw"), signon.WithSRP(srp.WithMinIterations(srp.AbsoluteMinIterations)))
+	if err != nil {
+		t.Fatalf("SignIn: %v", err)
+	}
+	// Simulate server restart / session eviction before the player clicks Play.
+	srv.End("Alice")
+
+	ws := filepath.Join(root, "ws")
+	var invalidated bool
+	var failure string
+	var steps []joinStep
+	var out bytes.Buffer
+	code := runJoinWithContent(
+		[]string{ln.Addr().String(), "--account", "Alice", "--game", exePath, "--dll", dllPath},
+		strings.NewReader(""), &out, &out,
+		joinEnvironment{
+			root:             ws,
+			session:          sess,
+			profilePrepared:  true,
+			notice:           func(s joinStep, _ uint32) { steps = append(steps, s) },
+			onSessionInvalid: func() { invalidated = true },
+			onFailure:        func(msg string) { failure = msg },
+		},
+	)
+	if code == 0 {
+		t.Fatal("expected non-zero exit when server refuses stale session policy")
+	}
+	if !invalidated {
+		t.Fatalf("onSessionInvalid was not called on ErrNoPolicy (log:\n%s)", out.String())
+	}
+	if !strings.Contains(failure, "Sign in again") || strings.Contains(failure, root) {
+		t.Fatalf("unexpected failure summary: %q", failure)
+	}
+	if len(steps) < 2 || steps[0] != gameVerified || steps[1] != policyFetching {
+		t.Fatalf("unexpected steps: %v", steps)
 	}
 }

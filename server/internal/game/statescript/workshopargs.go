@@ -32,8 +32,16 @@ const (
 // other map the server sends (its keys are identifiers, mapKey).
 func VarSendable(id int, value expr.Value) bool {
 	if m, ok := value.(expr.Map); ok && id == workshopEventVar {
+		budget := maxWireNodes - 1
+		if len(m.Items) > budget/2 {
+			return false
+		}
 		for _, item := range m.Items {
-			if k, ok := mapKey(item.Key); !ok || k == 0 || !ValueSendable(item.Value) {
+			if budget <= 0 {
+				return false
+			}
+			budget--
+			if k, ok := mapKey(item.Key); !ok || k == 0 || !valueSendableBounded(item.Value, 1, &budget) {
 				return false
 			}
 		}

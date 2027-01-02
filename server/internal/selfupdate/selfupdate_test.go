@@ -539,6 +539,40 @@ func TestSignedServerListSyncCacheRedirectAndValidation(t *testing.T) {
 	if _, err := Sign(private, Release{Servers: []ServerEntry{{Address: "ok.example:13726", Label: "bad\nlabel"}}}); err == nil {
 		t.Fatal("server label with newline accepted")
 	}
+	if _, err := Sign(private, Release{Servers: []ServerEntry{{Address: "ok.example:13726", SignupCode: " bad "}}}); err == nil {
+		t.Fatal("padded signup_code accepted")
+	}
+	if _, err := Sign(private, Release{Servers: []ServerEntry{{Address: "ok.example:13726", SignupCode: "bad\ncode"}}}); err == nil {
+		t.Fatal("signup_code with newline accepted")
+	}
+	if _, err := Sign(private, Release{Servers: []ServerEntry{{Address: "ok.example:13726", SignupCode: strings.Repeat("a", maxServerSignupLen+1)}}}); err == nil {
+		t.Fatal("overlong signup_code accepted")
+	}
+	signedWithCode, err := Sign(private, Release{Servers: []ServerEntry{{Address: "ok.example:13726", Label: "EU Frankfurt", Host: "Logo", SignupCode: "public-123"}}})
+	if err != nil {
+		t.Fatalf("valid signup_code rejected: %v", err)
+	}
+	verifiedWithCode, err := verify(public, signedWithCode)
+	if err != nil || len(verifiedWithCode.Servers) != 1 || verifiedWithCode.Servers[0].SignupCode != "public-123" || verifiedWithCode.Servers[0].Host != "Logo" {
+		t.Fatalf("verified server entry mismatch: %+v, err=%v", verifiedWithCode, err)
+	}
+	if _, err := Sign(private, Release{Servers: []ServerEntry{{Address: "ok.example:13726", Host: "bad\nhost"}}}); err == nil {
+		t.Fatal("host with newline accepted")
+	}
+	if _, err := Sign(private, Release{Servers: []ServerEntry{{Address: "ok.example:13726", Host: strings.Repeat("a", maxServerHostLen+1)}}}); err == nil {
+		t.Fatal("overlong host accepted")
+	}
+	signedRetired, err := Sign(private, Release{RetiredServers: []string{"old.example:13726"}})
+	if err != nil {
+		t.Fatalf("valid retired_servers rejected: %v", err)
+	}
+	verifiedRetired, err := verify(public, signedRetired)
+	if err != nil || len(verifiedRetired.RetiredServers) != 1 || verifiedRetired.RetiredServers[0] != "old.example:13726" {
+		t.Fatalf("verified retired_servers mismatch: %+v, err=%v", verifiedRetired, err)
+	}
+	if _, err := Sign(private, Release{RetiredServers: []string{" bad.example:13726"}}); err == nil {
+		t.Fatal("padded retired_servers entry accepted")
+	}
 	tooMany := make([]ServerEntry, MaxServers+1)
 	for i := range tooMany {
 		tooMany[i] = ServerEntry{Address: "s.example:13726"}

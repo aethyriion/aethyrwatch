@@ -121,6 +121,18 @@ type Config struct {
 	IntegrityWindowRules []lobby.WindowRule
 	// IntegrityStrictDLL flags sessions whose launcher-reported client DLL SHA-256 does not match any known own-dll stamp.
 	IntegrityStrictDLL bool
+	// IntegrityDLLManifest is an optional multi-version module manifest source: a local JSON file path,
+	// "path#<ed25519-pubkey>", or "url#<ed25519-pubkey>" for a signed ModuleManifest envelope.
+	IntegrityDLLManifest string
+	// IntegrityAutoBan controls automated sanctions on confirmed detections: "enforce" or "off".
+	// Defaults to "enforce" only when IntegrityMode is "enforce", unless explicitly set to "off".
+	IntegrityAutoBan string
+	// RequireDeviceTokens refuses signon integrity consent without anonymized device tokens
+	// (and peer proofs for active block-mode ban feeds). Default false for legacy launcher compatibility.
+	RequireDeviceTokens bool
+	// BanFeeds lists subscribed Ed25519-signed federated ban feed specs formatted as
+	// "<url>#<ed25519-pubkey>[:block|flag]" (default mode: "flag").
+	BanFeeds []string
 	// DLL lists optional paths to known release builds of the client DLL used to verify module reports and own-DLL hashes.
 	DLL []string
 	// EconomyMode selects the profile progression mode ("sandbox" or "progression"; empty uses the default).

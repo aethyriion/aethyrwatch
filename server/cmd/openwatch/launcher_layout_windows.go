@@ -48,7 +48,7 @@ const (
 
 func (u *launcherUI) draw(gtx layout.Context) {
 	u.wide = gtx.Constraints.Max.X >= gtx.Dp(840)
-	rosterVisible := !u.consentOpen && !u.authModalOpen && !u.noIntegrityOpen && u.page == "Connection"
+	rosterVisible := !u.consentOpen && !u.authModalOpen && !u.noIntegrityOpen && !u.noUpdaterOpen && u.page == "Connection"
 	if u.rosterVisible != rosterVisible {
 		u.rosterVisible = rosterVisible
 		u.confirmRemove = ""
@@ -56,7 +56,7 @@ func (u *launcherUI) draw(gtx layout.Context) {
 		u.list.Position = layout.Position{}
 	}
 	u.serverKeys(gtx)
-	if rv := !u.consentOpen && !u.authModalOpen && !u.noIntegrityOpen && u.page == "Connection"; u.rosterVisible != rv {
+	if rv := !u.consentOpen && !u.authModalOpen && !u.noIntegrityOpen && !u.noUpdaterOpen && u.page == "Connection"; u.rosterVisible != rv {
 		u.rosterVisible = rv
 	}
 	if u.pendingFocus != nil {
@@ -64,11 +64,42 @@ func (u *launcherUI) draw(gtx layout.Context) {
 		u.pendingFocus = nil
 	}
 	paint.Fill(gtx.Ops, launcherColor(launcherSurface))
+	if u.decorated {
+		u.drawBody(gtx)
+		return
+	}
 	layout.Flex{Axis: layout.Vertical}.Layout(gtx, layout.Rigid(u.titleBar), layout.Flexed(1, u.drawBody))
 }
 
 func (u *launcherUI) openAuthModal(register bool) {
 	u.openAuthModalFrom(register, &u.play)
+}
+
+func (u *launcherUI) openAuthModalForPlay(returnFocus event.Tag) {
+	u.openAuthModalFrom(false, returnFocus)
+	u.launchAfterSignIn = u.savedGame != ""
+}
+
+func (u *launcherUI) openAuthModalManual(returnFocus event.Tag) {
+	u.openAuthModalFrom(false, returnFocus)
+	u.manualLogin = true
+	u.launchAfterSignIn = u.savedGame != ""
+	if strings.TrimSpace(u.account.Text()) != "" {
+		u.pendingFocus = &u.password
+	} else {
+		u.pendingFocus = &u.account
+	}
+}
+
+func (u *launcherUI) serverSignupCode(addr string) string {
+	if s := u.findServer(addr); s != nil {
+		return strings.TrimSpace(s.signupCode)
+	}
+	return ""
+}
+
+func (u *launcherUI) needsManualInvite() bool {
+	return u.manualInvite || u.serverSignupCode(u.server) == ""
 }
 
 func (u *launcherUI) openAuthModalFrom(register bool, returnFocus event.Tag) {
@@ -82,7 +113,9 @@ func (u *launcherUI) openAuthModalFrom(register bool, returnFocus event.Tag) {
 	u.report, u.reportCopied = "", false
 	u.authList.Position = layout.Position{}
 	u.registering = register
+	u.manualInvite = false
 	u.manualLogin = false
+	u.launchAfterSignIn = u.savedGame != ""
 	u.password.SetText("")
 	u.confirm.SetText("")
 	u.invite.SetText("")
@@ -102,7 +135,9 @@ func (u *launcherUI) closeAuth() {
 	}
 	u.authModalOpen = false
 	u.registering = false
+	u.manualInvite = false
 	u.manualLogin = false
+	u.launchAfterSignIn = false
 	u.authError, u.authNotice = "", ""
 	u.password.SetText("")
 	u.confirm.SetText("")
@@ -116,13 +151,14 @@ func (u *launcherUI) closeAuth() {
 }
 
 func (u *launcherUI) drawBody(gtx layout.Context) layout.Dimensions {
-	if u.consentOpen && u.session != nil && u.session.Welcome.Integrity != nil {
-		return u.drawIntegrityConsent(gtx)
-	}
 	size := gtx.Constraints.Max
 	baseCtx := gtx
 	baseCtx.Constraints = layout.Exact(size)
-	if (u.authModalOpen && u.session == nil) || (u.noIntegrityOpen && u.session != nil) {
+	consentActive := u.consentOpen && u.session != nil && u.session.Welcome.Integrity != nil
+	noIntegrityActive := u.noIntegrityOpen && u.session != nil
+	authActive := u.authModalOpen && u.session == nil
+	noUpdaterActive := u.noUpdaterOpen
+	if authActive || consentActive || noIntegrityActive || noUpdaterActive {
 		baseCtx = baseCtx.Disabled()
 	}
 	if u.wide {
@@ -130,12 +166,135 @@ func (u *launcherUI) drawBody(gtx layout.Context) layout.Dimensions {
 	} else {
 		layout.Flex{Axis: layout.Vertical}.Layout(baseCtx, layout.Rigid(u.header), layout.Flexed(1, u.drawDashboard))
 	}
-	if u.authModalOpen && u.session == nil {
-		u.drawAuthModal(gtx)
-	} else if u.noIntegrityOpen && u.session != nil {
+	switch {
+	case consentActive:
+		u.drawIntegrityConsent(gtx)
+	case noIntegrityActive:
 		u.drawNoIntegrityModal(gtx)
+	case authActive:
+		u.drawAuthModal(gtx)
+	case noUpdaterActive:
+		u.drawNoUpdaterModal(gtx)
 	}
 	return layout.Dimensions{Size: size}
+}
+
+func (u *launcherUI) drawNoUpdaterModal(gtx layout.Context) layout.Dimensions {
+	size := gtx.Constraints.Max
+	if _, ok := gtx.Event(pointer.Filter{Target: &u.noUpdaterDismiss, Kinds: pointer.Press}); ok {
+		u.dismissNoUpdaterNotice()
+		gtx.Execute(op.InvalidateCmd{})
+		return layout.Dimensions{Size: size}
+	}
+	paint.FillShape(gtx.Ops, color.NRGBA{A: 156}, clip.Rect(image.Rectangle{Max: size}).Op())
+	area := clip.Rect(image.Rectangle{Max: size}).Push(gtx.Ops)
+	event.Op(gtx.Ops, &u.noUpdaterDismiss)
+	area.Pop()
+
+	short := size.Y < gtx.Dp(580)
+	outerInset := unit.Dp(24)
+	cardPad := unit.Dp(22)
+	if short {
+		outerInset = 14
+		cardPad = 18
+	}
+
+	return layout.Inset{Top: outerInset, Bottom: outerInset, Left: 20, Right: 20}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(420))
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			for {
+				if _, ok := gtx.Event(pointer.Filter{Target: &u.noUpdaterSink, Kinds: pointer.Press}); !ok {
+					break
+				}
+			}
+			return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				sz := gtx.Constraints.Min
+				sink := clip.Rect(image.Rectangle{Max: sz}).Push(gtx.Ops)
+				event.Op(gtx.Ops, &u.noUpdaterSink)
+				sink.Pop()
+				return layout.Dimensions{Size: sz}
+			}, func(gtx layout.Context) layout.Dimensions {
+				return launcherBorderedCard(gtx, cardPad, launcherPanel, launcherLine, false, func(gtx layout.Context) layout.Dimensions {
+					return u.drawNoUpdaterModalContent(gtx, short)
+				})
+			})
+		})
+	})
+}
+
+func (u *launcherUI) drawNoUpdaterModalContent(gtx layout.Context, short bool) layout.Dimensions {
+	titleSize := unit.Sp(19)
+	if short {
+		titleSize = 18
+	}
+	headerWidget := func(gtx layout.Context) layout.Dimensions {
+		titleRow := func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					dotSize := gtx.Dp(8)
+					paint.FillShape(gtx.Ops, launcherColor(launcherAccent), clip.Ellipse(image.Rect(0, 0, dotSize, dotSize)).Op(gtx.Ops))
+					return layout.Dimensions{Size: image.Pt(dotSize, dotSize)}
+				}),
+				layout.Rigid(layout.Spacer{Width: 10}.Layout),
+				layout.Flexed(1, u.headline(titleSize, "Automatic Updates Off")),
+			)
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(titleRow),
+			layout.Rigid(layout.Spacer{Height: 4}.Layout),
+			layout.Rigid(u.label(12, "Self-built launcher", launcherMuted)),
+		)
+	}
+
+	bodyRows := []layout.Widget{
+		u.label(13, "This launcher was built without an automatic update feed, so it will not auto-update or sync the official server list.", launcherInk),
+		u.label(13, "Pull the latest source and rebuild whenever new updates release, or use an official release build for automatic updates.", launcherMuted),
+	}
+	footerWidget := u.button(&u.noUpdaterAck, "Got it", true, u.dismissNoUpdaterNotice)
+
+	innerW := gtx.Constraints.Max.X
+	innerMaxH := gtx.Constraints.Max.Y
+	measureCtx := gtx
+	measureCtx.Constraints = layout.Constraints{Min: image.Pt(innerW, 0), Max: image.Pt(innerW, innerMaxH)}
+
+	hdrRec := op.Record(gtx.Ops)
+	hdrDims := headerWidget(measureCtx)
+	hdrCall := hdrRec.Stop()
+
+	ftrRec := op.Record(gtx.Ops)
+	ftrDims := footerWidget(measureCtx)
+	ftrCall := ftrRec.Stop()
+
+	topGap := gtx.Dp(12)
+	botGap := gtx.Dp(14)
+	bodyMaxH := max(0, innerMaxH-hdrDims.Size.Y-ftrDims.Size.Y-topGap-botGap)
+
+	bodyCtx := gtx
+	bodyCtx.Constraints = layout.Constraints{Min: image.Pt(innerW, 0), Max: image.Pt(innerW, bodyMaxH)}
+	bodyRec := op.Record(gtx.Ops)
+	list := material.List(u.theme, &u.noUpdaterList)
+	bodyDims := list.Layout(bodyCtx, len(bodyRows), func(gtx layout.Context, i int) layout.Dimensions {
+		if i+1 == len(bodyRows) {
+			return bodyRows[i](gtx)
+		}
+		return layout.Inset{Bottom: 8}.Layout(gtx, bodyRows[i])
+	})
+	bodyCall := bodyRec.Stop()
+
+	y := 0
+	hdrCall.Add(gtx.Ops)
+	y += hdrDims.Size.Y + topGap
+	off := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
+	bodyCall.Add(gtx.Ops)
+	off.Pop()
+	y += bodyDims.Size.Y + botGap
+	off = op.Offset(image.Pt(0, y)).Push(gtx.Ops)
+	ftrCall.Add(gtx.Ops)
+	off.Pop()
+	y += ftrDims.Size.Y
+
+	return layout.Dimensions{Size: image.Pt(innerW, min(y, innerMaxH))}
 }
 
 func (u *launcherUI) drawNoIntegrityModal(gtx layout.Context) layout.Dimensions {
@@ -162,7 +321,7 @@ func (u *launcherUI) drawNoIntegrityModal(gtx layout.Context) layout.Dimensions 
 
 	return layout.Inset{Top: outerInset, Bottom: outerInset, Left: 20, Right: 20}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(430))
+			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(420))
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			for {
 				if _, ok := gtx.Event(pointer.Filter{Target: &u.noIntegritySink, Kinds: pointer.Press}); !ok {
@@ -176,7 +335,7 @@ func (u *launcherUI) drawNoIntegrityModal(gtx layout.Context) layout.Dimensions 
 				sink.Pop()
 				return layout.Dimensions{Size: sz}
 			}, func(gtx layout.Context) layout.Dimensions {
-				return launcherBorderedCard(gtx, cardPad, launcherPanel, launcherAccent, false, func(gtx layout.Context) layout.Dimensions {
+				return launcherBorderedCard(gtx, cardPad, launcherPanel, launcherLine, false, func(gtx layout.Context) layout.Dimensions {
 					return u.drawNoIntegrityModalContent(gtx, short)
 				})
 			})
@@ -192,38 +351,47 @@ func (u *launcherUI) drawNoIntegrityModalContent(gtx layout.Context, short bool)
 	if s := u.findServer(subtitle); s != nil && s.label != "" {
 		subtitle = s.label + " (" + subtitle + ")"
 	}
+	titleSize := unit.Sp(19)
+	if short {
+		titleSize = 18
+	}
 	headerWidget := func(gtx layout.Context) layout.Dimensions {
-		if short {
-			return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
+		titleRow := func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(openWatchMarkWidget(22)),
-						layout.Rigid(layout.Spacer{Width: 8}.Layout),
-						layout.Rigid(u.headline(19, "No Server Integrity Checks")),
-					)
+					dotSize := gtx.Dp(8)
+					paint.FillShape(gtx.Ops, launcherColor(launcherAccent), clip.Ellipse(image.Rect(0, 0, dotSize, dotSize)).Op(gtx.Ops))
+					return layout.Dimensions{Size: image.Pt(dotSize, dotSize)}
 				}),
-				layout.Rigid(layout.Spacer{Height: 3}.Layout),
-				layout.Rigid(u.centeredLabel(12, subtitle, launcherMuted)),
+				layout.Rigid(layout.Spacer{Width: 10}.Layout),
+				layout.Flexed(1, u.headline(titleSize, "Anti-Cheat Checks Off")),
 			)
 		}
-		return layout.Flex{Axis: layout.Vertical, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(openWatchMarkWidget(30)),
-			layout.Rigid(layout.Spacer{Height: 6}.Layout),
-			layout.Rigid(u.headline(21, "No Server Integrity Checks")),
-			layout.Rigid(layout.Spacer{Height: 3}.Layout),
-			layout.Rigid(u.centeredLabel(13, subtitle, launcherMuted)),
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(titleRow),
+			layout.Rigid(layout.Spacer{Height: 4}.Layout),
+			layout.Rigid(u.label(12, subtitle, launcherMuted)),
 		)
 	}
 
+	rememberRow := func(gtx layout.Context) layout.Dimensions {
+		if u.busy {
+			gtx = gtx.Disabled()
+		}
+		check := material.CheckBox(u.theme, &u.noIntegrityRemember, "Don't ask again for this server")
+		check.Color = launcherColor(launcherMuted)
+		check.IconColor = launcherColor(launcherAccent)
+		return check.Layout(gtx)
+	}
+
 	bodyRows := []layout.Widget{
-		u.label(13, "This server does not have integrity checks turned on. Understand the risks before joining:", launcherInk),
-		u.label(13, "• Other players on this server are not checked for cheats or modified game clients.", launcherMuted),
-		u.label(13, "• Match fairness cannot be verified while integrity checks are disabled.", launcherMuted),
-		u.label(13, "• The official OpenWatch Launcher still filters untrusted server traffic locally to protect your PC.", launcherMuted),
+		u.label(13, "This server does not run server-side anti-cheat checks, so other players are not checked for cheats or modified clients.", launcherInk),
+		u.label(13, "Your PC is still protected locally by OpenWatch Launcher's built-in network and traffic filters.", launcherMuted),
+		rememberRow,
 	}
 	footerWidget := u.actionPair(
 		u.secondary(&u.noIntegrityCancel, "Cancel", true, u.closeNoIntegrityWarning),
-		u.button(&u.noIntegrityLaunch, "Launch anyway", true, u.acceptNoIntegrityWarning),
+		u.button(&u.noIntegrityLaunch, "Play anyway", true, u.acceptNoIntegrityWarning),
 	)
 
 	innerW := gtx.Constraints.Max.X
@@ -445,8 +613,12 @@ func (u *launcherUI) authBodyAndFooterRows() (body []layout.Widget, footer []lay
 		body = []layout.Widget{
 			u.centeredLabel(14, "Saved login for "+u.saved[u.server].Account, launcherMuted),
 		}
+		continueLabel := "Continue"
+		if u.launchAfterSignIn && u.savedGame != "" {
+			continueLabel = "Continue & Play"
+		}
 		footer = append(footer,
-			u.button(&u.signInButton, u.busyActionLabel("Continue"), true, func() { u.authenticate(launcherContinue) }),
+			u.button(&u.signInButton, u.busyActionLabel(continueLabel), true, func() { u.authenticate(launcherContinue) }),
 			u.authQuietPair(
 				u.quietAction(&u.back, "Use password", func() {
 					u.manualLogin = true
@@ -476,12 +648,16 @@ func (u *launcherUI) authBodyAndFooterRows() (body []layout.Widget, footer []lay
 
 	body = append(body, u.input(&u.account, "Account", ""), u.input(&u.password, "Password", ""))
 	if u.registering {
-		body = append(body, u.input(&u.confirm, "Confirm password", ""), u.input(&u.invite, "Invite code", ""))
+		body = append(body, u.input(&u.confirm, "Confirm password", ""))
+		if u.needsManualInvite() {
+			body = append(body, u.input(&u.invite, "Invite code", ""))
+		}
 		footer = append(footer,
 			u.button(&u.register, u.busyActionLabel("Create account"), true, func() { u.authenticate(launcherRegister) }),
 			u.authQuietPair(
 				u.quietAction(&u.back, "Back to sign in", func() {
 					u.registering = false
+					u.manualInvite = false
 					u.authError, u.authNotice = "", ""
 					u.authList.Position = layout.Position{}
 					u.confirm.SetText("")
@@ -507,11 +683,16 @@ func (u *launcherUI) authBodyAndFooterRows() (body []layout.Widget, footer []lay
 		check.IconColor = launcherColor(launcherAccent)
 		return check.Layout(gtx)
 	})
+	signInLabel := "Sign in"
+	if u.launchAfterSignIn && u.savedGame != "" {
+		signInLabel = "Sign in & Play"
+	}
 	footer = append(footer,
-		u.button(&u.signInButton, u.busyActionLabel("Sign in"), true, func() { u.authenticate(launcherSignIn) }),
+		u.button(&u.signInButton, u.busyActionLabel(signInLabel), true, func() { u.authenticate(launcherSignIn) }),
 		u.authQuietPair(
 			u.quietAction(&u.register, "Create account", func() {
 				u.registering = true
+				u.manualInvite = false
 				u.authError, u.authNotice = "", ""
 				u.authList.Position = layout.Position{}
 				u.pendingFocus = &u.account
@@ -613,15 +794,16 @@ func (u *launcherUI) licenseRows() []layout.Widget {
 func (u *launcherUI) header(gtx layout.Context) layout.Dimensions {
 	return launcherCard(gtx, 12, 0x1a1b1e, func(gtx layout.Context) layout.Dimensions {
 		children := []layout.FlexChild{
-			layout.Rigid(openWatchMarkWidget(22)), layout.Rigid(layout.Spacer{Width: 10}.Layout),
-			layout.Rigid(u.tab(&u.connectionTab, "Play", "Connection")), layout.Rigid(layout.Spacer{Width: 6}.Layout),
-			layout.Rigid(u.tab(&u.settingsTab, "Settings", "Settings")), layout.Rigid(layout.Spacer{Width: 6}.Layout),
+			layout.Rigid(openWatchMarkWidget(22)), layout.Rigid(layout.Spacer{Width: 8}.Layout),
+			layout.Rigid(u.tab(&u.connectionTab, "Play", "Connection")), layout.Rigid(layout.Spacer{Width: 4}.Layout),
+			layout.Rigid(u.tab(&u.modsTab, "Mods", "Mods")), layout.Rigid(layout.Spacer{Width: 4}.Layout),
 			layout.Rigid(u.tab(&u.aboutTab, "About", "About")), layout.Flexed(1, layout.Spacer{}.Layout),
+			layout.Rigid(u.tab(&u.settingsTab, "Settings", "Settings")),
 		}
 		if u.session != nil {
-			children = append(children, layout.Rigid(u.secondary(&u.signOut, "Sign out", true, u.signOutOfServer)))
+			children = append(children, layout.Rigid(layout.Spacer{Width: 4}.Layout), layout.Rigid(u.secondary(&u.signOut, "Sign out", true, u.signOutOfServer)))
 		} else if u.server != "" {
-			children = append(children, layout.Rigid(u.secondary(&u.openSignIn, "Sign in", true, func() { u.openAuthModalFrom(false, &u.openSignIn) })))
+			children = append(children, layout.Rigid(layout.Spacer{Width: 4}.Layout), layout.Rigid(u.secondary(&u.openSignIn, "Sign in", true, func() { u.openAuthModalFrom(false, &u.openSignIn) })))
 		}
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
 	})
@@ -638,6 +820,7 @@ func (u *launcherUI) openPage(page string) {
 	u.authError, u.authNotice = "", ""
 	u.noIntegrityOpen = false
 	u.consentOpen, u.consentLaunch, u.consentError = false, false, ""
+	u.cascConfirmApply = false
 	u.stopUnsavedServerProbes()
 	if page == "Connection" {
 		u.refreshServers(false)
@@ -667,7 +850,7 @@ func (u *launcherUI) tab(c *widget.Clickable, label, page string) layout.Widget 
 			if selected || c.Hovered() || gtx.Focused(c) {
 				bg, ink = launcherHover, launcherInk
 			}
-			content := launcherInset(layout.Inset{Left: 14, Right: 14, Top: 9, Bottom: 9}, u.label(14, label, ink))
+			content := launcherInset(layout.Inset{Left: 10, Right: 10, Top: 8, Bottom: 8}, u.label(13, label, ink))
 			borderHex := uint32(launcherLine)
 			if gtx.Focused(c) {
 				borderHex = launcherInk
@@ -691,6 +874,10 @@ func (u *launcherUI) tab(c *widget.Clickable, label, page string) layout.Widget 
 func (u *launcherUI) dashboardRows() []layout.Widget {
 	var rows []layout.Widget
 	switch u.page {
+	case "Mods":
+		rows = u.modsRows()
+	case "Wiki":
+		rows = u.wikiRows()
 	case "About":
 		aboutHead := []layout.Widget{
 			u.headline(25, "OpenWatch"),
@@ -779,7 +966,7 @@ func (u *launcherUI) integrityBadgeRow() layout.Widget {
 					return layout.Dimensions{Size: image.Pt(size, size)}
 				}),
 				layout.Rigid(layout.Spacer{Width: 8}.Layout),
-				layout.Flexed(1, u.label(13, "Server integrity checks are off on this server", launcherAccent)))
+				layout.Flexed(1, u.label(13, "Anti-cheat checks: off on this server", launcherAccent)))
 		}
 	}
 	disc := *u.session.Welcome.Integrity
@@ -810,10 +997,60 @@ func (u *launcherUI) integrityBadgeRow() layout.Widget {
 }
 
 func (u *launcherUI) drawIntegrityConsent(gtx layout.Context) layout.Dimensions {
+	size := gtx.Constraints.Max
+	if !u.busy {
+		if _, ok := gtx.Event(pointer.Filter{Target: &u.consentDismiss, Kinds: pointer.Press}); ok {
+			u.declineIntegrityConsent()
+			gtx.Execute(op.InvalidateCmd{})
+			return layout.Dimensions{Size: size}
+		}
+	}
+	paint.FillShape(gtx.Ops, color.NRGBA{A: 156}, clip.Rect(image.Rectangle{Max: size}).Op())
+	area := clip.Rect(image.Rectangle{Max: size}).Push(gtx.Ops)
+	event.Op(gtx.Ops, &u.consentDismiss)
+	area.Pop()
+
+	short := size.Y < gtx.Dp(580)
+	outerInset := unit.Dp(20)
+	cardPad := unit.Dp(20)
+	if short {
+		outerInset = 12
+		cardPad = 16
+	}
+
+	return layout.Inset{Top: outerInset, Bottom: outerInset, Left: 20, Right: 20}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(540))
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
+			for {
+				if _, ok := gtx.Event(pointer.Filter{Target: &u.consentSink, Kinds: pointer.Press}); !ok {
+					break
+				}
+			}
+			return layout.Background{}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				sz := gtx.Constraints.Min
+				sink := clip.Rect(image.Rectangle{Max: sz}).Push(gtx.Ops)
+				event.Op(gtx.Ops, &u.consentSink)
+				sink.Pop()
+				return layout.Dimensions{Size: sz}
+			}, func(gtx layout.Context) layout.Dimensions {
+				return launcherBorderedCard(gtx, cardPad, launcherPanel, launcherLine, false, func(gtx layout.Context) layout.Dimensions {
+					return u.drawIntegrityConsentContent(gtx, short)
+				})
+			})
+		})
+	})
+}
+
+func (u *launcherUI) drawIntegrityConsentContent(gtx layout.Context, short bool) layout.Dimensions {
 	disc := *u.session.Welcome.Integrity
 	server := u.identity.Server
 	if server == "" {
 		server = u.server
+	}
+	subtitle := server
+	if s := u.findServer(server); s != nil && s.label != "" {
+		subtitle = s.label + " (" + server + ")"
 	}
 	items := describeIntegrityScope(disc.Scope)
 	var standard, elevated []integrityScopeItem
@@ -825,6 +1062,18 @@ func (u *launcherUI) drawIntegrityConsent(gtx layout.Context) layout.Dimensions 
 		}
 	}
 
+	titleSize := unit.Sp(20)
+	if short {
+		titleSize = 18
+	}
+	headerWidget := func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(u.headline(titleSize, "Fair-Play & Anti-Cheat Checks")),
+			layout.Rigid(layout.Spacer{Height: 3}.Layout),
+			layout.Rigid(u.label(12, subtitle, launcherMuted)),
+		)
+	}
+
 	overviewTitle := "Standard in-game checks only (no kernel anti-cheat)"
 	overviewBody := "This server uses the same built-in anti-cheat checks that normal Overwatch already runs while you play. Unlike kernel-level anti-cheat, nothing is installed on your PC, nothing runs in the background after you close the game, and nothing outside your game folder or Overwatch itself is scanned."
 	if len(elevated) > 0 {
@@ -832,7 +1081,7 @@ func (u *launcherUI) drawIntegrityConsent(gtx layout.Context) layout.Dimensions 
 		overviewBody = "This server runs Overwatch's built-in in-game anti-cheat checks (no kernel driver, and nothing stays running after you close the game), plus extra PC-wide checks enabled by this server host (highlighted below)."
 	}
 	overviewRows := []layout.Widget{
-		u.headline(16, overviewTitle),
+		u.headline(14, overviewTitle),
 		u.label(13, overviewBody, launcherInk),
 		u.label(12, "No screen capture, no keylogging, and no blocking of streams or recordings. You can review or revoke this anytime in Settings.", launcherMuted),
 	}
@@ -840,39 +1089,41 @@ func (u *launcherUI) drawIntegrityConsent(gtx layout.Context) layout.Dimensions 
 		overviewRows = append(overviewRows, u.label(13, "This server's anti-cheat policy changed since your previous consent. Review the updated checks below.", launcherAccent))
 	}
 
-	contentRows := []layout.Widget{
-		u.headline(24, "Fair-Play & Anti-Cheat Checks"),
-		u.label(13, "Server: "+server, launcherMuted),
-		u.panel(overviewRows...),
-	}
-	if len(standard) > 0 {
-		stdRows := []layout.Widget{u.headline(16, "What this server checks")}
-		for _, it := range standard {
-			stdRows = append(stdRows, u.label(13, "• "+it.Title, launcherInk), u.label(12, "  "+it.Description, launcherMuted))
-		}
-		contentRows = append(contentRows, u.panel(stdRows...))
+	bodyRows := []layout.Widget{
+		func(gtx layout.Context) layout.Dimensions {
+			return launcherBorderedCard(gtx, 14, launcherSurface, launcherCardBorder, false, func(gtx layout.Context) layout.Dimensions {
+				return launcherStack(gtx, overviewRows...)
+			})
+		},
 	}
 	if len(elevated) > 0 {
 		elevRows := []layout.Widget{
-			u.headline(16, "Heads up: Elevated PC-wide checks enabled"),
+			u.headline(14, "Heads up: Elevated PC-wide checks enabled"),
 			u.label(12, "This server host turned on extra checks that look beyond the Overwatch process itself:", launcherAccent),
 		}
 		for _, it := range elevated {
 			elevRows = append(elevRows, u.label(13, "• "+it.Title, launcherInk), u.label(12, "  "+it.Description, launcherMuted))
 		}
-		contentRows = append(contentRows, func(gtx layout.Context) layout.Dimensions {
-			border := widget.Border{Color: launcherColor(launcherDanger), Width: 1, CornerRadius: 8}
-			return border.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return launcherCard(gtx, 16, 0x291c1d, func(gtx layout.Context) layout.Dimensions {
-					return launcherStack(gtx, elevRows...)
-				})
+		bodyRows = append(bodyRows, func(gtx layout.Context) layout.Dimensions {
+			return launcherBorderedCard(gtx, 14, 0x291c1d, launcherDanger, false, func(gtx layout.Context) layout.Dimensions {
+				return launcherStack(gtx, elevRows...)
+			})
+		})
+	}
+	if len(standard) > 0 {
+		stdRows := []layout.Widget{u.headline(14, "What this server checks")}
+		for _, it := range standard {
+			stdRows = append(stdRows, u.label(13, "• "+it.Title, launcherInk), u.label(12, "  "+it.Description, launcherMuted))
+		}
+		bodyRows = append(bodyRows, func(gtx layout.Context) layout.Dimensions {
+			return launcherBorderedCard(gtx, 14, launcherSurface, launcherCardBorder, false, func(gtx layout.Context) layout.Dimensions {
+				return launcherStack(gtx, stdRows...)
 			})
 		})
 	}
 
 	detailsRows := []layout.Widget{
-		u.headline(15, "How it works"),
-		u.label(13, integrityModeDescription(disc.Mode), launcherInk),
+		u.label(12, integrityModeDescriptionForScope(disc.Mode, disc.Scope), launcherInk),
 	}
 	var timing []string
 	if disc.PollSeconds > 0 {
@@ -889,7 +1140,11 @@ func (u *launcherUI) drawIntegrityConsent(gtx layout.Context) layout.Dimensions 
 		policyLine += " · Manifest: " + shortDigest(disc.PolicyHash)
 	}
 	detailsRows = append(detailsRows, u.label(12, policyLine, launcherMuted))
-	contentRows = append(contentRows, u.panel(detailsRows...))
+	bodyRows = append(bodyRows, func(gtx layout.Context) layout.Dimensions {
+		return launcherBorderedCard(gtx, 12, launcherSurface, launcherCardBorder, false, func(gtx layout.Context) layout.Dimensions {
+			return launcherStack(gtx, detailsRows...)
+		})
+	})
 
 	var footerActions layout.Widget
 	if u.consentLaunch {
@@ -905,31 +1160,60 @@ func (u *launcherUI) drawIntegrityConsent(gtx layout.Context) layout.Dimensions 
 	} else {
 		footerActions = u.secondary(&u.consentDecline, "Back", true, u.declineIntegrityConsent)
 	}
-
-	return layout.Inset{Top: 24, Bottom: 24, Left: 24, Right: 24}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.N.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, gtx.Dp(760))
-			gtx.Constraints.Min.X = gtx.Constraints.Max.X
-			children := []layout.FlexChild{
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return u.scrollRows(gtx, contentRows)
-				}),
-			}
-			if u.consentError != "" {
-				children = append(children,
-					layout.Rigid(layout.Spacer{Height: 12}.Layout),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return launcherBorderedCard(gtx, 12, 0x291c1d, launcherDanger, false, u.label(13, u.consentError, launcherErrorInk))
-					}),
-				)
-			}
-			children = append(children,
-				layout.Rigid(layout.Spacer{Height: 14}.Layout),
-				layout.Rigid(footerActions),
+	footerWidget := footerActions
+	if u.consentError != "" {
+		footerWidget = func(gtx layout.Context) layout.Dimensions {
+			return launcherStack(gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					return launcherBorderedCard(gtx, 10, 0x291c1d, launcherDanger, false, u.label(12, u.consentError, launcherErrorInk))
+				},
+				footerActions,
 			)
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-		})
+		}
+	}
+
+	innerW := gtx.Constraints.Max.X
+	innerMaxH := gtx.Constraints.Max.Y
+	measureCtx := gtx
+	measureCtx.Constraints = layout.Constraints{Min: image.Pt(innerW, 0), Max: image.Pt(innerW, innerMaxH)}
+
+	hdrRec := op.Record(gtx.Ops)
+	hdrDims := headerWidget(measureCtx)
+	hdrCall := hdrRec.Stop()
+
+	ftrRec := op.Record(gtx.Ops)
+	ftrDims := footerWidget(measureCtx)
+	ftrCall := ftrRec.Stop()
+
+	topGap := gtx.Dp(12)
+	botGap := gtx.Dp(14)
+	bodyMaxH := max(0, innerMaxH-hdrDims.Size.Y-ftrDims.Size.Y-topGap-botGap)
+
+	bodyCtx := gtx
+	bodyCtx.Constraints = layout.Constraints{Min: image.Pt(innerW, 0), Max: image.Pt(innerW, bodyMaxH)}
+	bodyRec := op.Record(gtx.Ops)
+	bodyDims := material.List(u.theme, &u.list).Layout(bodyCtx, len(bodyRows), func(gtx layout.Context, i int) layout.Dimensions {
+		bottom := unit.Dp(10)
+		if i+1 == len(bodyRows) {
+			bottom = 0
+		}
+		return layout.Inset{Right: 10, Bottom: bottom}.Layout(gtx, bodyRows[i])
 	})
+	bodyCall := bodyRec.Stop()
+
+	y := 0
+	hdrCall.Add(gtx.Ops)
+	y += hdrDims.Size.Y + topGap
+	off := op.Offset(image.Pt(0, y)).Push(gtx.Ops)
+	bodyCall.Add(gtx.Ops)
+	off.Pop()
+	y += bodyDims.Size.Y + botGap
+	off = op.Offset(image.Pt(0, y)).Push(gtx.Ops)
+	ftrCall.Add(gtx.Ops)
+	off.Pop()
+	y += ftrDims.Size.Y
+
+	return layout.Dimensions{Size: image.Pt(innerW, min(y, innerMaxH))}
 }
 
 func (u *launcherUI) integritySettingsCard() layout.Widget {
@@ -1016,6 +1300,8 @@ func (u *launcherUI) busyActionLabel(idle string) string {
 		return "Starting…"
 	case u.busyKind == "update":
 		return "Updating…"
+	case u.busyKind == "mods":
+		return "Working…"
 	default:
 		return idle
 	}
@@ -1088,10 +1374,26 @@ func (u *launcherUI) playPanel(gtx layout.Context) layout.Dimensions {
 				layout.Rigid(u.secondary(&u.reviewPolicy, "Review policy", true, func() { u.openIntegrityConsent(false) })),
 			)
 		}
+	case u.server != "" && u.canContinueSaved() && u.savedGame != "":
+		playBtn := func(gtx layout.Context) layout.Dimensions {
+			gtx.Constraints.Min.X = min(gtx.Constraints.Max.X, gtx.Dp(140))
+			return u.button(&u.play, u.busyActionLabel("Play"), !editing, u.signInAndPlay)(gtx)
+		}
+		children = append(children,
+			layout.Rigid(playBtn),
+			layout.Rigid(layout.Spacer{Width: 10}.Layout),
+			layout.Rigid(u.secondary(&u.openCreateAccount, "Switch account", !editing, func() { u.openAuthModalManual(&u.openCreateAccount) })),
+			layout.Rigid(layout.Spacer{Width: 10}.Layout),
+			layout.Rigid(u.secondary(&u.settingsShortcut, "Game setup", true, func() { u.openPage("Settings") })),
+		)
 	case u.server != "":
+		primaryLabel := "Sign in"
+		if u.savedGame != "" {
+			primaryLabel = "Sign in & Play"
+		}
 		signInBtn := func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = min(gtx.Constraints.Max.X, gtx.Dp(140))
-			return u.button(&u.play, u.busyActionLabel("Sign in"), !editing, func() { u.openAuthModalFrom(false, &u.play) })(gtx)
+			return u.button(&u.play, u.busyActionLabel(primaryLabel), !editing, func() { u.openAuthModalForPlay(&u.play) })(gtx)
 		}
 		children = append(children,
 			layout.Rigid(signInBtn),
@@ -1133,6 +1435,7 @@ func (u *launcherUI) activityCard(gtx layout.Context) layout.Dimensions {
 		copyLog := u.compactUtility(&u.copyActivity, "Copy log", u.activity != "", func() {
 			gtx.Execute(clipboard.WriteCmd{Type: "application/text", Data: io.NopCloser(strings.NewReader(u.activity))})
 			u.status = "Activity log copied."
+			u.statusIsError = false
 		})
 		openLogs := u.compactUtility(&u.openLogs, "Open logs folder", true, u.openCurrentLogsFolder)
 		title := material.Label(u.theme, 16, "Activity")
@@ -1180,7 +1483,7 @@ func (u *launcherUI) activityCard(gtx layout.Context) layout.Dimensions {
 			return launcherStack(gtx, heading, emptyBody)
 		})
 	}
-	lines := strings.Split(logBody, "\n")
+	lines := strings.Split(strings.ReplaceAll(logBody, "\r\n", "\n"), "\n")
 	well := func(gtx layout.Context) layout.Dimensions {
 		return launcherBorderedCard(gtx, 12, launcherSurface, launcherCardBorder, false, func(gtx layout.Context) layout.Dimensions {
 			if !u.wide || u.page != "Connection" || !u.playSplitFits {
@@ -1189,6 +1492,7 @@ func (u *launcherUI) activityCard(gtx layout.Context) layout.Dimensions {
 			} else {
 				gtx.Constraints.Min.Y = gtx.Constraints.Max.Y
 			}
+			wasFollowing := u.activityList.ScrollToEnd
 			dims := material.List(u.theme, &u.activityList).Layout(gtx, len(lines), func(gtx layout.Context, i int) layout.Dimensions {
 				l := material.Label(u.theme, 12, lines[i])
 				l.Color = launcherColor(launcherInk)
@@ -1197,21 +1501,29 @@ func (u *launcherUI) activityCard(gtx layout.Context) layout.Dimensions {
 			pos := u.activityList.Position
 			overflows := pos.First > 0 || pos.Offset > 0 || pos.BeforeEnd
 			if !overflows {
+				u.activityStickEnd = true
 				u.activityList.ScrollToEnd = false
-				u.activityStickEnd = true
-				u.activityFollowPending = false
-			} else if u.activityFollowPending {
-				u.activityFollowPending = false
-				u.activityStickEnd = true
-				if !u.activityList.ScrollToEnd || pos.BeforeEnd {
-					u.activityList.ScrollToEnd = true
+				if wasFollowing || pos.Offset != 0 || pos.First != 0 || pos.BeforeEnd {
+					u.activityList.Position = layout.Position{}
 					gtx.Execute(op.InvalidateCmd{})
 				}
-			} else {
-				u.activityStickEnd = !pos.BeforeEnd
-				if !u.activityStickEnd {
+			} else if wasFollowing {
+				if pos.BeforeEnd {
+					// Already following at the bottom; BeforeEnd only turns true here when the user scrolled up.
+					u.activityStickEnd = false
 					u.activityList.ScrollToEnd = false
+				} else {
+					u.activityStickEnd = true
 				}
+			} else if u.activityStickEnd {
+				// Content just overflowed (new lines or viewport shrink) while following; snap to end on next frame.
+				u.activityList.ScrollToEnd = true
+				u.activityList.Position.BeforeEnd = false
+				gtx.Execute(op.InvalidateCmd{})
+			} else if !pos.BeforeEnd {
+				// User scrolled back down to the bottom; resume auto-scroll immediately.
+				u.activityStickEnd = true
+				u.activityList.ScrollToEnd = true
 			}
 			return dims
 		})
@@ -1234,6 +1546,12 @@ func (u *launcherUI) saveSettings() {
 	cfg.LaunchArgs = u.launchArgs.Text()
 	if _, err := launcherGameArgs(cfg.LaunchArgs); err != nil {
 		u.failStatus(err.Error())
+		u.pendingFocus = &u.launchArgs
+		return
+	}
+	if err := checkLauncherGameName(cfg.Game); err != nil {
+		u.failStatus(err.Error())
+		u.pendingFocus = &u.game
 		return
 	}
 	if err := u.save(cfg); err != nil {
@@ -1244,6 +1562,7 @@ func (u *launcherUI) saveSettings() {
 	u.savedArgs = cfg.LaunchArgs
 	if cfg.Game == "" {
 		u.status = "Settings saved."
+		u.statusIsError = false
 		return
 	}
 	u.runTask("prepare", "Preparing local client profile…", true, func(log io.Writer) (string, error) {
@@ -1301,7 +1620,11 @@ func (u *launcherUI) footer(gtx layout.Context) layout.Dimensions {
 			}
 		}
 		if u.status != "" {
-			status := u.label(13, u.status, launcherMuted)
+			statusInk := uint32(launcherMuted)
+			if u.statusIsError {
+				statusInk = launcherErrorInk
+			}
+			status := u.label(13, u.status, statusInk)
 			if u.report != "" {
 				rows = append(rows, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Alignment: layout.Middle}.Layout(gtx, layout.Flexed(1, status), layout.Rigid(layout.Spacer{Width: 12}.Layout), layout.Rigid(u.reportButton()))
@@ -1380,7 +1703,7 @@ func (u *launcherUI) actionPair(first, second layout.Widget) layout.Widget {
 }
 
 func (u *launcherUI) field(editor *widget.Editor, label string) layout.Widget {
-	return u.input(editor, label, "Path to .exe")
+	return u.input(editor, label, "Path to "+launcherGameExe)
 }
 
 func (u *launcherUI) input(editor *widget.Editor, label, hint string) layout.Widget {
@@ -1415,7 +1738,7 @@ func (u *launcherUI) input(editor *widget.Editor, label, hint string) layout.Wid
 					case editor == &u.password && u.confirm.Text() == "":
 						u.pendingFocus = &u.confirm
 						u.authList.ScrollTo(2)
-					case editor == &u.confirm && u.invite.Text() == "":
+					case editor == &u.confirm && u.needsManualInvite() && u.invite.Text() == "":
 						u.pendingFocus = &u.invite
 						u.authList.ScrollTo(3)
 					default:

@@ -202,8 +202,19 @@ func clientDLLPath(dll string) (string, error) {
 	return filepath.Join(filepath.Dir(self), "openwatch.dll"), nil
 }
 
-// waitForGame waits for the game to end; an interrupt of this program ends the game first.
-func waitForGame(game *launcher.Game, log logx.Logger, notice joinNotice) int {
+// gameAbort optionally triggers immediate game termination (returning exit code 1) when ch closes.
+type gameAbort struct {
+	ch     <-chan struct{}
+	reason func() string
+}
+
+// waitForGame waits for the game to end; an interrupt of this program (or an optional abort signal) ends the game first.
+func waitForGame(game *launcher.Game, log logx.Logger, notice joinNotice, abort ...gameAbort) int {
+	var abortCh <-chan struct{}
+	var abortReason func() string
+	if len(abort) > 0 {
+		abortCh, abortReason = abort[0].ch, abort[0].reason
+	}
 	defer game.Process.Close()
 	type result struct {
 		code   uint32
@@ -227,6 +238,28 @@ func waitForGame(game *launcher.Game, log logx.Logger, notice joinNotice) int {
 	var r result
 	select {
 	case r = <-done:
+		if abortCh != nil {
+			select {
+			case <-abortCh:
+				return 1
+			default:
+			}
+		}
+	case <-abortCh:
+		reason := ""
+		if abortReason != nil {
+			reason = abortReason()
+		}
+		if reason != "" {
+			log.Warnf("Ending the game (process %d): %s", game.PID, reason)
+		} else {
+			log.Warnf("Ending the game (process %d) due to local session abort.", game.PID)
+		}
+		if err := game.Process.Kill(); err != nil {
+			log.Warnf("The game could not be ended: %v", err)
+		}
+		<-done
+		return 1
 	case <-interrupt:
 		log.Infof("Interrupted: ending the game (process %d).", game.PID)
 		if err := game.Process.Kill(); err != nil {

@@ -61,8 +61,11 @@ type Frame struct {
 	HasClick  bool
 	ViewYaw   int
 	ViewPitch int
-	N         int
-	Targets   [MaxTargets]Seen
+	// RawPitch carries the raw pre-clamp wire pitch when HasRawPitch is true.
+	RawPitch    int
+	HasRawPitch bool
+	N           int
+	Targets     [MaxTargets]Seen
 }
 
 // Config is the collector's constants. Zero fields take the defaults of DefaultConfig.
@@ -89,7 +92,9 @@ type Config struct {
 	// PSilentAngle (rad) is the angular divergence from both the previous and current tick's view
 	// (and the geodesic arc between them) past which a sub-frame click shot counts as silent aim.
 	PSilentAngle float64
-	Thresholds   Thresholds
+	// OnViolation, when set, is invoked synchronously when a live Tier A or Tier C violation triggers.
+	OnViolation func(LiveViolation)
+	Thresholds  Thresholds
 }
 
 // Thresholds are the values past which a summary says "review". They are starting values from how people play, not
@@ -125,7 +130,7 @@ func DefaultConfig() Config {
 		Dt: 1.0 / 60, SnapSpeed: 8, EndSpeed: 2, SnapTravel: 5 * math.Pi / 180, NearEnemy: 10 * math.Pi / 180,
 		SnapTol: 0.35 * math.Pi / 180, StopRatio: 0.6, FireWindow: 2, AppearMin: 3 * math.Pi / 180, ReactionMax: 1.5,
 		FastReaction: 0.10, TriggerRun: 2, EngageAngle: 10 * math.Pi / 180, MoveSpeed: 0.2,
-		PSilentAngle: 60 * math.Pi / 180,
+		PSilentAngle: 45 * math.Pi / 180,
 		Thresholds: Thresholds{MinFlicks: 6, MinSnapFires: 4, SnapShare: 0.5, MinReactions: 8, MinFast: 4, FastShare: 0.3,
 			MinPresses: 8, TriggerShare: 0.6, MinJerkFrames: 600, JerkZ: 8, MinPSilent: 3, MinOffWay: 5, OffWayShare: 0.01},
 	}
@@ -193,7 +198,7 @@ type Collector struct {
 	presses, pressesOn, pressesFirst             int
 	psilent                                      int
 	engaged, rest                                welford
-	turns                                        turns
+	spin                                         SpinDetector
 	clicks, offWay                               int
 	offWayMost                                   float64
 }
@@ -257,9 +262,9 @@ func New(cfg Config) *Collector {
 	return &Collector{cfg: cfg, reactMin: math.Inf(1)}
 }
 
-// Break forgets the aim history: after a death, a respawn, a teleport or a gap in the command clock the next frame's aim
-// is not a continuation of the last.
-func (c *Collector) Break() {
+// breakContinuity resets frame-to-frame aim continuity without wiping SpinDetector's rolling window
+// (SpinDetector applies its own gap policy for small command drops vs long pauses).
+func (c *Collector) breakContinuity() {
 	c.started = false
 	c.hist = 0
 	c.inFlick = false
@@ -270,13 +275,28 @@ func (c *Collector) Break() {
 	}
 }
 
+// Break forgets the aim history: after a death, a respawn, a teleport or a forced facing reset the next frame's aim
+// is not a continuation of the last.
+func (c *Collector) Break() {
+	c.breakContinuity()
+	c.spin.Break()
+}
+
 // Click takes one click: how many degrees its aim lay off the crosshair's way through the frame, and whether that is further than an
 // honest client's (commands.Command.HoldClick).
 func (c *Collector) Click(off float64, far bool) {
+	c.ClickFrame(off, far, 1)
+}
+
+// ClickFrame records a HoldClick evaluation together with the command frame gap from the previous command.
+func (c *Collector) ClickFrame(off float64, held bool, frameGap int) {
 	c.clicks++
 	c.offWayMost = max(c.offWayMost, off)
-	if far {
+	if held {
 		c.offWay++
+	}
+	if v, ok := c.spin.NoteClick(off, held, frameGap); ok && c.cfg.OnViolation != nil {
+		c.cfg.OnViolation(v)
 	}
 }
 
@@ -289,7 +309,7 @@ func wrap(d int) int { return (d+32768)&0xFFFF - 32768 }
 func (c *Collector) Add(f *Frame) {
 	cfg := &c.cfg
 	if c.started && (f.Number <= c.last || f.Number-c.last > 2) {
-		c.Break() // a repeat, or frames the client never ran: not a continuation
+		c.breakContinuity() // a repeat, or frames the client never ran: not a continuation
 	}
 	c.frames++
 	press := f.Fire && !c.prevFire
@@ -300,24 +320,29 @@ func (c *Collector) Add(f *Frame) {
 	if f.HasClick {
 		currViewYaw, currViewPitch = f.ViewYaw, f.ViewPitch
 	}
+	rawPitch := f.RawPitch
+	if !f.HasRawPitch {
+		rawPitch = currViewPitch
+	}
+	if f.HasClick && absInt(f.Pitch) > absInt(rawPitch) {
+		rawPitch = f.Pitch
+	}
+	c.spin.addEach(f.Number, currViewYaw, currViewPitch, rawPitch, f.Fire, f.Scoped, c.cfg.OnViolation)
 	var v [2]float64
 	if c.started {
 		if f.HasClick {
 			clickDir := aimDir(f.Yaw, f.Pitch)
 			prevDir := aimDir(c.viewYaw, c.viewPitch)
 			currDir := aimDir(currViewYaw, currViewPitch)
-			if angleBetween(clickDir, prevDir) > cfg.PSilentAngle &&
-				angleBetween(clickDir, currDir) > cfg.PSilentAngle &&
-				angleToArc(clickDir, prevDir, currDir) > cfg.PSilentAngle {
+			if angleBetween(clickDir, prevDir) >= cfg.PSilentAngle &&
+				angleBetween(clickDir, currDir) >= cfg.PSilentAngle &&
+				angleToArc(clickDir, prevDir, currDir) >= cfg.PSilentAngle {
 				c.psilent++
 			}
 		}
 		dt := float64(f.Number-c.last) * cfg.Dt
 		dy := float64(wrap(f.Yaw-c.yaw)) * turn
 		dp := float64(wrap(f.Pitch-c.pitch)) * turn
-		if f.Number-c.last == 1 && !f.Scoped && !c.scoped {
-			c.turns.add(wrap(currViewYaw - c.viewYaw))
-		}
 		v = [2]float64{dy * math.Cos(float64(f.Pitch)*turn) / dt, dp / dt}
 		var a [2]float64
 		if c.hist >= 1 {
