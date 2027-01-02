@@ -16,7 +16,7 @@ Anybody can open a pull request in a public repository. A plan of one would run 
 **Two things this does not cover.** Both need somebody who can already write to the repository:
 
 - **A pushed tag reaches OTF too.** It is a `push` event, and this version of OTF lets tags through when the workspace has no tag pattern. The ruleset for tags closes this (`infra/bootstrap/README.md`, step 1).
-- **A plan already runs code.** Auto-apply is off, so a person reads each plan before it *changes* anything. But making the plan runs the providers and data sources that `main` names, in the pod with the cloud keys, before anybody has read it. Whoever gets a commit onto `main` can take the keys. So the review happens in the pull request, not in the plan.
+- **A plan already runs code.** Auto-apply is off, so a person reads each plan before it *changes* anything (but for the test server: `scripts/test-server` and the job `test-server-end` approve a plan that touches nothing else). But making the plan runs the providers and data sources that `main` names, in the pod with the cloud keys, before anybody has read it. Whoever gets a commit onto `main` can take the keys. So the review happens in the pull request, not in the plan.
 
 ## Setting it up
 

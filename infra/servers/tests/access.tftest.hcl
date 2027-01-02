@@ -109,3 +109,67 @@ run "telemetry" {
     error_message = "The machine's user data gets too large."
   }
 }
+
+# The server for a few hours: scripts/test-server.
+run "no_test_server" {
+  command = plan
+  variables {
+    panel_tokens     = { chicago = "0123456789abcdef0123456789abcdef" }
+    r2_host          = "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"
+    backup_recipient = "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+  }
+  assert {
+    condition     = length(module.test) == 0
+    error_message = "A test server costs money and is there only when somebody asks for it."
+  }
+}
+
+run "test_server" {
+  command = plan
+  variables {
+    panel_tokens     = { chicago = "0123456789abcdef0123456789abcdef" }
+    r2_host          = "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"
+    backup_recipient = "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+    test_server = {
+      image       = "ghcr.io/example/aethyrwatch-server:test-0123456789abcdef0123456789abcdef01234567"
+      pack        = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      signup_code = "amber-fox-12345"
+      players     = 2
+      until       = "2027-01-02T12:00:00Z"
+    }
+  }
+  assert {
+    condition     = length(module.test) == 1
+    error_message = "There is no test server."
+  }
+}
+
+run "test_server_has_no_secret_of_a_real_one" {
+  module { source = "./modules/test" }
+  command = plan
+  variables {
+    ports = { lobby = { protocol = "tcp", port = "13724" } }
+    server = {
+      image       = "ghcr.io/example/aethyrwatch-server:test-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      pack        = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      signup_code = "amber-fox-12345"
+      players     = 2
+      until       = "2027-01-02T12:00:00Z"
+    }
+  }
+  assert {
+    condition     = length([for path, f in local.files : path if nonsensitive(strcontains(f.content, var.panel_token))]) == 0
+    error_message = "A test server must not get a real server's token."
+  }
+}
+
+run "test_server_by_hand" {
+  command = plan
+  variables {
+    panel_tokens     = { chicago = "0123456789abcdef0123456789abcdef" }
+    r2_host          = "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"
+    backup_recipient = "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+    test_server      = { image = "docker.io/somebody/else:latest", pack = "x", signup_code = "x", players = 2, until = "x" }
+  }
+  expect_failures = [var.test_server]
+}

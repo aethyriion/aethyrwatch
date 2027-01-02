@@ -37,7 +37,8 @@ Requests are what the node reserves; limits are where the kernel stops a contain
 | cloudflared | 48 | 128 | 21, not connected |
 | Panel | 64 | 128 | 28 at its peak |
 | The nightly dump, for a few seconds | 64 | 256 | |
-| **Total** | **3488** | **8296** | |
+| test-server-end, for a second every 15 minutes | 32 | 64 | |
+| **Total** | **3520** | **8360** | |
 
 The node has 8192, of which Vultr's own parts (kubelet, Calico, CSI, CoreDNS) take an estimated 900. So the limits together are about 1000 more than there is, and not every container can be at its limit at once; what they use in fact is far below. When the dashboard **Cluster** shows over 85% of the node in use, take a larger one (`vhp-4c-12gb-amd`). CPU requests are 0.5 of 4 cores. Something new has to fit in here: update the table with it. The next step up is a larger node, not a second one, because the volumes hang on one.
 

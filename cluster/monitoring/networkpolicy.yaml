@@ -30,6 +30,8 @@ spec:
     - from: # it says when the nightly dump arrived
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: databases } }
           podSelector: { matchLabels: { app: dump } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: otf } } # and when the test server should be gone
+          podSelector: { matchLabels: { app: test-server-end } }
       ports: [{ port: 8428, protocol: TCP }]
   egress:
     - to: [{ podSelector: { matchExpressions: [{ key: app, operator: In, values: [loki, pyroscope, vmauth, alloy, kube-state-metrics, udp-probe] }] } }]

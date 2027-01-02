@@ -1,0 +1,221 @@
+#!/usr/bin/env -S python3 -I
+"""A game server for a few hours at test.aethyrwatch.gg, to try an OpenWatch version with the real launcher before it is merged.
+
+  test-server up [--ref import/openwatch] [--hours 6] [--players 2]    makes it, and says how to sign up. $0.08 an hour
+  test-server status
+  test-server down
+
+It has accounts of its own, which go with it, and nothing of a real server. Everybody can reach it; only who has the sign-up code can
+make an account. The cluster's job test-server-end runs `test-server end` every 15 minutes, which deletes it when its time is over.
+
+OTF_TOKEN holds OTF's site token. The machine is a part of infra/servers, so OTF plans all of that; this approves a plan only when it
+touches nothing but the test server, and throws it away otherwise.
+"""
+import argparse
+import datetime
+import json
+import os
+import re
+import secrets
+import socket
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+REPOSITORY, WORKFLOW = "aethyriion/aethyrwatch", "test-image.yml"
+ORG, WORKSPACE, VARIABLE = "aethyrwatch", "servers", "test_server"
+HOST, PORT = "test.aethyrwatch.gg", 13726
+OTF = os.environ.get("OTF_URL", "https://otf.aethyrwatch.gg")
+METRICS = os.environ.get("METRICS_URL", "")
+DONE = {"applied", "planned_and_finished", "errored", "canceled", "force_canceled", "discarded"}
+MOST_HOURS = 24
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+def call(url, method="GET", body=None, headers=None):
+    request = urllib.request.Request(url, method=method, data=None if body is None else json.dumps(body).encode(), headers={"User-Agent": "aethyrwatch-scripts", **(headers or {})})
+    try:
+        with urllib.request.build_opener(NoRedirect).open(request, timeout=60) as answer:
+            return answer.status, answer.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def otf(method, path, body=None):
+    status, raw = call(f"{OTF}/api/v2{path}", method, body, {"Authorization": f"Bearer {os.environ['OTF_TOKEN']}", "Content-Type": "application/vnd.api+json"})
+    if status >= 300:
+        sys.exit(f"OTF: {method} {path}: HTTP {status}")
+    return json.loads(raw) if raw else None
+
+
+def github(path):
+    status, raw = call(f"https://api.github.com/repos/{REPOSITORY}{path}", headers={"Accept": "application/vnd.github+json"})
+    if status != 200:
+        sys.exit(f"GitHub: {path.split('?')[0]}: HTTP {status}")
+    return json.loads(raw)
+
+
+def say(text):
+    print(text, flush=True)
+
+
+class Workspace:
+    def __init__(self):
+        self.id = otf("GET", f"/organizations/{ORG}/workspaces/{WORKSPACE}")["data"]["id"]
+
+    def variable(self):
+        """Its ID and value. The value is None for a server that is on its way out; the ID is None when there is no variable."""
+        for v in otf("GET", f"/workspaces/{self.id}/vars")["data"]:
+            if v["attributes"]["key"] == VARIABLE:
+                return v["id"], json.loads(v["attributes"]["value"] or "null")
+        return None, None
+
+    def set(self, value):
+        """JSON is HCL too, for a value like this one."""
+        known, _ = self.variable()
+        attributes = {"key": VARIABLE, "value": json.dumps(value), "category": "terraform", "hcl": True, "sensitive": False, "description": "scripts/test-server sets it"}
+        body = {"data": {"type": "vars", "attributes": attributes, **({"id": known} if known else {})}}
+        otf("PATCH" if known else "POST", f"/workspaces/{self.id}/vars" + (f"/{known}" if known else ""), body)
+
+    def forget(self):
+        known, _ = self.variable()
+        if known:
+            otf("DELETE", f"/workspaces/{self.id}/vars/{known}")
+
+    def run(self, message):
+        """Plans, looks at the plan, approves it. It returns when the work is done, and ends the program when it is not."""
+        body = {"data": {"type": "runs", "attributes": {"message": message}, "relationships": {"workspace": {"data": {"type": "workspaces", "id": self.id}}}}}
+        run = otf("POST", "/runs", body)["data"]["id"]
+        status = self.until(run, {"planned", "cost_estimated", "policy_checked", *DONE}, 600)
+        if status == "planned_and_finished":
+            return say("nothing to do")
+        if status not in ("planned", "cost_estimated", "policy_checked"):
+            if status not in DONE:  # something else waits in OTF, most likely another plan for somebody's approval
+                otf("POST", f"/runs/{run}/actions/cancel", {})
+            sys.exit(f"OTF could not plan it ({status}): {OTF}/app/runs/{run}")
+        if other := self.touches_others(run):
+            otf("POST", f"/runs/{run}/actions/discard", {})
+            sys.exit("The plan was thrown away, because it would also change what is not the test server:\n  " + "\n  ".join(other))
+        otf("POST", f"/runs/{run}/actions/apply", {})
+        if (status := self.until(run, DONE, 900)) != "applied":
+            sys.exit(f"OTF did not finish it ({status}): {OTF}/app/runs/{run}")
+
+    @staticmethod
+    def until(run, wanted, seconds):
+        end = time.monotonic() + seconds
+        while (status := otf("GET", f"/runs/{run}")["data"]["attributes"]["status"]) not in wanted and time.monotonic() < end:
+            time.sleep(5)
+        return status
+
+    @staticmethod
+    def touches_others(run):
+        plan = otf("GET", f"/runs/{run}")["data"]["relationships"]["plan"]["data"]["id"]
+        return others(otf("GET", f"/plans/{plan}/json-output"))
+
+
+def others(plan):
+    """What a plan changes beside the test server."""
+    return [f"{'/'.join(c['change']['actions'])} {c['address']}" for c in plan["resource_changes"]
+            if c["change"]["actions"] not in (["no-op"], ["read"]) and not c["address"].startswith("module.test[0].")]
+
+
+def tell(until):
+    """The end, for the alert that says when a test server outlives it. 0: there is none."""
+    if METRICS:
+        request = urllib.request.Request(f"{METRICS}/api/v1/import/prometheus", f"aethyrwatch_test_server_end_timestamp_seconds {until}\n".encode())
+        urllib.request.urlopen(request, timeout=30).close()
+
+
+def up(space, a):
+    known, now = space.variable()
+    if known:
+        sys.exit("There is one already. Look with `status`, and end it with `down`." if now else "The last one is not quite gone. Run `down` first.")
+    commit = github(f"/commits/{urllib.parse.quote(a.ref, safe='')}")["sha"]
+    runs = github(f"/actions/workflows/{WORKFLOW}/runs?head_sha={commit}&per_page=20")["workflow_runs"]
+    if not any(r["conclusion"] == "success" for r in runs):
+        state = "is still being built: try again in a few minutes" if any(r["status"] != "completed" for r in runs) else "is not there. Build it: gh workflow run test-image.yml --ref " + a.ref
+        sys.exit(f"The image of {a.ref} ({commit[:7]}) {state}")
+    read = lambda name: json.loads(call(f"https://raw.githubusercontent.com/{REPOSITORY}/{commit}/release/{name}")[1])  # noqa: E731
+    version, pack = read("import.json")["version"], read("pack.json")["sha256"]
+    end = datetime.datetime.now(datetime.UTC).replace(microsecond=0) + datetime.timedelta(hours=a.hours)
+    value = {"image": f"ghcr.io/{REPOSITORY.split('/')[0]}/aethyrwatch-server:test-{commit}", "pack": pack, "signup_code": f"test-{secrets.token_hex(6)}",
+             "players": a.players, "until": end.isoformat().replace("+00:00", "Z")}
+    say(f"OpenWatch {version} of {a.ref}, {commit[:7]}, until {value['until']}")
+    space.set(value)
+    try:
+        space.run(f"Test server with OpenWatch {version}")
+    except SystemExit:
+        say("It did not start. Taking away what there is of it ...")
+        down(space)
+        raise
+    say("The machine is there. It now gets the data pack, about 1 GB, and starts ...")
+    for _ in range(120):
+        try:
+            socket.create_connection((socket.gethostbyname(HOST), PORT), timeout=5).close()
+            break
+        except OSError:
+            time.sleep(5)
+    else:
+        say("It does not answer yet. Look at Vultr's web console, or end it with `down`.")
+    show(value)
+
+
+def down(space):
+    known, _ = space.variable()
+    if not known:
+        return say("There is none.")
+    space.set(None)  # kept until the machine is gone, so that the job tries again when this fails
+    space.run("End the test server")
+    space.forget()
+    tell(0)
+    say("The test server is gone.")
+
+
+def show(value):
+    if not value:
+        return say("The last one is not quite gone: run `down`.")
+    say(f"{HOST}, until {value['until']}\nimage         {value['image']}\nsign-up code  {value['signup_code']}\nplayers       {value['players'] or 'full teams'}")
+
+
+def end(space):
+    known, value = space.variable()
+    if not known:
+        return tell(0)
+    until = datetime.datetime.fromisoformat(value["until"]) if value else None
+    if until:
+        tell(int(until.timestamp()))
+    if not until or until <= datetime.datetime.now(datetime.UTC):
+        down(space)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("command", choices=["up", "status", "down", "end"])
+    p.add_argument("--ref", default="import/openwatch", help="a branch or commit whose image test-image.yml built")
+    p.add_argument("--hours", type=int, default=6)
+    p.add_argument("--players", type=int, default=0, help="to start a match, all together; 0: full teams")
+    a = p.parse_args()
+    if not os.environ.get("OTF_TOKEN"):
+        sys.exit("OTF_TOKEN is not set")
+    if not 1 <= a.hours <= MOST_HOURS or not 0 <= a.players <= 64 or not re.fullmatch(r"[\w./-]+", a.ref):
+        sys.exit(f"--hours is 1 to {MOST_HOURS}, --players 0 to 64, and --ref a branch or a commit")
+    space = Workspace()
+    if a.command == "up":
+        up(space, a)
+    elif a.command == "down":
+        down(space)
+    elif a.command == "end":
+        end(space)
+    else:
+        known, value = space.variable()
+        show(value) if known else say("There is none.")
+
+
+if __name__ == "__main__":
+    main()

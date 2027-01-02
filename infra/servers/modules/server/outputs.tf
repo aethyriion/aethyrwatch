@@ -5,3 +5,4 @@ output "root_password" {
   value     = vultr_instance.server.default_password
   sensitive = true
 }
+output "ports" { value = local.ports }

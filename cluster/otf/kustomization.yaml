@@ -2,4 +2,6 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: otf
 components: [../components/default-deny]
-resources: [otf.yaml, networkpolicy.yaml]
+resources: [otf.yaml, test-server-end.yaml, networkpolicy.yaml]
+configMapGenerator:
+  - { name: test-server, files: [test-server=../../scripts/test-server] }

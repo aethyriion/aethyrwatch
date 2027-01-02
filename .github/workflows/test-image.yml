@@ -1,0 +1,58 @@
+# The server's image for scripts/test-server, of a commit that is not merged yet. Nobody signs it, so no real server installs it, and
+# the tag the panel looks at stays where it is. upstream.yml starts this for the import's branch.
+name: test-image
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: test-image-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  image:
+    name: Image for a test server
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write # to push the image
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/guard --all && scripts/release check && scripts/release pack
+      - name: What the image is
+        id: facts
+        run: |
+          {
+            echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/aethyrwatch-server"
+            echo "version=$(jq -r .version release/import.json)"
+            echo "tree=$(jq -r .tree release/import.json)"
+          } >>"$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: server
+          file: image/Dockerfile
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          no-cache: true
+          tags: ${{ steps.facts.outputs.name }}:test-${{ github.sha }}
+          build-args: |
+            OW_COMMIT=${{ steps.facts.outputs.tree }}
+            OW_RELEASE=${{ steps.facts.outputs.version }}
+            SOURCE_URL=${{ github.server_url }}/${{ github.repository }}/tree/${{ github.sha }}/server
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=LicenseRef-OpenWatch-Snapshot-1.0

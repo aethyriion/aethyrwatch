@@ -6,6 +6,7 @@ One entry in `servers` in `main.tf` is one region: a machine, a volume for the a
 - [Add a server](#add-a-server)
 - [Change the size](#change-the-size)
 - [Remove a server for good](#remove-a-server-for-good)
+- [A test server for a few hours](#a-test-server-for-a-few-hours)
 - [Restore the accounts](#restore-the-accounts)
 - [What the server keeps](#what-the-server-keeps)
 
@@ -57,6 +58,17 @@ After each replacement or removal: `scripts/vultr-orphans`. It lists volumes tha
 2. `terraform state rm 'module.server["berlin"].vultr_block_storage.state'` against OTF's workspace, so the volume stays when the rest goes.
 3. Remove the entry, merge, approve. If the boot disk could not be deleted because its machine was still going, run the plan again.
 4. Delete the volume in Vultr's console when you are sure.
+
+## A test server for a few hours
+
+`scripts/test-server up` makes a small machine at `test.aethyrwatch.gg` with the version of the open import, before it is merged, and prints a sign-up code. `--players 2` starts a match with two players, `--ref main` takes another branch whose image `test-image.yml` built. `status` shows it again, `down` ends it. It costs $0.08 an hour.
+
+- **It ends by itself**, after 6 hours or `--hours`: the job `test-server-end` in the cluster looks every 15 minutes, and an alert comes when it is still there 45 minutes later.
+- **Its accounts go with it.** It has no agent, no panel token and no backups, and does not appear in the panel. The image is not signed, so no real server installs it.
+- **Everybody can reach it**, as a real one, and needs the sign-up code for an account. The image names the public commit it was built from, as the licence asks.
+- The script sets OTF's variable `test_server` and approves the plan itself, but only one that changes nothing beside `module.test`. Anything else that waits in `infra/servers` must be approved or discarded first.
+
+`OTF_TOKEN` is OTF's site token: `cluster/otf/README.md`, "Setting it up".
 
 ## Restore the accounts
 
