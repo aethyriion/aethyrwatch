@@ -63,7 +63,8 @@ func (d *Docker) verify(ctx context.Context, ref string) error {
 const maxVerified = 20
 
 // trusted reports whether ref's signature was good before, so that a restart or a rollback works without the registry. The
-// configured image counts too: only Up names one there, after the check, or setup.sh on a new machine, which has no image yet.
+// configured image counts too: only Up names one there, after the check, or setup.sh on a new machine. A real one has no image yet,
+// so it is checked all the same. The test server's has fetched one that nobody signed (infra/servers/modules/test).
 func (d *Docker) trusted(ref string) bool {
 	if now, err := d.Configured(); err == nil && now == ref {
 		return true

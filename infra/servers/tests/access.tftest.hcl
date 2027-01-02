@@ -127,12 +127,11 @@ run "no_test_server" {
 run "test_server" {
   command = plan
   variables {
-    panel_tokens     = { chicago = "0123456789abcdef0123456789abcdef" }
+    panel_tokens     = { chicago = "0123456789abcdef0123456789abcdef", test = "fedcba9876543210fedcba9876543210" }
     r2_host          = "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"
     backup_recipient = "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
     test_server = {
       image       = "ghcr.io/example/aethyrwatch-server:test-0123456789abcdef0123456789abcdef01234567"
-      pack        = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
       signup_code = "amber-fox-12345"
       players     = 2
       until       = "2027-01-02T12:00:00Z"
@@ -144,36 +143,47 @@ run "test_server" {
   }
 }
 
-run "test_server_has_no_secret_of_a_real_one" {
+run "test_server_without_a_token" {
+  command = plan
+  variables {
+    panel_tokens     = { chicago = "0123456789abcdef0123456789abcdef" }
+    r2_host          = "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"
+    backup_recipient = "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
+    test_server      = { image = "ghcr.io/example/aethyrwatch-server:test-0123456789abcdef0123456789abcdef01234567", signup_code = "amber-fox-12345", players = 2, until = "2027-01-02T12:00:00Z" }
+  }
+  expect_failures = [var.test_server]
+}
+
+run "what_a_test_server_is_given" {
   module { source = "./modules/test" }
   command = plan
   variables {
-    ports = { lobby = { protocol = "tcp", port = "13724" } }
-    server = {
-      image       = "ghcr.io/example/aethyrwatch-server:test-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-      pack        = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-      signup_code = "amber-fox-12345"
-      players     = 2
-      until       = "2027-01-02T12:00:00Z"
-    }
+    ports       = { lobby = { protocol = "tcp", port = "13724" } }
+    panel_token = "fedcba9876543210fedcba9876543210"
+    agent       = { version = "0.1.0", sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }
+    server      = { image = "ghcr.io/example/aethyrwatch-server:test-0123456789abcdef0123456789abcdef01234567", signup_code = "amber-fox-12345", players = 2, until = "2027-01-02T12:00:00Z" }
   }
   assert {
-    condition     = length([for path, f in local.files : path if nonsensitive(strcontains(f.content, var.panel_token))]) == 0
-    error_message = "A test server must not get a real server's token."
+    condition     = nonsensitive(jsondecode(local.files["/etc/aethyrwatch/agent.json"].content).server) == "test" && [for path, f in local.files : path if nonsensitive(strcontains(f.content, "fedcba9876543210"))] == ["/etc/aethyrwatch/panel-token"]
+    error_message = "It must be the server \"test\" and no other, with its token in the one file that only root reads."
   }
   assert {
-    condition     = nonsensitive(strcontains(local.files["/etc/aethyrwatch/test.env"].content, "SIGNUP_CODE=amber-fox-12345\n"))
-    error_message = "setup.sh needs the sign-up code, or nobody can make an account."
+    condition     = nonsensitive(strcontains(local.files["/etc/aethyrwatch/setup.env"].content, "SIGNUP_CODE=amber-fox-12345\n") && strcontains(local.files["/etc/aethyrwatch/setup.env"].content, "AGENT_IMAGE=ghcr.io/example/aethyrwatch-agent:0.1.0\n"))
+    error_message = "setup.sh needs the sign-up code, or nobody can make an account, and the agent, or nothing starts."
+  }
+  assert {
+    condition     = nonsensitive(length(local.cloud_config)) < 60000
+    error_message = "The machine's user data gets too large."
   }
 }
 
 run "test_server_by_hand" {
   command = plan
   variables {
-    panel_tokens     = { chicago = "0123456789abcdef0123456789abcdef" }
+    panel_tokens     = { chicago = "0123456789abcdef0123456789abcdef", test = "fedcba9876543210fedcba9876543210" }
     r2_host          = "0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com"
     backup_recipient = "age1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq"
-    test_server      = { image = "docker.io/somebody/else:latest", pack = "x", signup_code = "x", players = 2, until = "x" }
+    test_server      = { image = "docker.io/somebody/else:latest", signup_code = "x", players = 2, until = "x" }
   }
   expect_failures = [var.test_server]
 }

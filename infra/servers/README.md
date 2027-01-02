@@ -63,8 +63,15 @@ After each replacement or removal: `scripts/vultr-orphans`. It lists volumes tha
 
 `scripts/test-server up` makes a small machine at `test.aethyrwatch.gg` with the version of the open import, before it is merged, and prints a sign-up code. `--players 2` starts a match with two players, `--ref main` takes another branch whose image `test-image.yml` built. `status` shows it again, `down` ends it. It costs $0.08 an hour.
 
+**Once, before the first one, it needs a token for the panel:**
+
+1. In the panel, under Servers, "Add a server": the name in OTF is `test`, and tick that it is a test server.
+2. Put the token into OTF's variable `panel_tokens`, beside the others: `{ chicago = "…", test = "…" }`. Every later test server uses it again.
+
+- **The panel manages it** like a real one: players, matches, accounts, settings, the sign-up code. It is in the list a few minutes after `up`, and leaves it ten minutes after its end. The tick keeps it out of the alerts, the metrics and the players' history, and the panel offers it no update.
 - **It ends by itself**, after 6 hours or `--hours`: the job `test-server-end` in the cluster looks every 15 minutes, and an alert comes when it is still there 45 minutes later.
-- **Its accounts go with it.** It has no agent, no panel token and no backups, and does not appear in the panel. The image is not signed, so no real server installs it.
+- **Its accounts go with it.** Its agent makes backups as on a real server, encrypted and under `servers/test/` in the bucket, which deletes them within 90 days.
+- **The image is not signed**, so no real server installs it. Here the machine fetches it before the agent starts, and the agent takes the one it finds. The token is good for the server `test` alone.
 - **Everybody can reach it**, as a real one, and needs the sign-up code for an account. The image names the public commit it was built from, as the licence asks.
 - The script sets OTF's variable `test_server` and approves the plan itself, but only one that changes nothing beside `module.test`. Anything else that waits in `infra/servers` must be approved or discarded first.
 
