@@ -158,6 +158,8 @@ var Refused = map[string]string{
 	"integrity.sessions":   "is about what players' own computers report: the privacy notice comes first",
 	"integrity.detections": "is about what players' own computers report: the privacy notice comes first",
 	"aimstats.recent":      "has each player's statistics from single matches: the privacy notice comes first",
+	"anticheat.status":     "is about what players' own computers report: the privacy notice comes first", // since v1.0.25
+	"banfeed.export":       "gives out fingerprints of banned players' computers for other servers",       // since v1.0.25
 }
 
 // ForAll reports whether an act changes every account at once and for good.
