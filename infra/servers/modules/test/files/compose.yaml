@@ -12,7 +12,6 @@ services:
       PACK: /game-data/pack
       OPENWATCH_CLIENT_PROFILE: /game-data/client_profile.json
       MAX_RAM: "5"
-      OW174_SIGNUP_CODE: "${signup_code}"
       OW174_INPUT_RECORD: "off"
     volumes:
       - { type: bind, source: /srv/aethyrwatch/config, target: /config, bind: { create_host_path: false } }
