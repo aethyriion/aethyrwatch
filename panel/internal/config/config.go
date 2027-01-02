@@ -30,6 +30,7 @@ type Config struct {
 	ClientID      string
 	ClientSecret  Secret
 	Repository    string // the server image, such as ghcr.io/owner/name
+	Source        string // GitHub, owner/name: where imports are proposed; may be empty
 	RegistryUser  string // for an image that is not public, with RegistryToken; empty: none
 	RegistryToken Secret
 	ClientIP      string // the header in which the proxy names the client; empty: the connection's own address
@@ -83,6 +84,7 @@ func Load() (*Config, error) {
 		ClientID:      need("OIDC_CLIENT_ID"),
 		ClientSecret:  Secret(need("OIDC_CLIENT_SECRET")),
 		Repository:    get("IMAGE_REPOSITORY", "ghcr.io/aethyriion/aethyrwatch-server"),
+		Source:        get("SOURCE_REPOSITORY", ""),
 		RegistryUser:  get("REGISTRY_USERNAME", ""),
 		RegistryToken: Secret(get("REGISTRY_TOKEN", "")),
 		ClientIP:      get("CLIENT_IP_HEADER", ""),

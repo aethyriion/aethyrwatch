@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/aethyriion/aethyrwatch/panel/internal/wire"
 )
 
 // Sample is one figure for the metrics store.
@@ -59,6 +61,12 @@ func (h *Hub) Samples() []Sample {
 		}
 		put("operation_running", flag(st.Operation != nil))
 		put("server_info", 1, [2]string{"release", st.Server.Release}, [2]string{"commit", st.Server.Commit})
+		if u := h.view(&s, wire.Admin, now).Update; u != nil && u.Usable && u.Blocked == "" && !u.Failed {
+			put("update_ready", 1, [2]string{"release", u.Version}, [2]string{"image", u.ID}, [2]string{"running", st.Server.Release})
+		}
+	}
+	if version := h.Upstream.Version(); version != "" {
+		list = append(list, Sample{Name: "import_open", Labels: [][2]string{{"release", version}}, Value: 1})
 	}
 	slices.SortStableFunc(list, func(a, b Sample) int { return strings.Compare(a.Name, b.Name) })
 	return list

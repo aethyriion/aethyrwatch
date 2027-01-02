@@ -27,6 +27,7 @@ import (
 type outside struct {
 	config  *config.Config
 	source  images.Source
+	imports *images.Upstream // may be nil
 	tickets hub.Tickets
 	begin   func(ctx context.Context, h *hub.Hub) error // runs when the panel listens; may be nil
 }
@@ -62,6 +63,7 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	h.Images = images.NewWatcher(out.source, db, log, h.Tell)
+	h.Upstream = out.imports
 	s := &web.Server{Config: c, Store: db, Hub: h, Images: h.Images, Files: app.Files(), Log: log,
 		Auth: &auth.Auth{Config: c, Store: db, Log: log, Tries: &limit.Limiter{PerMinute: 30}}}
 	handler, err := s.Handler()
@@ -80,6 +82,7 @@ func run(log *slog.Logger) error {
 		go func() { failed <- srv.Serve(l) }()
 	}
 	go h.Images.Run(ctx)
+	go h.Upstream.Run(ctx, log)
 	kept := make(chan struct{})
 	go func() { defer close(kept); h.Run(ctx) }()
 	log.Info("the panel runs", "url", c.PanelURL)

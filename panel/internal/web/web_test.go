@@ -784,6 +784,13 @@ func TestInternalPort(t *testing.T) {
 			t.Errorf("there is no %s", want)
 		}
 	}
+	if strings.Contains(text, "import_open") {
+		t.Error("an import is open that nobody looked for")
+	}
+	// Catches: news in Discord of an update that is not there, or none of one that is.
+	if ready := strings.Contains(text, `aethyrwatch_update_ready{server="chicago",release="`); ready != (p.view("chicago").Update != nil) {
+		t.Errorf("update_ready is %t", ready)
+	}
 	if strings.Count(text, `server="silent"`) != 1 {
 		t.Error("a silent server has more than one figure")
 	}
