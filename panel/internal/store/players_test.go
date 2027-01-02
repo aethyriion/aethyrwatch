@@ -169,7 +169,9 @@ func TestProgressIsBounded(t *testing.T) {
 func TestGrafanaReadsOnlyTheViews(t *testing.T) {
 	h := begin(t)
 	h.do(`DO $$ BEGIN CREATE ROLE grafana; EXCEPTION WHEN duplicate_object OR unique_violation THEN END $$`)
-	open(t, h.db.Config().ConnString()) // the next start gives the right
+	h.do(`DO $$ BEGIN EXECUTE format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', current_database()); END $$`) // as in the cluster
+	open(t, h.db.Config().ConnString())                                                                         // the next start gives the rights
+	h.is(`SELECT has_database_privilege('grafana', current_database(), 'CONNECT')::text`, true)
 	h.do(`SET ROLE grafana`)
 	for _, view := range []string{"players", "history", "sessions", "edits"} {
 		h.do(`SELECT * FROM stats.` + view)
