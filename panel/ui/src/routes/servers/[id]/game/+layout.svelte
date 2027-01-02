@@ -4,25 +4,32 @@
 	import { answers, app } from '#lib/app.svelte.ts';
 	import Banner from '#lib/Banner.svelte';
 	import Head from '#lib/Head.svelte';
+	import { phone } from '#lib/phone.ts';
 
 	let { children } = $props();
-	const s = $derived(app.server);
+	const s = $derived(app.servers?.find((v) => v.id === page.params.id));
 	const up = $derived(!!s && answers(s));
-	const pages = [
-		['/game', 'Queues'],
-		['/game/arcade', 'Arcade'],
-		['/game/season', 'Season'],
-		['/game/rewards', 'Rewards'],
-		['/game/changes', 'Changes'],
-		['/game/advanced', 'Advanced']
-	];
+	const base = $derived(`/servers/${page.params.id}/game`);
+	const pages = $derived([
+		[base, 'Queues'],
+		[`${base}/arcade`, 'Arcade'],
+		[`${base}/season`, 'Season'],
+		[`${base}/rewards`, 'Rewards'],
+		[`${base}/changes`, 'Changes'],
+		[`${base}/advanced`, 'Advanced']
+	]);
 	const at = $derived(page.url.pathname.replace(/\/$/, ''));
 </script>
 
-<Head title="Game" choose />
+{#if s}
+	<Head title="Game" trail={[{ name: 'Servers', href: '/' }, { name: s.label, href: `/servers/${s.id}` }]} />
+{:else}
+	<Head title="No such server" trail={[{ name: 'Servers', href: '/' }]} />
+{/if}
 {#if !app.admin}
 	<p class="panel reading">Only an admin can see the game's rules.</p>
 {:else if s}
+	{#if phone.current}<p>Of {s.label} alone</p>{/if}
 	<nav class="chips" aria-label="The game's rules">
 		{#each pages as [href, name] (href)}<a class="chip" {href} aria-current={at === href ? 'page' : undefined}>{name}</a>{/each}
 	</nav>

@@ -38,12 +38,16 @@
 <style>
 	.head {
 		display: flex;
+		flex-wrap: wrap; /* the buttons go below when a window is narrow or a name long */
 		align-items: center;
-		gap: 14px;
+		gap: 10px 14px;
 		min-height: 52px;
 	}
 	img {
 		display: none;
+	}
+	nav {
+		white-space: nowrap;
 	}
 	nav a {
 		border-radius: 4px;
@@ -57,6 +61,7 @@
 	}
 	@media (max-width: 999px) {
 		.head {
+			flex-wrap: nowrap;
 			min-height: 44px;
 			gap: 12px;
 			justify-content: flex-start;

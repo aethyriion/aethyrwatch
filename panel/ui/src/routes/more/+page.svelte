@@ -6,7 +6,6 @@
 <Head title={app.admin ? 'More' : 'Me'} />
 {#if app.admin}
 	<nav class="panel" aria-label="More pages">
-		<a href="/game">Game</a>
 		<a href="/audit">Audit log</a>
 	</nav>
 {/if}
@@ -24,9 +23,6 @@
 		align-items: center;
 		height: 56px;
 		color: var(--aw-bright);
-	}
-	nav a + a {
-		border-top: 1px solid var(--aw-hair);
 	}
 	.me {
 		display: flex;

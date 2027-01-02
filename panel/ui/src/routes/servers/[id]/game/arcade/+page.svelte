@@ -1,10 +1,11 @@
 <script lang="ts">
+	import { page } from '$app/state';
 	import { app } from '#lib/app.svelte.ts';
 	import { load } from '#lib/load.svelte.ts';
 	import { slot } from '#lib/questions.ts';
 	import type { Arcade } from '#lib/types.ts';
 
-	const s = $derived(app.server);
+	const s = $derived(app.servers?.find((v) => v.id === page.params.id));
 	const id = $derived(s?.id);
 	const arcade = load<Arcade>(() => id && `/api/servers/${id}/arcade`);
 	const now = $derived(arcade.value);
