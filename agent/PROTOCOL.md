@@ -73,7 +73,7 @@ When the panel does not know the `protocol` number in `hello`, it shows the serv
 | Action | Role | `args` | Result |
 |---|---|---|---|
 | `act` | per act | `act`, `args` (all strings) | what OpenWatch answers, redacted. Since 0.4.0 `log.tail` comes without the lines that tell who wrote, whispered or talked to whom, so there may be fewer than `limit` |
-| `secrets.read` | admin | – | the secret switches that are set, by name; `sensitive: true` |
+| `secrets.read` | admin | – | the secret switches that are set, by name; `sensitive: true`. OpenWatch's own acts say `<set>` in place of the sign-up code. Since 0.4.1 the agent takes the code from the file in which the server keeps its settings, `config/local/operator.json`, and answers with an error when it cannot; before, it passed on `<set>` |
 | `account.create` | admin | `name`, `password` | `account` |
 | `account.password` | admin | `name`, `password` | `account` |
 | `account.rank` | admin | `name` | `season` and `ratings`, the SR by queue (`tank`, `damage`, `support`, `open`), from the saved profile, because no act tells them. Empty without one. Since 0.2.0 |

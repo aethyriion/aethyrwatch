@@ -65,6 +65,7 @@ type Agent struct {
 	Server     string
 	Version    string
 	Acts       Acts
+	Kept       func() (map[string]string, error) // the settings in the server's own file, which has what its acts mask
 	Accounts   Accounts
 	Operations Operations
 	Backup     func(ctx context.Context) (backup.File, error)
@@ -454,7 +455,10 @@ func (a *Agent) act(ctx context.Context, by Actor, raw json.RawMessage) (any, er
 	return out, err
 }
 
-// learn reads the secret settings and tells the redactor.
+// masked is what the server says in place of the sign-up code.
+const masked = "<set>"
+
+// learn reads the secret settings and tells the redactor. A masked one that cannot be read stays masked.
 func (a *Agent) learn(ctx context.Context) (map[string]string, error) {
 	raw, err := a.Acts.Call(ctx, "settings", nil)
 	if err != nil {
@@ -468,8 +472,15 @@ func (a *Agent) learn(ctx context.Context) (map[string]string, error) {
 	}
 	found := map[string]string{}
 	for _, s := range list.Settings {
-		if redact.IsSecret(s.Name) {
-			found[s.Name] = s.Value
+		if !redact.IsSecret(s.Name) {
+			continue
+		}
+		if s.Value == masked {
+			if kept, err := a.Kept(); err == nil && kept[s.Name] != "" {
+				s.Value = kept[s.Name]
+			}
+		}
+		if found[s.Name] = s.Value; s.Value != masked { // or the redactor would take the word out of every text
 			a.Redact.Learn(s.Value)
 		}
 	}
@@ -477,7 +488,16 @@ func (a *Agent) learn(ctx context.Context) (map[string]string, error) {
 }
 
 func (a *Agent) secrets(ctx context.Context, _ Actor, _ json.RawMessage) (any, error) {
-	return a.learn(ctx)
+	found, err := a.learn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range found {
+		if v == masked {
+			return nil, errors.New("the code cannot be read on this server: replace it to have one that you know")
+		}
+	}
+	return found, nil
 }
 
 func (a *Agent) password(ctx context.Context, raw json.RawMessage, create bool) (any, error) {

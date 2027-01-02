@@ -132,7 +132,7 @@ func run(c config, log *slog.Logger) error {
 		Recipient: c.BackupRecipient, UploadHost: c.BackupHost, Log: log,
 		HTTP: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("the backup store must not redirect") }}}
 
-	agent := &panel.Agent{URL: c.PanelURL, Token: token, Server: c.Server, Version: version, Acts: server, Accounts: docker, Redact: &redact.Redactor{}, Log: log}
+	agent := &panel.Agent{URL: c.PanelURL, Token: token, Server: c.Server, Version: version, Acts: server, Kept: server.Kept, Accounts: docker, Redact: &redact.Redactor{}, Log: log}
 	backups := &backups{store: store, up: agent}
 	ops := operation.New(dir, server, docker, backups, operation.Default, log, agent.Tell)
 	collector := &status.Collector{Server: server, Docker: docker, Store: store, Operations: ops, Volume: c.Volume,

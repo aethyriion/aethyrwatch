@@ -35,8 +35,10 @@ type fake struct {
 	passwords []string
 	busy      bool
 	noList    bool
-	made      time.Time // the newest backup
-	erased    int       // how many acts had run when the leftovers were erased
+	masks     bool              // the settings have <set> in place of the code, as OpenWatch's do
+	kept      map[string]string // the server's own file; nil: it cannot be read
+	made      time.Time         // the newest backup
+	erased    int               // how many acts had run when the leftovers were erased
 }
 
 func (f *fake) Call(_ context.Context, act string, args map[string]string) (json.RawMessage, error) {
@@ -47,7 +49,11 @@ func (f *fake) Call(_ context.Context, act string, args map[string]string) (json
 		if f.noList {
 			return nil, errors.New("broken")
 		}
-		return json.RawMessage(`{"settings":[{"name":"OW174_SIGNUP_CODE","value":"` + code + `"},{"name":"OW174_CHAT_STAR","value":"noob"}]}`), nil
+		shown := code
+		if f.masks {
+			shown = "<set>"
+		}
+		return json.RawMessage(`{"settings":[{"name":"OW174_SIGNUP_CODE","value":"` + shown + `"},{"name":"OW174_CHAT_STAR","value":"noob"}]}`), nil
 	case "log.tail":
 		f.acts = append(f.acts, act)
 		return json.RawMessage(`{"lines":[{"text":"a sign-up with ` + code + `"},{"text":"[lobby #1 Mira] [whisper] Mira -> Alpha: 3 characters"}]}`), nil
@@ -103,6 +109,12 @@ func connect(t *testing.T, f *fake) (*panel, *Agent) {
 	t.Cleanup(srv.Close)
 	log := &bytes.Buffer{}
 	a := &Agent{URL: "ws" + strings.TrimPrefix(srv.URL, "http"), Token: token, Server: "chicago", Version: "test", Acts: f, Accounts: f, Operations: f,
+		Kept: func() (map[string]string, error) {
+			if f.kept == nil {
+				return nil, errors.New("no file")
+			}
+			return f.kept, nil
+		},
 		Backup: func(context.Context) (backup.File, error) { return backup.File{Name: "b"}, nil },
 		Report: func(context.Context) status.Report { return status.Report{} },
 		Made:   func() time.Time { f.mu.Lock(); defer f.mu.Unlock(); return f.made },
@@ -206,6 +218,27 @@ func TestSecretsOnlyInTheirOwnRead(t *testing.T) {
 	}
 	if strings.Contains(p.log.String(), code) || strings.Contains(p.log.String(), "a-new-code") {
 		t.Error("the agent's log shows the code")
+	}
+}
+
+// Catches: "<set>" shown as if it were the code, and the code in a log that the server did not mask.
+func TestMaskedCode(t *testing.T) {
+	p, _ := connect(t, &fake{masks: true, kept: map[string]string{"OW174_SIGNUP_CODE": code}})
+	if got := p.ask(policy.Admin, "secrets.read", nil); !got.OK || !got.Sensitive || !strings.Contains(got.raw, code) {
+		t.Errorf("an admin got %s", got.raw)
+	}
+	if got := p.ask(policy.Admin, "act", obj{"act": "log.tail"}); !got.OK || strings.Contains(got.raw, code) {
+		t.Errorf("the log shows the code: %s", got.raw)
+	}
+	if got := p.ask(policy.Moderator, "secrets.read", nil); got.OK || strings.Contains(got.raw, code) {
+		t.Errorf("a moderator got %s", got.raw)
+	}
+	p, a := connect(t, &fake{masks: true})
+	if got := p.ask(policy.Admin, "secrets.read", nil); got.OK || !strings.Contains(got.Error, "cannot be read") {
+		t.Errorf("without the file, an admin got %s", got.raw)
+	}
+	if text := a.Redact.Text("it is <set> now"); text != "it is <set> now" {
+		t.Errorf("the mask itself counts as a secret: %s", text)
 	}
 }
 
