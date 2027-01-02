@@ -40,6 +40,7 @@ flowchart LR
 | `game.*`, `games`, `addon.*`, `addons` | They are about programs on the server's own machine |
 | `map.collision`, `map.objects`, `map.routes`, `map.volumes` | Raw geometry for map viewers |
 | `integrity.*`, `aimstats.recent` | What players' own computers report, and their statistics from single matches. The privacy notice would have to say so first |
+| `anticheat.status`, `banfeed.export` (from OpenWatch v1.0.25) | The same, and fingerprints of banned players' computers, meant for other servers |
 
 ## Test
 

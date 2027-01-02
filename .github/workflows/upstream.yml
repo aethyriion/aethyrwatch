@@ -43,9 +43,16 @@ jobs:
           git rev-parse --verify --quiet "refs/heads/$BRANCH" >/dev/null || exit 0
           version() { git show "$1:release/import.json" 2>/dev/null | jq -r .version; }
           new=$(version "refs/heads/$BRANCH")
-          if [ "$new" = "$(version "refs/remotes/origin/$BRANCH")" ]; then
-            echo "$new has its pull request already."
-            exit 0
+          old=refs/remotes/origin/$BRANCH
+          if [ "$new" = "$(version "$old")" ]; then # the same one again only when main moved on and nobody works on the branch
+            if git merge-base --is-ancestor origin/main "$old"; then
+              echo "$new has its pull request already."
+              exit 0
+            fi
+            if git log --format=%ae "origin/main..$old" | grep -vqxF '41898282+github-actions[bot]@users.noreply.github.com'; then
+              echo "$new has its pull request already, and somebody committed to it."
+              exit 0
+            fi
           fi
           git bundle create "$RUNNER_TEMP/import.bundle" "origin/main..$BRANCH"
           echo "version=$new" >>"$GITHUB_OUTPUT"
