@@ -5,6 +5,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch: # upstream.yml starts it for the import's branch
 
 permissions: {}
 
@@ -41,7 +42,7 @@ jobs:
       - run: scripts/guard --all # whatever changed
       - id: parts
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
         run: |
           files=$(git diff --name-only "$BASE...HEAD" --) || files=.github/workflows/ci.yml
           part() { # name, pattern
