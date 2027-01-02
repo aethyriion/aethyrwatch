@@ -22,9 +22,13 @@ func setup(_ context.Context, log *slog.Logger) (*outside, error) {
 	if err != nil {
 		return nil, err
 	}
+	imports, err := images.NewUpstream(c.Source)
+	if err != nil {
+		return nil, err
+	}
 	if c.Store.Endpoint == "" {
 		log.Warn("there is no backup store: the servers' backups stay on their own disks")
 	}
 	bucket := &backups.Bucket{Store: c.Store, HTTP: &http.Client{Timeout: 15 * time.Second}, Now: time.Now}
-	return &outside{config: c, source: registry, tickets: bucket}, nil
+	return &outside{config: c, source: registry, imports: imports, tickets: bucket}, nil
 }

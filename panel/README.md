@@ -38,6 +38,7 @@ Environment variables. Each can also be a file: `NAME_FILE` holds the path. A se
 | `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | the client in Authentik; the last one is secret |
 | `BACKUP_ENDPOINT`, `BACKUP_BUCKET`, `BACKUP_ACCESS_KEY_ID`, `BACKUP_SECRET_ACCESS_KEY` | where backups go, all four or none; the last one is secret. The key needs to read and write objects |
 | `IMAGE_REPOSITORY` | the game server's image; `ghcr.io/aethyriion/aethyrwatch-server` |
+| `SOURCE_REPOSITORY` | the public GitHub repository, `owner/name`, whose pull request from `import/openwatch` has a new OpenWatch version. Asked every 15 minutes without a sign-in, for the metrics only. Empty: not asked |
 | `REGISTRY_USERNAME`, `REGISTRY_TOKEN` | both, and only for a private image: a GitHub user and a classic token of theirs with nothing but `read:packages`; the token is secret. It goes to ghcr.io's token address alone. A page tells admins when the registry refuses |
 | `CLIENT_IP_HEADER` | the header with the visitor's address. Only when nobody can reach the port except the proxy that sets it |
 | `TIMEZONE` | when "today" begins for "refused matches, today"; `UTC` |

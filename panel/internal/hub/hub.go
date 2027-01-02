@@ -32,6 +32,7 @@ type Tickets interface {
 type Hub struct {
 	Store    *store.Store
 	Images   *images.Watcher
+	Upstream *images.Upstream // nil: nobody looks for imports
 	Tickets  Tickets
 	Log      *slog.Logger
 	Location *time.Location
