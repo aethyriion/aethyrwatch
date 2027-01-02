@@ -134,6 +134,14 @@ func connect(t *testing.T, f *fake) (*panel, *Agent) {
 	if hello := p.read("hello"); !strings.Contains(string(hello.Data), `"server.update"`) {
 		t.Errorf("hello: %s", hello.Data)
 	}
+	for ready := false; !ready; time.Sleep(time.Millisecond) { // the agent keeps the connection for Ticket just after its hello
+		a.mu.Lock()
+		ready = a.conn != nil
+		a.mu.Unlock()
+		if t.Context().Err() != nil {
+			t.Fatal("the agent did not keep the connection")
+		}
+	}
 	return p, a
 }
 
