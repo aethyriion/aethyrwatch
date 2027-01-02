@@ -56,6 +56,7 @@ step "our licence is OpenWatch's" cmp LICENSE server/LICENSE
 step "manifests" manifests
 step "shell scripts" shellcheck scripts/validate infra/servers/modules/server/files/*.sh
 step "python scripts" python3 -I -c 'import ast,sys; [ast.parse(open(f).read(), f) for f in sys.argv[1:]]' scripts/lib/*.py scripts/{guard,import-openwatch,release,pack-publish,secrets-init,otf-workspace,vultr-orphans} cluster/*/*.py
+step "signatures on Radicle" python3 -I scripts/lib/test_radicle.py
 step "workflows" actionlint
 step "workflow security" zizmor --offline --pedantic .github/workflows
 exit $failed
