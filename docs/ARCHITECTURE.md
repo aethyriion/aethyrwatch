@@ -96,7 +96,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-    zip[OpenWatch zip] --> imp["scripts/import-openwatch<br>compares, lists changes"]
+    rad["OpenWatch on Radicle<br>signed versions"] -- every 3 hours --> imp["scripts/import-openwatch<br>checks, compares, lists changes"]
     imp --> pr[Pull request]
     pr --> ci["CI: tests,<br>image build"]
     ci --> main[main]

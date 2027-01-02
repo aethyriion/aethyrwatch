@@ -69,7 +69,7 @@ Make them by hand, give each only what the table says, and keep them in a passwo
 
 1. **GitHub first.** Flux applies what is on `main`, and OTF plans it with the cloud keys: who can push to `main` owns everything here.
    - Your account: a passkey or a hardware key as the second factor, and no SMS. No other collaborator, no token and no write deploy key for this repository. Settings, Applications: remove what you do not know.
-   - Settings, Actions, General: **require actions to be pinned to a full-length commit SHA**; workflow permissions read-only; Actions may not approve pull requests; workflows of all outside contributors wait for approval.
+   - Settings, Actions, General: **require actions to be pinned to a full-length commit SHA**; workflow permissions read-only; Actions may create pull requests, which `upstream.yml` needs for new OpenWatch versions (GitHub has one switch for that and for approving them, and an approval opens nothing here); workflows of all outside contributors wait for approval.
    - Settings, Rules, without anybody who may bypass them: a ruleset for the branch `main` (pull request and status check `ci` needed, no force push, no deletion), and one for all tags (only you may create them, nobody may move or delete them). OTF hears of tags too.
    - Settings, Advanced Security: private vulnerability reporting, secret scanning and push protection.
    - Settings, Environments: make `images`, for the branch `main` alone.
