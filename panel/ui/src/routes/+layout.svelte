@@ -12,7 +12,7 @@
 	onMount(() => app.start());
 
 	const path = $derived(page.url.pathname);
-	const updating = $derived(app.servers?.find((s) => s.name === app.updating));
+	const updating = $derived(app.servers?.find((s) => s.id === app.updating));
 
 	/** total adds up a count of all servers. One that does not answer makes it unknown. */
 	function total(of: 'players' | 'matches'): string {
@@ -31,7 +31,6 @@
 	]);
 	const more = $derived([
 		{ href: '/game', name: 'Game', on: path.startsWith('/game') },
-		{ href: '/settings', name: 'Settings', on: path === '/settings' },
 		{ href: '/audit', name: 'Audit log', on: path === '/audit' }
 	]);
 </script>

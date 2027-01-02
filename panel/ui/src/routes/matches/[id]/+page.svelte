@@ -15,7 +15,7 @@
 	const id = $derived(page.params.id ?? '');
 	const up = $derived(!!s && answers(s));
 	const row = $derived(s?.match_list?.find((m) => m.id === id));
-	const match = load<MatchDetails>(() => (s && up ? `/api/servers/${s.name}/matches/${id}` : null));
+	const match = load<MatchDetails>(() => (s && up ? `/api/servers/${s.id}/matches/${id}` : null));
 	const m = $derived(match.value);
 	const states: Record<string, string> = { playing: 'Playing', loading: 'Loading', waiting: 'Waiting' };
 	// The tools are shown after a question, once for each match.

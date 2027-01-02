@@ -15,8 +15,8 @@
 	const step = 50;
 	const s = $derived(app.server);
 	const up = $derived(!!s && answers(s));
-	// The server is a new object with every live message. Its name is not, so what depends on the name is not read again each time.
-	const name = $derived(s?.name);
+	// The server is a new object with every live message. Its ID is not, so what depends on the ID is not read again each time.
+	const id = $derived(s?.id);
 	let list = $state.raw<Account[] | null>(null);
 	let error = $state('');
 	let chip = $state('all');
@@ -28,11 +28,11 @@
 
 	$effect(() => {
 		void app.changes;
-		if (!name || !up) return;
-		const asked = name;
+		if (!id || !up) return;
+		const asked = id;
 		app.get(`/api/servers/${asked}/accounts`).then(
 			(r) => {
-				if (name !== asked) return;
+				if (id !== asked) return;
 				list = (r.accounts ?? []).sort(byName);
 				error = '';
 			},

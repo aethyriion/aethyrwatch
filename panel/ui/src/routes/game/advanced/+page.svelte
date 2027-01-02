@@ -7,7 +7,7 @@
 
 	/** The server's own switches, and what overwrites something of every account. */
 	const s = $derived(app.server);
-	const read = load<{ switches: Toggle[] }>(() => (s ? `/api/servers/${s.name}/switches` : null));
+	const read = load<{ switches: Toggle[] }>(() => (s ? `/api/servers/${s.id}/switches` : null));
 	const all = $derived(read.value?.switches ?? []);
 	const spoils = $derived(all.filter((t) => t.test && t.now));
 	let level = $state<number | null>(null);

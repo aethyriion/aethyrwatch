@@ -43,11 +43,11 @@
 	let hero = $state('');
 	let kind = $state('');
 
-	const name = $derived(s.name);
+	const server = $derived(s.id);
 	$effect(() => {
 		void app.changes;
 		let over = false;
-		app.get(`/api/servers/${name}/accounts/${encodeURIComponent(account)}/profile`).then(
+		app.get(`/api/servers/${server}/accounts/${encodeURIComponent(account)}/profile`).then(
 			(r) => {
 				if (over) return;
 				p = r as unknown as Profile;

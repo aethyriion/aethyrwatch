@@ -7,8 +7,8 @@
 	import type { RewardCode, Rewards } from '#lib/types.ts';
 
 	const s = $derived(app.server);
-	const name = $derived(s?.name);
-	const rewards = load<Rewards>(() => name && `/api/servers/${name}/rewards`);
+	const id = $derived(s?.id);
+	const rewards = load<Rewards>(() => id && `/api/servers/${id}/rewards`);
 	const now = $derived(rewards.value);
 
 	const empty = { code: '', label: '', uses: 0, per_account: 1, until: '', credits: 0, comp_points: 0, league_tokens: 0, boxes: 0, box_type: 0 };
@@ -16,7 +16,7 @@
 	let busy = $state(false);
 	let error = $state('');
 	$effect(() => {
-		void name;
+		void id;
 		made = { ...empty };
 		error = '';
 	});

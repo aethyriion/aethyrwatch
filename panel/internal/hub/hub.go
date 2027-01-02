@@ -19,6 +19,8 @@ import (
 const (
 	// silence is how long a server may send no status until it counts as offline.
 	silence = 30 * time.Second
+	// gone is how long a temporary server may be silent until it is not listed any more.
+	gone = 10 * time.Minute
 	// accountsEvery is how often the account list is read for its count while somebody looks.
 	accountsEvery = time.Minute
 )
@@ -126,12 +128,13 @@ func (h *Hub) add(ctx context.Context, v store.Server) error {
 }
 
 // Add makes a new server, whose agent has not connected yet.
-func (h *Hub) Add(ctx context.Context, name, label, token string) error {
+func (h *Hub) Add(ctx context.Context, name, label, token string, temporary bool) error {
 	hash := store.Hash(token)
-	if err := h.Store.AddServer(ctx, name, label, hash); err != nil {
+	id, err := h.Store.AddServer(ctx, name, label, hash, temporary)
+	if err != nil {
 		return err
 	}
-	return h.add(ctx, store.Server{Name: name, Label: label, TokenHash: hash, TokenMade: time.Now()})
+	return h.add(ctx, store.Server{ID: id, Name: name, Label: label, TokenHash: hash, TokenMade: time.Now(), Temporary: temporary})
 }
 
 // Rotate replaces a server's token and ends the connection made with the old one.
@@ -155,17 +158,39 @@ func (h *Hub) Rotate(ctx context.Context, name, token string) error {
 	return nil
 }
 
-// SetPublic puts a server on the public page, or takes it off.
-func (h *Hub) SetPublic(ctx context.Context, name string, public bool) error {
-	if err := h.Store.SetPublic(ctx, name, public); err != nil {
+// Describe changes a server's label, or whether it is public or temporary.
+func (h *Hub) Describe(ctx context.Context, name string, d store.Describe) error {
+	if err := h.Store.Describe(ctx, name, d); err != nil {
 		return err
 	}
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if s := h.servers[name]; s != nil {
-		s.Public = public
+		if d.Label != nil {
+			s.Label = *d.Label
+		}
+		if d.Public != nil {
+			s.Public = *d.Public
+		}
+		if d.Temporary != nil {
+			s.Temporary = *d.Temporary
+		}
 	}
+	h.mu.Unlock()
+	h.Tell()
 	return nil
+}
+
+// Name finds the server with an ID. The panel's addresses have the ID; everything behind them goes by the name that the agent
+// signs in with.
+func (h *Hub) Name(id string) (name string, ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, s := range h.servers {
+		if s.ID == id {
+			return s.Name, true
+		}
+	}
+	return "", false
 }
 
 // Watch gives a channel that gets a signal when something changed. While anyone watches, the hub reads the players and the

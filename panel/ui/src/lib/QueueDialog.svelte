@@ -18,11 +18,11 @@
 	let error = $state('');
 
 	const card = $derived(q.card);
-	const name = $derived(s.name);
+	const server = $derived(s.id);
 	$effect(() => {
 		void app.changes;
 		const asked = card;
-		app.get(`/api/servers/${name}/queues/${asked}`).then(
+		app.get(`/api/servers/${server}/queues/${asked}`).then(
 			(r) => asked === card && (pairs = r.pairs ?? []),
 			(e) => (error = e.message)
 		);

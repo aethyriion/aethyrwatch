@@ -32,7 +32,7 @@
 {:else if s.operation}
 	<Banner tone="warning" title="{s.operation.kind === 'update' ? 'An update' : 'A restart'} is running">
 		Restart, backup, changes to the sign-in limit and the deletion of accounts are refused until it is over.
-		{#snippet action()}<a class="button" href="/servers/{s.name}/update">See progress</a>{/snippet}
+		{#snippet action()}<a class="button" href="/servers/{s.id}/update">See progress</a>{/snippet}
 	</Banner>
 {/if}
 {#if s.no_updates}<Banner tone="warning" title="The panel cannot look for new versions">{s.no_updates}</Banner>{/if}

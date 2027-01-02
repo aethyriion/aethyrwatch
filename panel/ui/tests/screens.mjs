@@ -106,6 +106,8 @@ const desk = await signIn('mira', 1440, 900);
 const hand = await signIn('mira', 390, 844);
 const mod = await signIn('ivo', 1440, 900);
 const modHand = await signIn('ivo', 390, 844);
+// A server's address has its ID, which the panel makes up.
+const chicago = await desk.getByRole('link', { name: 'Chicago', exact: true }).getAttribute('href');
 
 try {
 	if (part('people')) {
@@ -120,7 +122,7 @@ try {
 		await wait(2500);
 		await shot(desk, 'd01-servers');
 		await shot(hand, 'p01-servers', true);
-		for (const [path, name] of [['/servers/chicago', '03-detail'], ['/players', '05-players'], ['/matches', '07-matches'], ['/accounts', '09-accounts'], ['/game', '13-game'], ['/settings', '10-settings'], ['/audit', '11-audit']]) {
+		for (const [path, name] of [[chicago, '03-detail'], ['/players', '05-players'], ['/matches', '07-matches'], ['/accounts', '09-accounts'], ['/game', '13-game'], [`${chicago}/settings`, '10-settings'], ['/audit', '11-audit']]) {
 			await go(desk, path);
 			await shot(desk, `d${name}`, true);
 			await go(hand, path);
@@ -132,11 +134,11 @@ try {
 		// The moderator, who has none of the admins' pages.
 		await shot(mod, 'd14-moderator');
 		await shot(modHand, 'p14-moderator', true);
-		for (const path of ['/game', '/settings', '/audit']) {
+		for (const path of ['/game', `${chicago}/settings`, '/audit']) {
 			await go(mod, path);
 			await expect(mod, 'Only an admin can see');
 		}
-		await go(mod, '/servers/chicago');
+		await go(mod, chicago);
 		await shot(mod, 'd14-moderator-detail');
 
 		// Kick with the keyboard alone: the focus stays in the dialog and comes back.
@@ -432,7 +434,7 @@ try {
 		await shot(desk, 'd13-advanced', true);
 		await go(hand, '/game/advanced');
 		await shot(hand, 'p13-advanced', true);
-		await go(desk, '/servers/chicago');
+		await go(desk, chicago);
 		await expect(desk, 'Players cannot be hurt');
 		await shot(desk, 'd03-test-on');
 		await go(desk, '/audit/game');
@@ -443,7 +445,7 @@ try {
 		await shot(hand, 'p11-game', true);
 
 		// Settings.
-		await go(desk, '/settings');
+		await go(desk, `${chicago}/settings`);
 		let reads = 0;
 		desk.on('request', (r) => r.url().endsWith('/settings') && r.resourceType() === 'fetch' && reads++);
 		await button(desk, 'Reveal').click();
@@ -471,13 +473,40 @@ try {
 		await desk.getByRole('button', { name: /not sent/ }).click();
 		await shot(desk, 'd10-words');
 		await button(desk, 'Cancel').click();
+		// A new name changes what people see, and not the address.
+		await desk.getByLabel('Name that people see').fill('Chicago East');
+		await button(desk, 'Save name').click();
+		await expect(desk, 'It is called Chicago East now');
+		await go(desk, '/');
+		if ((await desk.getByRole('link', { name: 'Chicago East', exact: true }).getAttribute('href')) !== chicago) problems.push('the address of a server changed with its name');
+		await go(desk, `${chicago}/settings`);
+		await desk.getByLabel('Name that people see').fill('Chicago');
+		await button(desk, 'Save name').click();
+		await expect(desk, 'It is called Chicago now');
+		await button(desk, 'Change whether Chicago is a test server').click();
+		await shot(desk, 'd10-test-server');
+		await button(desk, 'Cancel').click();
+
+		// Another server, before its agent connects.
+		await go(desk, '/');
 		await button(desk, 'Add a server').click();
-		await desk.getByLabel('Name in OTF').fill('tokyo');
-		await desk.getByLabel('Name that people see').fill('Tokyo');
+		await desk.getByLabel('Name in OTF').fill('test');
+		await desk.getByLabel('Name that people see').fill('Test');
+		await desk.getByRole('checkbox').check();
+		await shot(desk, 'd10-add');
 		await button(desk, 'Make token').click();
 		await expect(desk, 'It is shown this once');
 		await button(desk, 'I have it').click();
-		await expect(desk, 'tokyo, never connected');
+		await expect(desk, 'test, never connected');
+		await shot(desk, 'd01-added', true);
+		await go(hand, '/');
+		await shot(hand, 'p01-added', true);
+		await desk.getByRole('link', { name: 'Settings of Test' }).click();
+		await expect(desk, 'Test has never connected');
+		await expect(desk, 'Yes: no alerts');
+		await shot(desk, 'd10-never-connected');
+		await go(desk, '/servers/nowhere/settings');
+		await expect(desk, 'No such server');
 
 		// The audit log has all of it, and is whole.
 		await go(desk, '/audit');
@@ -490,8 +519,8 @@ try {
 
 	if (part('update')) {
 		// The update's summary, in its three forms.
-		await go(desk, '/servers/chicago');
-		await go(hand, '/servers/chicago');
+		await go(desk, chicago);
+		await go(hand, chicago);
 		for (const [name, file] of [['launcher', '15b-launcher'], ['blocked', '15c-blocked'], ['fresh', '15-summary']]) {
 			await scene(name);
 			await desk.request.post(`${panel}/api/images/look`, { headers: { Origin: panel, 'X-CSRF-Token': (await (await desk.request.get(`${panel}/api/me`)).json()).csrf }, data: {} });
@@ -526,8 +555,8 @@ try {
 		await shot(desk, 'd12-confirm');
 		await button(desk, 'Update').last().click();
 		await expect(desk, 'An update is running');
-		await go(desk, '/servers/chicago/update');
-		await go(hand, '/servers/chicago/update');
+		await go(desk, `${chicago}/update`);
+		await go(hand, `${chicago}/update`);
 		await expect(desk, /(\d) of \1 matches left/);
 		await shot(desk, 'd12-update');
 		await shot(hand, 'p12-update', true);
@@ -543,23 +572,23 @@ try {
 		await scene('fresh');
 		await scene('unwell');
 		for (const [file, text] of [['13-rolled', 'The update did not hold'], ['13-done', 'The update is finished']]) {
-			await go(desk, '/servers/chicago');
+			await go(desk, chicago);
 			await button(desk, 'Update').click();
 			await button(desk, 'Continue').click();
 			await button(desk, 'Update').last().click();
 			await expect(desk, 'An update is running');
-			await go(desk, '/servers/chicago/update');
+			await go(desk, `${chicago}/update`);
 			await desk.getByText(text).first().waitFor({ timeout: 90_000 });
 			await shot(desk, `d${file}`);
 			if (file === '13-rolled') {
-				await go(hand, '/servers/chicago/update');
+				await go(hand, `${chicago}/update`);
 				await shot(hand, 'p13-rolled', true);
 				await button(desk, 'Open the server log').click();
 				await expect(desk, 'the data pack cannot be read');
 				await shot(desk, 'd13-log');
 			}
 		}
-		await go(desk, '/servers/chicago');
+		await go(desk, chicago);
 		await shot(desk, 'd03-updated');
 	}
 
@@ -567,35 +596,35 @@ try {
 		// An update that fails together with its rollback, and the way back.
 		await scene('fresh');
 		await scene('lost');
-		await go(desk, '/servers/chicago');
+		await go(desk, chicago);
 		await button(desk, 'Update').click();
 		await button(desk, 'Continue').click();
 		await button(desk, 'Update').last().click();
 		await desk.getByText('The update and the rollback both failed').first().waitFor({ timeout: 90_000 });
 		await expect(desk, 'The newest version, b7d03e1, is one that failed here');
 		await shot(desk, 'd18-lost');
-		await go(hand, '/servers/chicago');
+		await go(hand, chicago);
 		await shot(hand, 'p18-lost', true);
-		await go(desk, '/servers/chicago/update');
+		await go(desk, `${chicago}/update`);
 		await expect(desk, 'Could not put a41f2c9 back');
 		await shot(desk, 'd18-lost-steps');
 		await button(desk, 'Go back to the previous version').click();
 		await shot(desk, 'd18-back');
 		await button(desk, 'Go back').click();
 		await desk.getByText('The update is finished').first().waitFor({ timeout: 90_000 });
-		await go(desk, '/servers/chicago');
+		await go(desk, chicago);
 		await expect(desk, 'Went back to a41f2c9');
 		await button(desk, 'Update').click();
 		await expect(desk, 'This version failed on Chicago before');
 		await shot(desk, 'd18-again');
 		await button(desk, 'Not now').click();
-		await go(hand, '/settings');
+		await go(hand, `${chicago}/settings`);
 		await button(hand, 'Hide Chicago on the public page').click();
-		await expect(hand, 'not on the public page');
+		await expect(hand, 'Not on the public page');
 		await shot(hand, 'p18-public', true);
-		await go(desk, '/settings');
+		await go(desk, `${chicago}/settings`);
 		await button(desk, 'Show Chicago on the public page').click();
-		await expect(desk, ', on the public page');
+		await expect(desk, 'Everybody sees whether it runs');
 		await shot(desk, 'd18-public', true);
 	}
 
@@ -603,7 +632,7 @@ try {
 		// The rarer states.
 		await scene('fresh');
 		await scene('no-invite');
-		await go(desk, '/settings');
+		await go(desk, `${chicago}/settings`);
 		await expect(desk, 'No invite code is set');
 		await shot(desk, 'd17-no-invite', true);
 		await scene('private');
@@ -611,7 +640,7 @@ try {
 		await expect(desk, 'The panel cannot look for new versions');
 		await shot(desk, 'd01-private');
 		await scene('old-backup');
-		await go(desk, '/servers/chicago');
+		await go(desk, chicago);
 		await expect(desk, 'The last stored backup is 38 hours old');
 		await shot(desk, 'd17-old-backup');
 		await scene('newer');
@@ -621,7 +650,7 @@ try {
 		await wait(2000);
 		await shot(desk, 'd03b-200');
 		await scene('offline');
-		await go(hand, '/servers/chicago');
+		await go(hand, chicago);
 		await shot(desk, 'd04-offline');
 		await shot(hand, 'p04-offline', true);
 		await go(desk, '/players');
@@ -641,9 +670,9 @@ try {
 		await go(desk, '/');
 		for (const width of [820, 1000, 1200, 1920]) {
 			await desk.setViewportSize({ width, height: 900 });
-			for (const path of ['/', '/servers/chicago', '/players', '/game', '/game/arcade', '/game/rewards', '/settings']) {
+			for (const path of ['/', chicago, '/players', '/game', '/game/arcade', '/game/rewards', `${chicago}/settings`]) {
 				await go(desk, path);
-				await shot(desk, `w${width}${path.replace(/\//g, '-')}`);
+				await shot(desk, `w${width}${path.replace(chicago, '/server').replace(/\//g, '-')}`);
 			}
 		}
 		await desk.setViewportSize({ width: 1440, height: 900 });

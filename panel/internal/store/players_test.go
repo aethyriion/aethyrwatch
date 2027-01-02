@@ -31,7 +31,7 @@ func begin(t *testing.T) *history {
 	t.Cleanup(func() { _ = db.Close(context.Background()) })
 	h := &history{open(t, url), t, db}
 	for _, name := range []string{"chicago", "frankfurt"} {
-		if err := h.AddServer(t.Context(), name, name, store.Hash("x")); err != nil {
+		if _, err := h.AddServer(t.Context(), name, name, store.Hash("x"), false); err != nil {
 			t.Fatal(err)
 		}
 	}

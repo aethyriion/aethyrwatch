@@ -29,8 +29,8 @@
 </div>
 {#if choose && app.servers && app.servers.length > 1}
 	<div class="chips" role="group" aria-label="Server">
-		{#each app.servers as s (s.name)}
-			<button class="chip" aria-pressed={app.server?.name === s.name} onclick={() => (app.chosen = s.name)}>{s.label}</button>
+		{#each app.servers as s (s.id)}
+			<button class="chip" aria-pressed={app.server?.id === s.id} onclick={() => (app.chosen = s.id)}>{s.label}</button>
 		{/each}
 	</div>
 {/if}

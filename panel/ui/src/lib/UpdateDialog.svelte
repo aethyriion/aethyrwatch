@@ -215,29 +215,6 @@
 		color: var(--aw-bright);
 		font-weight: 600;
 	}
-	.tick {
-		display: flex;
-		align-items: flex-start;
-		gap: 12px;
-		color: var(--aw-bright);
-		cursor: pointer;
-	}
-	.tick input {
-		flex: none;
-		width: 24px;
-		height: 24px;
-		margin: 0;
-		appearance: none;
-		border: 1.5px solid var(--aw-dim);
-		border-radius: 6px;
-		background: var(--aw-field) center / 22px no-repeat;
-		cursor: pointer;
-	}
-	.tick input:checked {
-		border-color: var(--aw-magenta);
-		background-color: var(--aw-magenta);
-		background-image: url('./art/tick.svg');
-	}
 	.buttons {
 		display: flex;
 		justify-content: flex-end;

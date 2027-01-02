@@ -37,7 +37,7 @@
 	const fits = $derived(all.filter((p) => (chips.find((c) => c.key === chip) ?? chips[0]).of(p) && has(find, p.name, p.account)));
 
 	type Suspect = { name: string; strong: boolean; signs: string[] | null; matches: number; range: number; banned: boolean; in_lobby: boolean };
-	const suspects = load<{ suspects: Suspect[] | null }>(() => (chip === 'suspect' && s && answers(s) ? `/api/servers/${s.name}/suspects` : null));
+	const suspects = load<{ suspects: Suspect[] | null }>(() => (chip === 'suspect' && s && answers(s) ? `/api/servers/${s.id}/suspects` : null));
 
 	function act(run: (s: Server, account: string) => void, p: Player) {
 		chosen = null;

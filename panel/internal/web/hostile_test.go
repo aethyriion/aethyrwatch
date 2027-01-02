@@ -30,7 +30,7 @@ type hostile struct {
 func (p *panel) hostile(name string) *hostile {
 	p.t.Helper()
 	token := auth.Random()
-	if err := p.hub.Add(p.t.Context(), name, name, token); err != nil {
+	if err := p.hub.Add(p.t.Context(), name, name, token, false); err != nil {
 		p.t.Fatal(err)
 	}
 	ws, _, err := websocket.Dial(p.t.Context(), "wss"+strings.TrimPrefix(p.url, "https")+"/api/agent/v1/connect", &websocket.DialOptions{HTTPClient: client(nil),

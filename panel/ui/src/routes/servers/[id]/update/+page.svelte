@@ -13,7 +13,7 @@
 
 	const longest = 20 * 60_000; // that the agent waits for matches
 
-	const s = $derived(app.servers?.find((v) => v.name === page.params.name));
+	const s = $derived(app.servers?.find((v) => v.id === page.params.id));
 	const o = $derived(s?.operation ?? s?.last_operation);
 	const lines = $derived(s && o ? steps(s, o, app.now, phone.current) : []);
 	const left = $derived(o?.deadline ? Math.max(0, new Date(o.deadline).getTime() - app.now) : null);
@@ -32,11 +32,11 @@
 		title={word === 'update' ? 'Update' : 'Restart'}
 		trail={[
 			{ name: 'Servers', href: '/' },
-			{ name: s.label, href: `/servers/${s.name}` }
+			{ name: s.label, href: `/servers/${s.id}` }
 		]}
 	>
 		{#if !phone.current}
-			{#if o.ended}<a class="button outline" href="/servers/{s.name}">Back to {s.label}</a>
+			{#if o.ended}<a class="button outline" href="/servers/{s.id}">Back to {s.label}</a>
 			{:else if app.admin}<button class="button" disabled={left === null} onclick={() => cancel(s, word)}>Cancel {word}</button>{/if}
 		{/if}
 	</Head>

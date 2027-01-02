@@ -18,8 +18,8 @@
 	import { cancelled } from '#lib/steps.ts';
 	import type { Operation, Toggle } from '#lib/types.ts';
 
-	const s = $derived(app.servers?.find((v) => v.name === page.params.name));
-	const toggles = load<{ switches: Toggle[] }>(() => (app.admin && s?.game && s.state === 'live' ? `/api/servers/${s.name}/switches` : null));
+	const s = $derived(app.servers?.find((v) => v.id === page.params.id));
+	const toggles = load<{ switches: Toggle[] }>(() => (app.admin && s?.game && s.state === 'live' ? `/api/servers/${s.id}/switches` : null));
 	const tests = $derived((toggles.value?.switches ?? []).filter((t) => t.test && t.now));
 	const known = $derived(!!s && answers(s));
 	const g = $derived(s ? groups(s) : null);
@@ -110,7 +110,7 @@
 				<button
 					class="button push"
 					onclick={() => {
-						app.chosen = s.name;
+						app.chosen = s.id;
 						goto('/matches');
 					}}>Matches on this server</button
 				>

@@ -79,9 +79,10 @@ func (s *stage) begin(ctx context.Context, h *hub.Hub) error {
 }
 
 func (s *stage) connect(name, label string, build func(url, token string) *fake.Agent) error {
-	defer func() { _ = s.hub.SetPublic(s.ctx, name, true) }()
+	public := true
+	defer func() { _ = s.hub.Describe(s.ctx, name, store.Describe{Public: &public}) }()
 	token := auth.Random()
-	if err := s.hub.Add(s.ctx, name, label, token); errors.Is(err, store.ErrExists) {
+	if err := s.hub.Add(s.ctx, name, label, token, false); errors.Is(err, store.ErrExists) {
 		if err := s.hub.Rotate(s.ctx, name, token); err != nil {
 			return err
 		}

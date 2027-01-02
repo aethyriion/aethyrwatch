@@ -27,6 +27,7 @@ const (
 
 // View is a server as a browser sees it. A moderator's view has none of the fields marked as the admins'.
 type View struct {
+	ID     string    `json:"id"` // in addresses
 	Name   string    `json:"name"`
 	Label  string    `json:"label"`
 	State  string    `json:"state"`
@@ -48,6 +49,7 @@ type View struct {
 	Version   string     `json:"version"` // the start of the image's digest
 	Started   string     `json:"started"`
 	Operation *Operation `json:"operation"` // the one that runs
+	Temporary bool       `json:"temporary,omitempty"`
 
 	// For admins alone.
 	Error     string         `json:"error,omitempty"`
@@ -103,12 +105,12 @@ type Operation struct {
 	Detail   string       `json:"detail,omitempty"`
 }
 
-// Views gives every server whose agent connected at least once, as role may see it.
+// Views gives every server whose agent connected at least once, as role may see it. A temporary one that is gone is not among them.
 func (h *Hub) Views(role wire.Role) []View {
 	now := time.Now()
 	views := []View{}
 	for _, s := range h.List() {
-		if !s.StatusAt.IsZero() {
+		if !s.StatusAt.IsZero() && !(s.Temporary && now.Sub(s.StatusAt) > gone) {
 			views = append(views, h.view(&s, role, now))
 		}
 	}
@@ -120,7 +122,7 @@ func (h *Hub) view(s *server, role wire.Role, now time.Time) View {
 	if st == nil {
 		st = &wire.Status{}
 	}
-	v := View{Name: s.Name, Label: s.Label, State: s.state(now), SeenAt: s.StatusAt, Players: st.Server.Players, Matches: st.Server.Matches,
+	v := View{ID: s.ID, Temporary: s.Temporary, Name: s.Name, Label: s.Label, State: s.state(now), SeenAt: s.StatusAt, Players: st.Server.Players, Matches: st.Server.Matches,
 		InMatches: st.Server.InMatches, Searching: st.Server.Searching, SignedIn: st.Server.SignedIn, Waiting: st.Server.Waiting, Limit: st.Server.Limit, Accounts: s.Accounts,
 		PlayerList: s.players, MatchList: s.matches, Started: st.Server.Started, Version: images.Short(st.Server.Image)}
 	admin := role == wire.Admin
@@ -151,7 +153,7 @@ func (h *Hub) view(s *server, role wire.Role, now time.Time) View {
 		v.Machine.SkippedPercent = &p
 	}
 	v.Backup = &Backup{Stored: st.Backup.Stored, Size: s.size}
-	if v.State == Live || v.State == Down {
+	if (v.State == Live || v.State == Down) && !s.Temporary { // a temporary one is there to try the version it has
 		var bad []string
 		if s.op != nil {
 			bad = s.op.Bad
@@ -273,6 +275,7 @@ func (h *Hub) Public(name string) []Public {
 
 // Token is a server's agent token, as the settings list it.
 type Token struct {
+	ID        string     `json:"id"`
 	Name      string     `json:"name"`
 	Label     string     `json:"label"`
 	Made      time.Time  `json:"made"`
@@ -280,13 +283,14 @@ type Token struct {
 	Seen      *time.Time `json:"seen"`
 	Agent     string     `json:"agent"`
 	Public    bool       `json:"public"`
+	Temporary bool       `json:"temporary"`
 }
 
 // Tokens lists every server with its token's age, also those that never connected.
 func (h *Hub) Tokens() []Token {
 	list := []Token{}
 	for _, s := range h.List() {
-		t := Token{Name: s.Name, Label: s.Label, Made: s.TokenMade, Connected: s.conn != nil, Agent: s.agent.Agent, Public: s.Public}
+		t := Token{ID: s.ID, Temporary: s.Temporary, Name: s.Name, Label: s.Label, Made: s.TokenMade, Connected: s.conn != nil, Agent: s.agent.Agent, Public: s.Public}
 		if !s.StatusAt.IsZero() {
 			t.Seen = &s.StatusAt
 		}

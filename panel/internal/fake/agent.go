@@ -26,6 +26,7 @@ type Agent struct {
 	Old                bool          // it does not send what was added to the status later, and cannot edit profiles
 	Middle             bool          // one from before 0.4.0: it edits profiles, and knows nothing of the game's rules
 	Unread             int           // profiles that it cannot read
+	Masked             bool          // one from before 0.4.1: it has OpenWatch's <set> in place of the invite code
 	Every              time.Duration // between two statuses
 	Pace               time.Duration // how long a step of an operation takes
 	HTTP               *http.Client  // for the connection; nil: the usual one
@@ -368,7 +369,11 @@ func (a *Agent) do(ctx context.Context, action string, by wire.Actor, raw json.R
 	case "secrets.read":
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		return map[string]string{"OW174_SIGNUP_CODE": a.settings["OW174_SIGNUP_CODE"]}, nil
+		code := a.settings["OW174_SIGNUP_CODE"]
+		if a.Masked && code != "" {
+			code = "<set>"
+		}
+		return map[string]string{"OW174_SIGNUP_CODE": code}, nil
 	case "account.create":
 		a.mu.Lock()
 		defer a.mu.Unlock()
@@ -447,13 +452,16 @@ func (a *Agent) act(name string, in map[string]string) (any, error) {
 	return json.RawMessage(raw), err
 }
 
-// Admin answers an act as the game server itself does on its admin port: with the secrets, which only an agent takes out.
+// Admin answers an act as the game server itself does on its admin port: with the secrets that OpenWatch does not mask.
 func (a *Agent) Admin(name string, in map[string]string) (any, error) {
 	if name == "settings" {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		list := []map[string]string{}
 		for k, v := range a.settings {
+			if k == "OW174_SIGNUP_CODE" && v != "" {
+				v = "<set>"
+			}
 			list = append(list, map[string]string{"name": k, "value": v})
 		}
 		return map[string]any{"settings": list}, nil

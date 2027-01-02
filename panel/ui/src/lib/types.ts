@@ -2,6 +2,19 @@
 export type Role = 'admin' | 'moderator';
 export type State = 'live' | 'down' | 'updating' | 'restarting' | 'starting' | 'offline' | 'too_new';
 
+/** Token is a server as its own settings show it, also before its agent connected. */
+export interface Token {
+	id: string;
+	name: string;
+	label: string;
+	made: string;
+	connected: boolean;
+	seen: string | null;
+	agent: string;
+	public: boolean;
+	temporary: boolean;
+}
+
 export interface Player {
 	account: string;
 	name: string;
@@ -65,7 +78,11 @@ export interface Update {
 }
 
 export interface Server {
+	/** What addresses have. It never changes. */
+	id: string;
+	/** What OTF, the backups, the metrics and the audit log call it. */
 	name: string;
+	/** What people see. An admin can change it. */
 	label: string;
 	state: State;
 	seen_at: string;
@@ -83,6 +100,8 @@ export interface Server {
 	version: string;
 	started: string;
 	operation: Operation | null;
+	/** A test server, which comes and goes. */
+	temporary?: boolean;
 	error?: string;
 	machine?: {
 		cpus: number;

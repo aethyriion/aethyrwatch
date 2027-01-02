@@ -5,12 +5,12 @@
 	import type { Arcade } from '#lib/types.ts';
 
 	const s = $derived(app.server);
-	const name = $derived(s?.name);
-	const arcade = load<Arcade>(() => name && `/api/servers/${name}/arcade`);
+	const id = $derived(s?.id);
+	const arcade = load<Arcade>(() => id && `/api/servers/${id}/arcade`);
 	const now = $derived(arcade.value);
 	let chosen = $state<Record<number, string>>({});
 	$effect(() => {
-		void name;
+		void id;
 		chosen = {};
 	});
 

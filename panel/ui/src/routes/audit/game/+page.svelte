@@ -9,7 +9,7 @@
 	/** The game server's own audit log: what game admins did in the game, and what the panel asked for. */
 	const s = $derived(app.server);
 	const up = $derived(!!s && answers(s));
-	const log = load<{ total: number; entries: { seq: number; time: string; actor: string; act: string; account: string }[] }>(() => (app.admin && s?.game && up ? `/api/servers/${s.name}/game-audit` : null));
+	const log = load<{ total: number; entries: { seq: number; time: string; actor: string; act: string; account: string }[] }>(() => (app.admin && s?.game && up ? `/api/servers/${s.id}/game-audit` : null));
 </script>
 
 <Head title="In the game" choose />

@@ -1,9 +1,9 @@
 import { app, groups, type Values } from '#lib/app.svelte.ts';
 import { count, megabytes } from '#lib/format.ts';
-import type { Account, Match, Queue, RewardCode, Server, Toggle } from '#lib/types.ts';
+import type { Account, Match, Queue, RewardCode, Server, Toggle, Token } from '#lib/types.ts';
 
 /** fresh gives the server as it is now, so that a dialog's numbers follow it. */
-const fresh = (s: Server) => app.servers?.find((v) => v.name === s.name) ?? s;
+const fresh = (s: Server) => app.servers?.find((v) => v.id === s.id) ?? s;
 
 function playing(s: Server, account: string): Match | undefined {
 	const id = fresh(s).player_list?.find((p) => p.account === account)?.match;
@@ -250,6 +250,23 @@ export function invite(s: Server) {
 		button: 'Replace code',
 		run: async (v) => {
 			if (await app.act(s, 'replace-invite', { value: v.name }, 'the invite code was being replaced. It may have worked', 'Reveal the code before you try again.')) app.toast('good', 'The invite code is replaced', 'The old one no longer works.');
+		}
+	});
+}
+
+/** test marks a server as one that comes and goes, or takes the mark away. */
+export function test(t: Token) {
+	app.ask({
+		title: t.temporary ? `Treat ${t.label} as a real server?` : `Is ${t.label} a test server?`,
+		body: () =>
+			t.temporary
+				? 'Its figures are kept, its players get a history, updates are offered, and Discord hears when something is wrong with it.'
+				: 'Nobody is told when it goes offline or stops making backups. Its figures and its players’ history are not kept, no update is offered, and it leaves the list ten minutes after its last answer.',
+		button: t.temporary ? 'It is a real server' : 'It is a test server',
+		danger: !t.temporary,
+		run: async () => {
+			await app.post(`/api/tokens/${t.id}/details`, { temporary: !t.temporary });
+			app.changes++;
 		}
 	});
 }
