@@ -1,27 +1,54 @@
-# One machine that is thrown away. It has no agent, no panel token, no backups and no volume of its own: its accounts go with it. What
-# it runs may be a version that nobody has reviewed yet, so it holds nothing but the key that reads the data pack, for root alone.
+# One machine that is thrown away. It has an agent, so the panel can manage it, and no volume: its accounts go with it. What it runs may
+# be a version that nobody has reviewed yet. So it holds two secrets, for root alone: the key that reads the data pack, and a panel token
+# of its own, which is good for the server "test" and no other.
 locals {
+  name   = "test" # in the panel
   label  = "aethyrwatch-test"
   region = "ord"
   ubuntu = 2284 # Ubuntu 24.04 LTS x64, https://api.vultr.com/v2/os
   server = "${path.module}/../server/files"
 
   files = merge({
+    "/etc/aethyrwatch/agent.json" = { mode = "0600", content = jsonencode({
+      server           = local.name
+      panel_url        = "wss://panel.${var.domain}/api/agent/v1/connect"
+      token_file       = "/etc/aethyrwatch/panel-token"
+      volume           = "/srv/aethyrwatch"
+      compose_file     = "/etc/aethyrwatch/compose.yaml"
+      image_repository = split(":", var.server.image)[0]
+      image_keys       = var.image_keys
+      registry_login   = "/etc/aethyrwatch/docker"
+      backup_recipient = var.backup_recipient
+      backup_host      = "r2.cloudflarestorage.com"
+      server_uid       = 65532
+      packs            = "/var/lib/aethyrwatch/packs"
+      fetch_pack       = "/usr/local/lib/aethyrwatch/fetch-pack"
+    }) }
+    "/etc/aethyrwatch/panel-token" = { mode = "0600", content = var.panel_token }
     "/etc/aethyrwatch/pack.curl" = { mode = "0600", content = <<-EOT
       # bucket https://${var.r2_host}/aethyrwatch-pack
       user = "${var.pack_access_key}:${var.pack_secret_key}"
       aws-sigv4 = "aws:amz:auto:s3"
       EOT
     }
-    "/etc/aethyrwatch/test.env" = { mode = "0600", content = "IMAGE=${var.server.image}\nPACK=${var.server.pack}\nPLAYERS=${var.server.players}\nSIGNUP_CODE=${var.server.signup_code}\n" }
-    "/etc/aethyrwatch/compose.yaml" = { mode = "0600", content = templatefile("${path.module}/files/compose.yaml", {
-      image = var.server.image, pack = var.server.pack
+    "/etc/aethyrwatch/setup.env" = { mode = "0600", content = <<-EOT
+      IMAGE=${var.server.image}
+      PLAYERS=${var.server.players}
+      SIGNUP_CODE=${var.server.signup_code}
+      AGENT_IMAGE=${replace(split(":", var.server.image)[0], "/-server$/", "-agent")}:${var.agent.version}
+      AGENT_SHA256=${var.agent.sha256}
+      EOT
+    }
+    "/etc/aethyrwatch/compose.yaml" = { mode = "0600", content = templatefile("${local.server}/compose.yaml", {
+      max_ram       = 5
+      record_inputs = false
     }) }
     "/etc/aethyrwatch/metadata.nft"                    = { mode = "0644", content = file("${local.server}/metadata.nft") }
-    "/usr/local/sbin/aethyrwatch-test"                 = { mode = "0755", content = file("${path.module}/files/setup.sh") }
+    "/usr/local/sbin/aethyrwatch-setup"                = { mode = "0755", content = file("${path.module}/files/setup.sh") }
     "/usr/local/lib/aethyrwatch/fetch-pack"            = { mode = "0755", content = file("${local.server}/fetch-pack.sh") }
     "/etc/systemd/system/aethyrwatch-metadata.service" = { mode = "0644", content = file("${local.server}/aethyrwatch-metadata.service") }
-    "/etc/systemd/system/aethyrwatch-test.service"     = { mode = "0644", content = file("${path.module}/files/aethyrwatch-test.service") }
+    "/etc/systemd/system/aethyrwatch-setup.service"    = { mode = "0644", content = file("${local.server}/aethyrwatch-setup.service") }
+    "/etc/systemd/system/aethyrwatch-agent.service"    = { mode = "0644", content = file("${local.server}/aethyrwatch-agent.service") }
     # No container without the firewall before the metadata service
     "/etc/systemd/system/docker.service.d/aethyrwatch.conf" = { mode = "0644", content = "[Unit]\nAfter=aethyrwatch-metadata.service\nRequires=aethyrwatch-metadata.service\n" }
     }, nonsensitive(var.registry_login.token != "") ? { # whether there is one is no secret
@@ -47,8 +74,8 @@ locals {
       ["sh", "-c", "command -v ufw >/dev/null && ufw --force disable"],
       ["systemctl", "daemon-reload"],
       ["systemctl", "enable", "--now", "aethyrwatch-metadata.service"],
-      ["systemctl", "enable", "aethyrwatch-test.service"],
-      ["systemctl", "start", "--no-block", "aethyrwatch-test.service"],
+      ["systemctl", "enable", "aethyrwatch-setup.service", "aethyrwatch-agent.service"],
+      ["systemctl", "start", "--no-block", "aethyrwatch-agent.service"],
     ]
   })}\n"
 }
@@ -86,7 +113,7 @@ resource "vultr_block_storage" "boot" {
 
 # Another version is another machine.
 resource "terraform_data" "machine" {
-  input = { image = var.server.image, pack = var.server.pack, signup_code = var.server.signup_code, players = var.server.players }
+  input = { image = var.server.image, signup_code = var.server.signup_code, players = var.server.players }
 }
 
 # Vultr refuses to delete a boot disk while its instance is still going, and says "gone" of the instance a little early.

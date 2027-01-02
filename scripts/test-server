@@ -6,7 +6,8 @@
   test-server down
 
 It has accounts of its own, which go with it, and nothing of a real server. Everybody can reach it; only who has the sign-up code can
-make an account. The cluster's job test-server-end runs `test-server end` every 15 minutes, which deletes it when its time is over.
+make an account. The panel shows it as "test", with a token that it gets once: infra/servers/README.md. The cluster's job
+test-server-end runs `test-server end` every 15 minutes, which deletes it when its time is over.
 
 OTF_TOKEN holds OTF's site token. The machine is a part of infra/servers, so OTF plans all of that; this approves a plan only when it
 touches nothing but the test server, and throws it away otherwise.
@@ -141,17 +142,16 @@ def up(space, a):
     if not any(r["conclusion"] == "success" for r in runs):
         state = "is still being built: try again in a few minutes" if any(r["status"] != "completed" for r in runs) else "is not there. Build it: gh workflow run test-image.yml --ref " + a.ref
         sys.exit(f"The image of {a.ref} ({commit[:7]}) {state}")
-    read = lambda name: json.loads(call(f"https://raw.githubusercontent.com/{REPOSITORY}/{commit}/release/{name}")[1])  # noqa: E731
-    version, pack = read("import.json")["version"], read("pack.json")["sha256"]
+    version = json.loads(call(f"https://raw.githubusercontent.com/{REPOSITORY}/{commit}/release/import.json")[1])["version"]
     end = datetime.datetime.now(datetime.UTC).replace(microsecond=0) + datetime.timedelta(hours=a.hours)
-    value = {"image": f"ghcr.io/{REPOSITORY.split('/')[0]}/aethyrwatch-server:test-{commit}", "pack": pack, "signup_code": f"test-{secrets.token_hex(6)}",
+    value = {"image": f"ghcr.io/{REPOSITORY.split('/')[0]}/aethyrwatch-server:test-{commit}", "signup_code": f"test-{secrets.token_hex(6)}",
              "players": a.players, "until": end.isoformat().replace("+00:00", "Z")}
     say(f"OpenWatch {version} of {a.ref}, {commit[:7]}, until {value['until']}")
     space.set(value)
     try:
         space.run(f"Test server with OpenWatch {version}")
     except SystemExit:
-        say("It did not start. Taking away what there is of it ...")
+        say("It did not start. If OTF says that it needs a token: infra/servers/README.md, \"A test server for a few hours\". Taking away what there is of it ...")
         down(space)
         raise
     say("The machine is there. It now gets the data pack, about 1 GB, and starts ...")
@@ -180,7 +180,7 @@ def down(space):
 def show(value):
     if not value:
         return say("The last one is not quite gone: run `down`.")
-    say(f"{HOST}, until {value['until']}\nimage         {value['image']}\nsign-up code  {value['signup_code']}\nplayers       {value['players'] or 'full teams'}")
+    say(f"{HOST}, until {value['until']}\nimage         {value['image']}\nsign-up code  {value['signup_code']}\nplayers       {value['players'] or 'full teams'}\npanel         https://panel.aethyrwatch.gg, under Servers")
 
 
 def end(space):
