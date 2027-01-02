@@ -1,11 +1,14 @@
 #!/usr/bin/env -S python3 -I
-"""Replaces server/ with the source in an OpenWatch release zip, on a new branch with one commit. It never pushes.
+"""Replaces server/ with the source of an OpenWatch release, on a new branch with one commit. It never pushes.
 
-Usage: scripts/import-openwatch ZIP [--base main] [--version v1.2.3]
+Usage: scripts/import-openwatch [--version v1.2.3]        from OpenWatch's repository on Radicle: that version, or the newest
+       scripts/import-openwatch ZIP [--version v1.2.3]    from a release zip
 
-The zip is data from outside: nothing in it is run, and anything but plain files in one folder is refused. The version comes from
-that folder's name; the option is for a zip without it. The record names the import by its version and the hash of its tree, and says
-nothing of the zip. Your working tree and your current branch stay as they are.
+Options: --base main, --branch NAME, --report FILE (the same report as Markdown, for a pull request)
+
+The source is data from outside: nothing in it is run, and anything but plain files is refused. On Radicle a version must have a
+maintainer's signature (scripts/lib/radicle.py). A zip has none; its version comes from the name of its one folder. The record names
+the import by its version and the hash of its tree. Your working tree and your current branch stay as they are.
 """
 import argparse
 import datetime
@@ -24,6 +27,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(ROOT / "scripts/lib"))
 import facts  # noqa: E402
 import guard  # noqa: E402
+import radicle  # noqa: E402
 
 MAX_FILES, MAX_TOTAL = 50_000, 1 << 30
 # git runs no hook, no file system monitor and no signing program for this, and reads no attributes but the repository's own.
@@ -39,6 +43,17 @@ def git(folder, *args):
     return subprocess.run([*GIT, "-C", str(folder), *args], check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
 
 
+def safe_name(name):
+    if "\\" in name or re.search(r"[\x00-\x1f\x7f:]", name):
+        stop(f"a file name with a forbidden character: {name!r}")
+    parts = name.rstrip("/").split("/")
+    if name.startswith("/") or any(p in ("", ".", "..") for p in parts):
+        stop(f"a path that leaves the tree: {name!r}")
+    if any(p.rstrip(". ").lower() in (".git", "git~1") for p in parts):
+        stop(f"a path into git's own files: {name!r}")
+    return parts
+
+
 def checked_names(archive):
     """The one top folder and the files, after a check of every name. Names are compared as a file system without case would."""
     tops, files, seen = set(), [], set()
@@ -47,13 +62,9 @@ def checked_names(archive):
         stop("the zip is far larger than a source tree")
     for e in entries:
         name = e.orig_filename
-        if name != e.filename or "\\" in name or re.search(r"[\x00-\x1f\x7f:]", name):
+        if name != e.filename:
             stop(f"a file name with a forbidden character: {name!r}")
-        parts = name.rstrip("/").split("/")
-        if name.startswith("/") or any(p in ("", ".", "..") for p in parts):
-            stop(f"a path that leaves the tree: {name!r}")
-        if any(p.rstrip(". ").lower() in (".git", "git~1") for p in parts):
-            stop(f"a path into git's own files: {name!r}")
+        parts = safe_name(name)
         kind = stat.S_IFMT(e.external_attr >> 16)
         if kind not in (0, stat.S_IFREG, stat.S_IFDIR) or (kind == stat.S_IFDIR) != e.is_dir() and kind:
             stop(f"not a plain file (a link or a device): {name!r}")
@@ -87,6 +98,66 @@ def extract(archive, files, target):
         path.chmod(0o755 if (e.external_attr >> 16) & 0o111 else 0o644)
 
 
+class Zip:
+    """A release zip."""
+
+    def __init__(self, path, tmp):
+        self.archive = zipfile.ZipFile(path)
+        self.top, self.entries = checked_names(self.archive)
+        self.commit, self.news = None, []
+
+    def version(self, asked, _recorded):
+        return asked or (re.search(r"-(v\d+\.\d+\.\d+)$", self.top) or [None, None])[1]
+
+    def extract(self, target):
+        extract(self.archive, self.entries, target)
+
+    def contents(self):
+        return {e.filename.split("/", 1)[1]: lambda e=e: self.archive.read(e) for e in self.entries}
+
+
+class Radicle:
+    """OpenWatch's own repository."""
+
+    def __init__(self, tmp):
+        self.folder = tmp / "upstream.git"
+        self.versions = radicle.fetch(self.folder)
+        self.commit, self.news, self.entries = None, [], []
+
+    def version(self, asked, recorded):
+        if asked and asked not in self.versions:
+            stop(f"no maintainer signed a version {asked} that is on their main")
+        version = asked or max(self.versions, key=radicle.number, default=None)
+        if not version:
+            stop("no maintainer signed a version")
+        if not asked and radicle.number(recorded) and radicle.number(version) <= radicle.number(recorded):
+            print(f"import-openwatch: {recorded} is the newest version. Nothing was changed.")
+            sys.exit(0)
+        self.commit = self.versions[version]
+        self.news = radicle.subjects(self.folder, self.versions.get(recorded), self.commit)
+        self.entries = radicle.files(self.folder, self.commit)
+        if len(self.entries) > MAX_FILES or sum(size for *_, size in self.entries) > MAX_TOTAL:
+            stop("this is far larger than a source tree")
+        seen = set()
+        for path, *_ in self.entries:
+            safe_name(path)
+            if path.lower() in seen:
+                stop(f"the same name twice: {path!r}")
+            seen.add(path.lower())
+        return version
+
+    def extract(self, target):
+        for path, executable, blob, _ in self.entries:
+            file = target / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            with open(file, "xb") as out:  # x: never through something that is there already
+                out.write(radicle.git(self.folder, "cat-file", "blob", blob))
+            file.chmod(0o755 if executable else 0o644)
+
+    def contents(self):
+        return {path: lambda blob=blob: radicle.git(self.folder, "cat-file", "blob", blob) for path, _, blob, _ in self.entries}
+
+
 def add_as_is(work):
     """Puts server/ into the index byte for byte. `git add` would change line endings, or run a filter, where a .gitattributes says so."""
     paths = sorted(p for p in (work / "server").rglob("*") if p.is_file())
@@ -97,21 +168,21 @@ def add_as_is(work):
     subprocess.run([*GIT, "-C", str(work), "update-index", "-z", "--index-info"], check=True, input=lines, text=True)
 
 
-def compare(work, archive, files):
-    """The files that the index does not hold exactly as the zip does. It reads both again, so that it trusts nothing before it."""
+def compare(work, source):
+    """The files that the index does not hold exactly as the source does. It reads both again, so that it trusts nothing before it."""
     index = {}
     for line in git(work, "ls-files", "--stage", "-z", "--", "server").split("\0"):
         if line:
             head, name = line.split("\t", 1)
             index[name] = head.split()[1]
-    want = {f"server/{e.filename.split('/', 1)[1]}": e for e in files}
+    want = {f"server/{path}": read for path, read in source.contents().items()}
     wrong = sorted(index.keys() ^ want.keys())
     with subprocess.Popen([*GIT, "-C", str(work), "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as cat:
         for name in sorted(index.keys() & want.keys()):
             cat.stdin.write(f"{index[name]}\n".encode())
             cat.stdin.flush()
             size = int(cat.stdout.readline().split()[2])
-            if cat.stdout.read(size + 1)[:-1] != archive.read(want[name]):
+            if cat.stdout.read(size + 1)[:-1] != want[name]():
                 wrong.append(name)
         cat.stdin.close()
     return wrong
@@ -134,51 +205,81 @@ def instructions(root, base, server):
     return found
 
 
+ADVICE = {  # what to do when that part is not the same
+    "sign_in": "Players may need a new launcher too. Do not merge before the stock launcher of this version is out and tried.",
+    "acts": "The agent relies on something here. Read those parts of server/ and change agent/ if needed.",
+    "ports": "Ports: infra/servers/modules/server/main.tf opens them, and server/internal/... names them.",
+    "dockerfile": "Compare server/docker/Dockerfile with image/Dockerfile, which is ours.",
+    "licence": "Read the licence before you merge.",
+}
+ADVICE["texts"] = ADVICE["switches"] = ADVICE["acts"]
+PACK_ADVICE = "On your PC with the game, on this branch: scripts/pack-publish --game <path of the game's .exe>"
+
+
+def advice(changes):
+    return list(dict.fromkeys(ADVICE[c["key"]] for c in changes if c["result"] != "same" and c["key"] in ADVICE))
+
+
 def show(old, new, changes, needs_pack):
     print(f"\nOpenWatch {old} -> {new}\n")
     mark = {"same": "  same            ", "changed": "! CHANGED         ", "unknown": "? could not tell  "}
     for c in changes:
         print(f"{mark[c['result']]}{c['what']}" + (f"\n                    {c['detail']}" if "detail" in c else ""))
     print()
-    state = {c["key"]: c["result"] for c in changes}
-    if state["sign_in"] != "same":
-        print("! Players may need a new launcher too. Do not merge before the stock launcher of this version is out and tried.")
-    if state["acts"] != "same" or state["texts"] != "same" or state["switches"] != "same":
-        print("! The agent relies on something here. Read those parts of server/ and change agent/ if needed.")
-    if state["ports"] != "same":
-        print("! Ports: infra/servers/modules/server/main.tf opens them, and server/internal/... names them.")
-    if state["dockerfile"] != "same":
-        print("! Compare server/docker/Dockerfile with image/Dockerfile, which is ours.")
-    if state["licence"] != "same":
-        print("! Read the licence before you merge.")
+    for line in advice(changes):
+        print(f"! {line}")
     if needs_pack:
-        print(f"! BLOCKED until a new data pack is published ({needs_pack}).\n"
-              "  On your PC with the game, on this branch: scripts/pack-publish --game <path of the game's .exe>")
+        print(f"! BLOCKED until a new data pack is published ({needs_pack}).\n  {PACK_ADVICE}")
+
+
+def plain(text):
+    """Text from outside, for a table or a block of code: no markup, no line of its own."""
+    return re.sub(r"[`|<>\r\n]", " ", text)
+
+
+def report(old, new, commit, tree, changes, needs_pack, notes, news):
+    """The same as Markdown. What upstream wrote is only in blocks of code, where it links and mentions nobody."""
+    mark = {"same": "same", "changed": "**changed**", "unknown": "**could not tell**"}
+    out = [f"OpenWatch {old} → **{new}**, unmodified. This merges nothing and installs nothing by itself.", "", "| Part | Result | |", "|---|---|---|"]
+    out += [f"| {c['what']} | {mark[c['result']]} | {'`' + plain(c['detail'])[:300] + '`' if 'detail' in c else ''} |" for c in changes]
+    todo = advice(changes) + ([f"**Blocked until a new data pack is published** ({plain(needs_pack)}). {PACK_ADVICE.replace('<', '&lt;')}"] if needs_pack else [])
+    if notes:
+        todo.append("**A person reads these before an AI assistant works on this branch.** They are instructions to one, from outside:")
+    out += ["", "## Before you merge", "", *(f"- [ ] {line}" for line in todo), *(f"  - `{plain(n)}`" for n in notes)] if todo else []
+    if news:
+        out += ["", f"## Commits since {old}", "", "```text", *(plain(n) for n in news[:80]), *([f"and {len(news) - 80} more"] if len(news) > 80 else []), "```"]
+    out += ["", f"Tree of `server/`: `{tree}`" + (f", upstream's commit `{commit}`, whose version a maintainer signed on Radicle" if commit else "")]
+    return "\n".join(out) + "\n"
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("zip", type=Path)
+    p.add_argument("zip", type=Path, nargs="?")
     p.add_argument("--base", default="main")
     p.add_argument("--version")
+    p.add_argument("--branch")
+    p.add_argument("--report", type=Path)
     a = p.parse_args()
 
-    if not a.zip.is_file() or not a.zip.stat().st_size:
+    if a.zip and (not a.zip.is_file() or not a.zip.stat().st_size):
         stop("there is no such file, or it is empty")
     if wrong := guard.identity(ROOT):
         stop(wrong)
-    with tempfile.TemporaryDirectory(prefix="openwatch-import-") as tmp, open(a.zip, "rb") as file:
+    with tempfile.TemporaryDirectory(prefix="openwatch-import-") as tmp:
         tmp = Path(tmp)
+        recorded = subprocess.run([*GIT, "-C", str(ROOT), "show", f"{a.base}:release/import.json"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+        old = json.loads(recorded) if recorded else {}
+        fresh = tmp / "source"
+        fresh.mkdir()
         try:
-            archive = zipfile.ZipFile(file)
-            top, files = checked_names(archive)
-            fresh = tmp / "source"
-            fresh.mkdir()
-            extract(archive, files, fresh)
+            source = Zip(a.zip, tmp) if a.zip else Radicle(tmp)
+            version = source.version(a.version, old.get("version"))
+            source.extract(fresh)
+        except radicle.Refused as e:
+            stop(f"OpenWatch's repository: {e}")
         except (zipfile.BadZipFile, NotImplementedError, EOFError, OSError, UnicodeError) as e:
-            stop(f"the zip cannot be read: {e}")
+            stop(f"the source cannot be read: {e}")
 
-        version = a.version or (re.search(r"-(v\d+\.\d+\.\d+)$", top) or [None, None])[1]
         if not version or not re.fullmatch(r"v\d+\.\d+\.\d+", version):
             stop("could not tell the version from the name of the folder in the zip: give --version v1.2.3")
         for needed in ("go.mod", "LICENSE", "docker/Dockerfile", "cmd/openwatch/main.go"):
@@ -189,7 +290,7 @@ def main():
         if refused:
             stop("the source holds what may not be committed:\n  " + "\n  ".join(refused[:20]) + "\n")
 
-        branch = f"import/openwatch-{version}"
+        branch = a.branch or f"import/openwatch-{version}"
         if subprocess.run([*GIT, "-C", str(ROOT), "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], stdout=subprocess.DEVNULL).returncode == 0:
             stop(f"the branch {branch} is there already: delete it first if it is an old try")
         work = tmp / "work"
@@ -197,21 +298,22 @@ def main():
         made = False
         try:
             record_file, pack_file = work / "release/import.json", work / "release/pack.json"
-            old = json.loads(record_file.read_text()) if record_file.is_file() else {}
             before, after = facts.read(work / "server"), facts.read(fresh)
             changes = facts.compare(before, after)
             shutil.rmtree(work / "server")
             shutil.move(fresh, work / "server")
             notes = instructions(ROOT, a.base, work / "server")
             add_as_is(work)
-            taken = compare(work, archive, files)
+            taken = compare(work, source)
             if taken:
-                stop("git holds something else than the zip: " + ", ".join(taken[:10]))
+                stop("git holds something else than the source: " + ", ".join(taken[:10]))
             tree = git(work, "write-tree", "--prefix=server/")
+            if source.commit and tree != radicle.git(source.folder, "rev-parse", f"{source.commit}^{{tree}}").decode().strip():
+                stop("server/ would not be upstream's tree")
             if tree == old.get("tree"):
                 stop(f"server/ is this source already ({old.get('version')})")
             record = {
-                "version": version, "tree": tree,
+                "version": version, "tree": tree, **({"radicle": radicle.REPOSITORY, "commit": source.commit} if source.commit else {}),
                 "imported": datetime.datetime.now(datetime.UTC).date().isoformat(),
                 "from": {"version": old.get("version"), "tree": old.get("tree")}, "changes": changes,
             }
@@ -226,8 +328,10 @@ def main():
         finally:
             git(ROOT, "worktree", "remove", "--force", str(work))
         if made:
-            show(old.get("version") or "(not recorded)", f"{version} (tree {tree[:12]})", changes,
-                 facts.pack_misfit(after["pack"], pack))
+            needs_pack, before_ = facts.pack_misfit(after["pack"], pack), old.get("version") or "(not recorded)"
+            show(before_, f"{version} (tree {tree[:12]})", changes, needs_pack)
+            if a.report:
+                a.report.write_text(report(before_, version, source.commit, tree, changes, needs_pack, notes, source.news))
             if notes:
                 print("! READ THESE before an AI assistant works on this branch. They are instructions to one, from outside:")
                 print("\n".join(f"    {n}" for n in notes))
